@@ -87,6 +87,7 @@ func run(t) -> void:
 		await fixture.dispose(t, game)
 	await check_bonus_tiers(t, fixture, controls, false)
 	await check_bonus_tiers(t, fixture, controls, true)
+	await check_remaining_entries(t, fixture, controls)
 	GameManager.selected_players = saved[0]
 	GameManager.selected_mode = saved[1]
 	GameManager.selected_general = saved[2]
@@ -148,3 +149,71 @@ func check_bonus_tiers(t, fixture, controls, decline_first: bool) -> void:
 	bridge.game = null
 	bridge.queue_free()
 	await fixture.dispose(t, game)
+
+func play_remaining(game, target, sub: int, completed: Array, mode: String) -> void:
+	if mode in ["delayed", "dead_target"]:
+		await game.execute_card_on_target(target, sub)
+	elif mode == "rescue":
+		await game._use_rescue_card(game.players[0], target, sub)
+	elif mode == "sacrifice":
+		await game._deal_damage_result(game.players[1], target, 1, EffectChain.DamageType.PHYSICAL)
+	else:
+		await game.play_card(sub)
+	completed.append(true)
+
+func check_remaining_entries(t, fixture, controls) -> void:
+	var cases = {
+		"wine": CardData.CardSubType.WINE,
+		"peach": CardData.CardSubType.PEACH,
+		"mount": CardData.CardSubType.MOUNT_PLUS,
+		"delayed": CardData.CardSubType.INDULGENCE,
+		"lightning": CardData.CardSubType.LIGHTNING,
+		"dead_target": CardData.CardSubType.INDULGENCE,
+		"rescue": CardData.CardSubType.PEACH,
+		"sacrifice": CardData.CardSubType.SACRIFICE,
+	}
+	for mode in cases:
+		var game = fixture.fixture(t)
+		var owner: Player = game.players[0]
+		var target: Player = game.players[4]
+		owner.general_name = "海因里希·迷因"
+		owner.heinrich_meme_enabled = true
+		owner.max_hp = 5
+		owner.hp = 4
+		if mode == "dead_target": target.hp = 1
+		if mode == "rescue": target.hp = 0
+		if mode == "sacrifice":
+			game._sacrifice_actor_override = func(responder, protected, _amount):
+				return responder == owner and protected == target and not owner.hand.is_empty()
+		var sub: int = cases[mode]
+		var card = CardBase.create(sub)
+		owner.hand.append(card)
+		owner.heinrich_meme_counter.record(game.turn_manager.turn_id, sub)
+		owner.heinrich_meme_counter.record(game.turn_manager.turn_id, sub)
+		var bridge = LanGameBridge.new()
+		t.root.add_child(bridge)
+		bridge.game = game
+		var completed: Array = []
+		play_remaining(game, target, sub, completed, mode)
+		await t.process_frame
+		var confirm = controls.token(bridge, 0, "发动玩烂梗")
+		t.check(not confirm.is_empty() and completed.is_empty() and owner.hand.is_empty() \
+			and owner.wine_stacks == 0 and owner.mount_count() == 0 and owner.hp == 4 \
+			and target.judgment_cards.is_empty() and owner.judgment_cards.is_empty() \
+			and (mode != "rescue" or target.hp == 0), "I05f-3c paid before original effect: " + mode)
+		if not confirm.is_empty(): bridge.submit(0, confirm)
+		for _frame in 4: await t.process_frame
+		var effective = false
+		match mode:
+			"wine": effective = owner.wine_stacks == 1
+			"peach": effective = owner.hp == 5
+			"mount": effective = owner.mount_count() == 1
+			"delayed": effective = target.judgment_cards == [card] and target.hp == 4
+			"lightning": effective = owner.judgment_cards == [card]
+			"dead_target": effective = target.is_dead() and target.judgment_cards.is_empty() and game.deck._discard.count(card) == 1
+			"rescue": effective = target.hp == 1
+			"sacrifice": effective = target.hp == 4 and owner.hp == 3
+		t.check(effective and completed == [true] and game._pending_card_actions.is_empty(), "I05f-3c original effect or dead target cleanup: " + mode)
+		bridge.game = null
+		bridge.queue_free()
+		await fixture.dispose(t, game)

@@ -311,12 +311,12 @@ func check_cross_zone_payments():
 	target.hp = 0
 	p.determined_cards.append(peach)
 	check(game._rescue_options(p, target).has(CardData.CardSubType.PEACH), "A1 求救名单识别第二牌区桃")
-	check(game._use_rescue_card(p, target, CardData.CardSubType.PEACH), "A1 实际支付已确定桃救他人")
+	check(await game._use_rescue_card(p, target, CardData.CardSubType.PEACH), "A1 实际支付已确定桃救他人")
 	check(target.hp == 1 and p.determined_cards.is_empty() and game.deck._discard == [peach], "A1 求救恢复正确目标且原牌只弃一次")
-	check(not game._use_rescue_card(p, target, CardData.CardSubType.PEACH), "A1 已救回目标不重复支付")
+	check(not await game._use_rescue_card(p, target, CardData.CardSubType.PEACH), "A1 已救回目标不重复支付")
 	p.hp = 0
 	p.determined_cards.append(wine)
-	check(game._use_rescue_card(p, p, CardData.CardSubType.WINE) and p.hp == 1, "A1 第二牌区酒可自救")
+	check(await game._use_rescue_card(p, p, CardData.CardSubType.WINE) and p.hp == 1, "A1 第二牌区酒可自救")
 	check(p.wine_stacks == 0 and game.deck._discard.count(wine) == 1, "A1 自救酒不增加进攻层数")
 
 	reset_case()

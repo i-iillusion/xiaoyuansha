@@ -52,7 +52,7 @@ func run(suite):
 			p.hp = -1
 			for i in 2:
 				p.hand.append(null)
-				suite.check(game._use_rescue_card(p, p, WINE), "E02c：本回合主动酒已用仍可连续濒死自救")
+				suite.check(await game._use_rescue_card(p, p, WINE), "E02c：本回合主动酒已用仍可连续濒死自救")
 			suite.check(p.hp == 1 and p.wine_stacks == 1 and tm.wine_count_this_turn == 1,
 				"E02c：自救酒只回复，不加伤且不增加主动酒次数")
 			suite.check(not concrete or game.deck._discard.count(first) == 1
@@ -62,7 +62,7 @@ func run(suite):
 	var p: Player = game.players[0]
 	p.hp = 0
 	p.hand.assign([null, null])
-	suite.check(game._use_rescue_card(p, p, WINE) and tm.wine_count_this_turn == 0
+	suite.check(await game._use_rescue_card(p, p, WINE) and tm.wine_count_this_turn == 0
 		and game.can_declare_basic(p, WINE), "E02c：先自救不会占用本回合尚未使用的主动酒额度")
 	suite.reset_players()
 	tm.current_phase = old_phase

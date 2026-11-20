@@ -70,7 +70,7 @@ func run(suite):
 	var dying: Player = game.players[2]
 	dying.hp = 0
 	rescuer.hand.append(null)
-	suite.check(game._use_rescue_card(rescuer, dying, CardData.CardSubType.PEACH)
+	suite.check(await game._use_rescue_card(rescuer, dying, CardData.CardSubType.PEACH)
 		and events.size() == 1 and events[0].kind == CardActionEvent.Kind.USE
 		and events[0].actor_seat == 1 and events[0].from_hand,
 		"E02d1：救援桃是救援者的使用事件")

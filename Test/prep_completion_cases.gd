@@ -105,7 +105,7 @@ func run(suite):
 				suite.check(actor.hp == 1 and actor.prep_tokens == 1, "F02b-1a：自救回复后得标记")
 			game.card_action_committed.connect(commit)
 			game.card_action_completed.connect(finish)
-			var used = game._use_rescue_card(actor, actor, sub)
+			var used = await game._use_rescue_card(actor, actor, sub)
 			game.card_action_committed.disconnect(commit)
 			game.card_action_completed.disconnect(finish)
 			suite.check(used and events.size() == 1 and completed == events and actor.hand_size() == 0,

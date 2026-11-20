@@ -54,7 +54,7 @@ func run(t):
 		game._rescue_choice_override=func(rescuer,target,options):
 			offers.append(rescuer)
 			if mode not in ["decline","timeout","disabled","other","sourceless"]:
-				blocked.append(not game._use_rescue_card(third,target,PEACH) and third.hand_size()==1)
+				blocked.append(not await game._use_rescue_card(third,target,PEACH) and third.hand_size()==1)
 			return sub if rescuer==rescued_by and options.has(sub) else -1
 		if mode=="disabled": game._peter_rules_enabled=false
 		if mode=="other": source.general_name="稻草人"

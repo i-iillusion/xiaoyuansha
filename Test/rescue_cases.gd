@@ -28,7 +28,7 @@ func reset_case():
 func run(host):
 	suite = host
 	game = host.game
-	check_payments()
+	await check_payments()
 	await check_rounds()
 	await check_ai()
 	await check_prompts()
@@ -48,16 +48,16 @@ func check_payments():
 	var wrong = CardBase.create(STRIKE)
 	helper.hand.assign([peach, wine, wrong])
 	check(game._rescue_options(helper, victim) == [PEACH], "救别人只允许桃，不把酒或杀冒充桃")
-	check(not game._use_rescue_card(helper, victim, WINE) and helper.hand.size() == 3, "非法酒救别人不支付")
-	check(game._use_rescue_card(helper, victim, PEACH), "有合法桃可救其他人")
+	check(not await game._use_rescue_card(helper, victim, WINE) and helper.hand.size() == 3, "非法酒救别人不支付")
+	check(await game._use_rescue_card(helper, victim, PEACH), "有合法桃可救其他人")
 	check(victim.hp == 1 and helper.hp == 3 and helper.hand == [wine, wrong], "治疗濒死者而非出牌者")
 	check(game.deck._discard.count(peach) == 1, "原桃实例只入弃牌堆一次")
 	helper.hand.append(null)
-	check(not game._use_rescue_card(helper, victim, PEACH) and helper.hand == [wine, wrong, null], "已救回的过期选择不扣牌")
+	check(not await game._use_rescue_card(helper, victim, PEACH) and helper.hand == [wine, wrong, null], "已救回的过期选择不扣牌")
 	victim.hp = 0
-	check(game._use_rescue_card(helper, victim, PEACH) and game.deck._discard.back().sub_type == PEACH, "任意牌救援后具体化为桃")
+	check(await game._use_rescue_card(helper, victim, PEACH) and game.deck._discard.back().sub_type == PEACH, "任意牌救援后具体化为桃")
 	victim.hp = 0
-	check(not game._use_rescue_card(helper, victim, PEACH), "错误具体牌不能凭空治疗")
+	check(not await game._use_rescue_card(helper, victim, PEACH), "错误具体牌不能凭空治疗")
 	helper.hand.append(null)
 	helper.hp = 0
 	check(game._rescue_options(helper, victim).is_empty(), "另一濒死者不能作为普通救援者")
@@ -74,7 +74,7 @@ func check_payments():
 	check(game._rescue_options(helper, victim).is_empty(), "下跪的濒死者不能成为桃的目标")
 	victim.kneeling = false
 	victim.mark_dead()
-	check(not game._use_rescue_card(helper, victim, PEACH), "桃不能复活最终死亡者")
+	check(not await game._use_rescue_card(helper, victim, PEACH), "桃不能复活最终死亡者")
 	check(game._rescue_options(null, victim).is_empty() and game._rescue_options(helper, null).is_empty(), "无效角色不提供救援选项")
 
 	reset_case()
@@ -82,29 +82,29 @@ func check_payments():
 	helper.equipment["weapon"] = CardData.CardSubType.HEAL_STAFF
 	helper.hand.assign([null, null])
 	victim.hp = -2
-	check(game._use_rescue_card(helper, victim, PEACH) and victim.hp == 0, "治疗权杖第一张桃对负体力目标回复二点")
+	check(await game._use_rescue_card(helper, victim, PEACH) and victim.hp == 0, "治疗权杖第一张桃对负体力目标回复二点")
 	check(helper.hp == 3 and helper.heal_staff_peach_used and not victim.heal_staff_peach_used, "权杖次数归出桃者，目标不占用次数也不回错人")
-	check(game._use_rescue_card(helper, victim, PEACH) and victim.hp == 1, "第二张桃正常回复一点")
+	check(await game._use_rescue_card(helper, victim, PEACH) and victim.hp == 1, "第二张桃正常回复一点")
 	victim.hp = 0
 	victim.hand.append(null)
 	victim.equipment["weapon"] = CardData.CardSubType.HEAL_STAFF
-	check(game._use_dying_card(victim, PEACH) and victim.hp == 2, "别人出桃不消耗本人的权杖首次桃")
+	check(await game._use_dying_card(victim, PEACH) and victim.hp == 2, "别人出桃不消耗本人的权杖首次桃")
 
 	reset_case()
 	helper.hand.assign([null, null])
 	helper.equipment["weapon"] = CardData.CardSubType.HEAL_STAFF
 	victim.equipment["armor"] = CardData.CardSubType.QINGGANG_SHIELD
 	victim.hp = -1
-	check(game._use_rescue_card(helper, victim, PEACH) and victim.hp == 0 and helper.heal_staff_peach_used, "青釭盾目标无视出牌者武器，仍登记已使用第一张桃")
+	check(await game._use_rescue_card(helper, victim, PEACH) and victim.hp == 0 and helper.heal_staff_peach_used, "青釭盾目标无视出牌者武器，仍登记已使用第一张桃")
 	victim.equipment.clear()
-	check(game._use_rescue_card(helper, victim, PEACH) and victim.hp == 1, "解除青釭盾不会补触发第一张桃")
+	check(await game._use_rescue_card(helper, victim, PEACH) and victim.hp == 1, "解除青釭盾不会补触发第一张桃")
 
 	reset_case()
 	helper.hand.assign([null, null])
 	victim.hp = -1
-	game._use_rescue_card(helper, victim, PEACH)
+	await game._use_rescue_card(helper, victim, PEACH)
 	helper.equipment["weapon"] = CardData.CardSubType.HEAL_STAFF
-	check(game._use_rescue_card(helper, victim, PEACH) and victim.hp == 1, "中途装备治疗权杖不能把第二张桃当第一张")
+	check(await game._use_rescue_card(helper, victim, PEACH) and victim.hp == 1, "中途装备治疗权杖不能把第二张桃当第一张")
 
 func check_rounds():
 	reset_case()
@@ -170,7 +170,7 @@ func check_rounds():
 	var context = DyingContext.new(victim, null, "damage")
 	context.stage = DyingContext.Stage.BEFORE_DEATH
 	game._dying_contexts[victim] = context
-	check(not game._use_rescue_card(game.players[1], victim, PEACH), "求救窗口已结束后不能补用桃")
+	check(not await game._use_rescue_card(game.players[1], victim, PEACH), "求救窗口已结束后不能补用桃")
 	game._dying_contexts.clear()
 
 	reset_case()

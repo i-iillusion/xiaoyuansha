@@ -51,8 +51,8 @@ func payment_guard(t):
 	var dying = game.players[3]
 	dying.hp = 0 # Explicit eligibility/payment boundary, not a full prior damage claim.
 	for seat in [0,2]: game.players[seat].hand.append(null)
-	t.check(game._rescue_options(game.players[0],dying).is_empty() and not game._use_rescue_card(game.players[0],dying,CardData.CardSubType.PEACH) and game.players[0].hand_size() == 1 and dying.hp == 0, "I04 direct rescue payment cannot bypass mountain eligibility or charge illegal remote Peach")
-	t.check(game._rescue_options(game.players[2],dying).has(CardData.CardSubType.PEACH) and game._use_rescue_card(game.players[2],dying,CardData.CardSubType.PEACH) and dying.hp == 1 and game.players[2].hand_size() == 0, "I04 direct payment shares the same same-region eligibility as interactive rescue")
+	t.check(game._rescue_options(game.players[0],dying).is_empty() and not await game._use_rescue_card(game.players[0],dying,CardData.CardSubType.PEACH) and game.players[0].hand_size() == 1 and dying.hp == 0, "I04 direct rescue payment cannot bypass mountain eligibility or charge illegal remote Peach")
+	t.check(game._rescue_options(game.players[2],dying).has(CardData.CardSubType.PEACH) and await game._use_rescue_card(game.players[2],dying,CardData.CardSubType.PEACH) and dying.hp == 1 and game.players[2].hand_size() == 0, "I04 direct payment shares the same same-region eligibility as interactive rescue")
 	await load("res://Test/i04_burning_interception_cases.gd").new().dispose(t,game)
 
 func bridge_fixture(t):

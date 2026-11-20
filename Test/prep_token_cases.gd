@@ -47,7 +47,7 @@ func run(suite):
 	actor.general_name = "里奥·普利威尔"
 	actor.hp = 0
 	actor.hand.append(null)
-	suite.check(game._use_rescue_card(actor, actor, CardData.CardSubType.PEACH)
+	suite.check(await game._use_rescue_card(actor, actor, CardData.CardSubType.PEACH)
 		and actor.prep_tokens == 1 and actor.hp == 1, "F01b：本人回合濒死自救桃也计一次")
 	# 真实技能赠送PLAY：0号里奥实际操作，回合所有者仍是1号麦克斯。
 	suite.reset_players()

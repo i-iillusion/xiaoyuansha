@@ -126,7 +126,7 @@ func original_costs(t):
 		game.card_action_committed.connect(func(a): facts.append(a))
 		var options = game._rescue_options(p, victim)
 		t.check(options.has(CardData.CardSubType.PEACH) and options.has(game.RESCUE_FIELD_PEACH), "I05b rescue offers distinct legal physical and field Peach costs")
-		t.check(game._use_rescue_card(p, victim, game.RESCUE_FIELD_PEACH if field_cost else CardData.CardSubType.PEACH) and victim.hp == 1, "I05b shared rescue payment accepts the selected cost, not an automatic substitution")
+		t.check(await game._use_rescue_card(p, victim, game.RESCUE_FIELD_PEACH if field_cost else CardData.CardSubType.PEACH) and victim.hp == 1, "I05b shared rescue payment accepts the selected cost, not an automatic substitution")
 		t.check(p.hand_size() == (1 if field_cost else 0) and p.farm_good_fields == (0 if field_cost else 1) and p.farm_empty_fields == (1 if field_cost else 0), "I05b rescue only changes the selected resource and its own field conversion")
 		t.check(facts.size() == 1 and facts[0].is_virtual == field_cost and facts[0].from_hand != field_cost and facts[0].settlement_completed, "I05b rescue provenance/completion distinguishes physical and field Peaches")
 		await Farming.new().dispose(t, game)
@@ -155,7 +155,7 @@ func regions(t):
 	game._spawn_mountain_at(game.players[4], 0, 1)
 	game._spawn_mountain_at(game.players[4], 3, 4)
 	game.players[4].hp = 0 # Eligibility boundary, not an illegal cross-region damage claim.
-	t.check(not game._rescue_options(farmer, game.players[4]).has(game.RESCUE_FIELD_PEACH) and not game._use_rescue_card(farmer, game.players[4], game.RESCUE_FIELD_PEACH) and farmer.farm_good_fields == 1, "I05b field resource never bypasses mountain rescue restrictions")
+	t.check(not game._rescue_options(farmer, game.players[4]).has(game.RESCUE_FIELD_PEACH) and not await game._use_rescue_card(farmer, game.players[4], game.RESCUE_FIELD_PEACH) and farmer.farm_good_fields == 1, "I05b field resource never bypasses mountain rescue restrictions")
 	await Farming.new().dispose(t, game)
 	game = Counter.new().fixture(t, 2)
 	farmer = game.players[2]
@@ -165,7 +165,7 @@ func regions(t):
 	t.check(not game._rescue_options(farmer, dragon).has(game.RESCUE_FIELD_PEACH), "I05b unseen dragon cannot receive a field Peach")
 	var targets: Array[Player] = [farmer]
 	game.fire_dragon_state.record_use(game.unit_registry.id_for(dragon), 1, targets)
-	t.check(game._use_rescue_card(farmer, dragon, game.RESCUE_FIELD_PEACH) and dragon.hp == 1, "I05b visible intelligent unit receives the same legal field Peach rescue")
+	t.check(await game._use_rescue_card(farmer, dragon, game.RESCUE_FIELD_PEACH) and dragon.hp == 1, "I05b visible intelligent unit receives the same legal field Peach rescue")
 	await Farming.new().dispose(t, game)
 
 func find(b, seat, prefix):

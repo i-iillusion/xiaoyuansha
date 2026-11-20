@@ -373,21 +373,21 @@ func check_dying_payments():
 		owner.wine_stacks = 2
 		var wrong = CardBase.create(CardData.CardSubType.STRIKE)
 		owner.hand.append(wrong)
-		check(not game._use_dying_card(owner, sub) and owner.hp == 0 and owner.hand == [wrong], "自救：不能将具体杀冒充桃或酒")
+		check(not await game._use_dying_card(owner, sub) and owner.hp == 0 and owner.hand == [wrong], "自救：不能将具体杀冒充桃或酒")
 		var actual = CardBase.create(sub)
 		owner.hand.push_front(actual)
-		check(game._use_dying_card(owner, sub), "自救：濒死本人可支付对应具体牌")
+		check(await game._use_dying_card(owner, sub), "自救：濒死本人可支付对应具体牌")
 		check(owner.hp == 1 and owner.hand == [wrong] and game.deck._discard.count(actual) == 1, "自救：原实例只弃置一次，保留末尾其他牌")
 		check(owner.wine_stacks == 2, "自救：不消耗或增加攻击酒层数")
 		owner.hand.append(null)
-		check(not game._use_dying_card(owner, sub) and owner.hand == [wrong, null], "自救：已救回的过期操作不收费用")
+		check(not await game._use_dying_card(owner, sub) and owner.hand == [wrong, null], "自救：已救回的过期操作不收费用")
 		owner.hp = 0
-		check(game._use_dying_card(owner, sub) and owner.hp == 1 and owner.hand == [wrong], "自救：任意牌可具体化为桃或酒")
+		check(await game._use_dying_card(owner, sub) and owner.hp == 1 and owner.hand == [wrong], "自救：任意牌可具体化为桃或酒")
 		check(game.deck._discard.back().sub_type == sub, "自救：任意牌按实际声明类型入弃牌堆")
 		owner.hp = 0
 		owner.mark_dead()
 		owner.hand.append(null)
-		check(not game._use_dying_card(owner, sub) and owner.hand == [wrong, null], "自救：已死亡不能用牌复活")
+		check(not await game._use_dying_card(owner, sub) and owner.hand == [wrong, null], "自救：已死亡不能用牌复活")
 
 	reset_players()
 	owner.hp = -2
@@ -411,9 +411,9 @@ func check_dying_payments():
 	owner.hp = -1
 	owner.equipment["weapon"] = CardData.CardSubType.HEAL_STAFF
 	owner.heal_staff_peach_used = false
-	check(not game._use_dying_card(owner, CardData.CardSubType.PEACH) and not owner.heal_staff_peach_used, "自救：支付失败不消耗治疗权杖首次桃")
+	check(not await game._use_dying_card(owner, CardData.CardSubType.PEACH) and not owner.heal_staff_peach_used, "自救：支付失败不消耗治疗权杖首次桃")
 	owner.hand.append(null)
-	check(game._use_dying_card(owner, CardData.CardSubType.PEACH) and owner.hp == 1 and owner.heal_staff_peach_used, "自救：先付桃再应用治疗权杖")
+	check(await game._use_dying_card(owner, CardData.CardSubType.PEACH) and owner.hp == 1 and owner.heal_staff_peach_used, "自救：先付桃再应用治疗权杖")
 	reset_players()
 
 # 四个生产入口必须经过同一个死亡前窗口；回调只模拟规则的保命结果，非完整预大习。

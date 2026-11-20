@@ -3389,6 +3389,28 @@ func _restore_equipment_payment(receipt: Dictionary, card: CardBase):
 	if receipt.pending != null:
 		_pending_determined_card = receipt.pending
 
+# The paid equipment can trigger a nested effect before its slot changes.
+# Keep the old equipment active during that window and never overwrite a new
+# occupant that arrived during the nested effect.
+func _prepare_heinrich_equipment(p: Player, card: CardBase, slot: String, previous_sub: int = -1,
+		previous_card: CardBase = null) -> Dictionary:
+	if not p.has_heinrich_meme():
+		return {"proceed": true, "action": null}
+	var action = _record_card_action(p, card)
+	var result = await _before_heinrich_card_effect(action, card.sub_type)
+	if result == CHOICE_INVALID:
+		deck.discard(card)
+		_abandon_card_actions([action])
+		return {"proceed": false}
+	var name_conflict = not Player.MOUNT_SLOTS.has(slot) and equipment_pool.is_claimed(card.sub_type) \
+		and not equipment_pool.is_claimed_original(card.sub_type, card)
+	if not p.is_alive() or name_conflict or p.equipment.get(slot, -1) != previous_sub \
+			or p.get_equipment_card(slot) != previous_card:
+		deck.discard(card)
+		_complete_card_actions([action])
+		return {"proceed": false}
+	return {"proceed": true, "action": action}
+
 # 确认窗口返回后才检查原装备与行动，再取手牌；落位成功后才弃旧牌并登记新名。
 func _replace_play_equipment_if_current(p: Player, slot: String, sub: CardData.CardSubType,
 		old_sub: CardData.CardSubType, old_card: CardBase, context_revision: int) -> bool:
@@ -3404,6 +3426,8 @@ func _replace_play_equipment_if_current(p: Player, slot: String, sub: CardData.C
 	var incoming = _take_play_card(p, sub)
 	if incoming == null:
 		return false
+	var prepared = await _prepare_heinrich_equipment(p, incoming, slot, old_sub, old_card)
+	if not prepared.proceed: return false
 	var removed = p.remove_equipment(slot)
 	if not p.equip_card_to_slot(slot, incoming):
 		if old_sub == CardData.CardSubType.HIDDEN_EQUIPMENT:
@@ -3414,10 +3438,12 @@ func _replace_play_equipment_if_current(p: Player, slot: String, sub: CardData.C
 		elif removed != null:
 			p.equip_card_to_slot(slot, removed)
 		_restore_equipment_payment(receipt, incoming)
+		_abandon_card_actions([prepared.action])
 		return false
 	if removed != null:
 		deck.discard(removed)
-	var action = _record_card_action(p, incoming, CardActionEvent.Kind.USE, true, false)
+	var action: CardActionEvent = prepared.action
+	if action == null: action = _record_card_action(p, incoming)
 	_claim_equipment_name(sub, incoming)
 	if await _await_hand_awakening(p) == CHOICE_INVALID:
 		_abandon_card_actions([action])
@@ -3688,10 +3714,18 @@ func execute_card_on_target(target: Player, sub: CardData.CardSubType):
 				return
 			card.source_seat = p.seat_index
 			card.judgment_nullification_count = nullification_count
-			target.judgment_cards.append(card)
 			if sub == CardData.CardSubType.INDULGENCE: turn_manager.use_card("indulgence")
 			elif sub == CardData.CardSubType.SUPPLY_SHORTAGE: turn_manager.use_card("supply_shortage")
 			var action = _record_card_action(p, card, CardActionEvent.Kind.USE, not virtual_use, virtual_use, [target])
+			if await _before_heinrich_card_effect(action, sub) == CHOICE_INVALID:
+				deck.discard(card)
+				_abandon_card_actions([action])
+				return
+			if not _has_character_body(target) or target.is_dead() or _has_delayed_card(target, sub):
+				deck.discard(card)
+				_complete_card_actions([action])
+				return
+			target.judgment_cards.append(card)
 			if await _await_hand_awakening(p) == CHOICE_INVALID:
 				_abandon_card_actions([action])
 				return
@@ -4090,8 +4124,12 @@ func play_card(sub: CardData.CardSubType):
 			turn_manager.use_card("wine")
 			deck.discard(used_wine)
 			var action = _record_card_action(p, used_wine, CardActionEvent.Kind.USE, true, false, [p])
-			if await _await_hand_awakening(p) == CHOICE_INVALID:
+			if await _before_heinrich_card_effect(action, sub) == CHOICE_INVALID \
+					or await _await_hand_awakening(p) == CHOICE_INVALID:
 				_abandon_card_actions([action])
+				return
+			if p.is_dead():
+				_complete_card_actions([action])
 				return
 			p.wine_stacks += 1
 			if p.get_weapon() == CardData.CardSubType.RAGING_AXE:
@@ -4108,7 +4146,7 @@ func play_card(sub: CardData.CardSubType):
 			if _pending_determined_card == null and _can_pay_farming_peach(p):
 				var cost = await _choose_farming_peach_payment(p)
 				if cost == "field":
-					_pay_farming_peach(p, p, func(): return _can_use_play_skill(p) and can_declare_basic(p, sub))
+					await _pay_farming_peach(p, p, func(): return _can_use_play_skill(p) and can_declare_basic(p, sub))
 					_reset_play_countdown_if_p0()
 					return
 				if cost != "hand": return
@@ -4118,8 +4156,12 @@ func play_card(sub: CardData.CardSubType):
 				return
 			deck.discard(used_peach)
 			var action = _record_card_action(p, used_peach, CardActionEvent.Kind.USE, true, false, [p])
-			if await _await_hand_awakening(p) == CHOICE_INVALID:
+			if await _before_heinrich_card_effect(action, sub) == CHOICE_INVALID \
+					or await _await_hand_awakening(p) == CHOICE_INVALID:
 				_abandon_card_actions([action])
+				return
+			if p.is_dead():
+				_complete_card_actions([action])
 				return
 			var healed = _heal_with_staff(p)
 			_update_debug("%s 使用了【桃】，回复 %d 点体力（%d/%d）" % [p.player_name, healed, p.hp, p.max_hp])
@@ -4224,8 +4266,16 @@ func play_card(sub: CardData.CardSubType):
 				return
 			card.source_seat = p.seat_index
 			card.judgment_nullification_count = nullification_count
-			p.judgment_cards.append(card)
 			var action = _record_card_action(p, card, CardActionEvent.Kind.USE, not virtual_use, virtual_use)
+			if await _before_heinrich_card_effect(action, sub) == CHOICE_INVALID:
+				deck.discard(card)
+				_abandon_card_actions([action])
+				return
+			if p.is_dead():
+				deck.discard(card)
+				_complete_card_actions([action])
+				return
+			p.judgment_cards.append(card)
 			if await _await_hand_awakening(p) == CHOICE_INVALID:
 				_abandon_card_actions([action])
 				return
@@ -4304,10 +4354,14 @@ func play_card(sub: CardData.CardSubType):
 			if equipped_card == null:
 				_update_debug("所选装备已不在牌区，取消装备")
 				return
+			var prepared = await _prepare_heinrich_equipment(p, equipped_card, "weapon")
+			if not prepared.proceed: return
 			if not p.equip_card_to_slot("weapon", equipped_card):
 				_restore_equipment_payment(receipt, equipped_card)
+				_abandon_card_actions([prepared.action])
 				return
-			var action = _record_card_action(p, equipped_card, CardActionEvent.Kind.USE, true, false)
+			var action: CardActionEvent = prepared.action
+			if action == null: action = _record_card_action(p, equipped_card)
 			_claim_equipment_name(sub, equipped_card)
 			if await _await_hand_awakening(p) == CHOICE_INVALID:
 				_abandon_card_actions([action])
@@ -4360,10 +4414,14 @@ func play_card(sub: CardData.CardSubType):
 			if equipped_card == null:
 				_update_debug("所选装备已不在牌区，取消装备")
 				return
+			var prepared = await _prepare_heinrich_equipment(p, equipped_card, "armor")
+			if not prepared.proceed: return
 			if not p.equip_card_to_slot("armor", equipped_card):
 				_restore_equipment_payment(receipt, equipped_card)
+				_abandon_card_actions([prepared.action])
 				return
-			var action = _record_card_action(p, equipped_card, CardActionEvent.Kind.USE, true, false)
+			var action: CardActionEvent = prepared.action
+			if action == null: action = _record_card_action(p, equipped_card)
 			_claim_equipment_name(sub, equipped_card)
 			if await _await_hand_awakening(p) == CHOICE_INVALID:
 				_abandon_card_actions([action])
@@ -4385,10 +4443,14 @@ func play_card(sub: CardData.CardSubType):
 				if equipped_card == null:
 					_update_debug("所选装备已不在牌区，取消装备")
 					return
+				var prepared = await _prepare_heinrich_equipment(p, equipped_card, p.get_free_mount_slot())
+				if not prepared.proceed: return
 				if not p.equip_mount_card(equipped_card):
 					_restore_equipment_payment(receipt, equipped_card)
+					_abandon_card_actions([prepared.action])
 					return
-				var action = _record_card_action(p, equipped_card, CardActionEvent.Kind.USE, true, false)
+				var action: CardActionEvent = prepared.action
+				if action == null: action = _record_card_action(p, equipped_card)
 				if await _await_hand_awakening(p) == CHOICE_INVALID:
 					_abandon_card_actions([action])
 					return
@@ -4447,17 +4509,21 @@ func play_card(sub: CardData.CardSubType):
 				_update_debug("所选装备已不在牌区，取消装备")
 				return
 			var old_sub = p.equipment[target_slot]
+			var prepared = await _prepare_heinrich_equipment(p, equipped_card, target_slot, old_sub, selected_mount.card)
+			if not prepared.proceed: return
 			var result = p.replace_mount_card_result(target_slot, equipped_card)
 			if not result.success:
 				payment_zone.insert(mini(payment_index, payment_zone.size()), null if was_blank else equipped_card)
 				if pending_card != null:
 					_pending_determined_card = pending_card
+				_abandon_card_actions([prepared.action])
 				_update_debug("坐骑替换失败，原牌已退回手牌区")
 				_sync_all_ui()
 				return
 			if result.replaced_card != null:
 				deck.discard(result.replaced_card)
-			var action = _record_card_action(p, equipped_card, CardActionEvent.Kind.USE, true, false)
+			var action: CardActionEvent = prepared.action
+			if action == null: action = _record_card_action(p, equipped_card)
 			if await _await_hand_awakening(p) == CHOICE_INVALID:
 				_abandon_card_actions([action])
 				return
@@ -12747,7 +12813,8 @@ func _maybe_sacrifice_result(_source: Player, target: Player, amount: int, _elem
 				return {"invalidated": true, "player": null} # 已支付的费用不回滚。
 			var action = _record_card_action(p, action_card, CardActionEvent.Kind.USE, yes_ah != "skill", yes_ah == "skill")
 			# Commit the paid event before any UI fallback can start awakening.
-			if await _await_hand_awakening(p) == CHOICE_INVALID:
+			if await _before_heinrich_card_effect(action, action.sub_type) == CHOICE_INVALID \
+					or await _await_hand_awakening(p) == CHOICE_INVALID:
 				return {"invalidated": true, "player": null, "card_action": action}
 			_sync_all_ui()
 			if not responder_valid.call():
@@ -13707,6 +13774,12 @@ func _pay_farming_peach(p: Player, recipient: Player, allowed: Callable) -> bool
 	p.farm_empty_fields += 1
 	var card = CardBase.create(CardData.CardSubType.PEACH)
 	var action = _record_card_action(p, card, CardActionEvent.Kind.USE, false, true, [recipient])
+	if await _before_heinrich_card_effect(action, action.sub_type) == CHOICE_INVALID:
+		_abandon_card_actions([action])
+		return false
+	if not _has_character_body(recipient) or recipient.is_dead():
+		_complete_card_actions([action])
+		return false
 	var before = recipient.hp
 	_heal_with_staff(p, recipient)
 	_history_event("skill", "%s 发动【种田】：好田当桃，获得1空田，%s回复%d体力" % [p.player_name, recipient.player_name, recipient.hp - before], p, [recipient])
@@ -13752,12 +13825,18 @@ func _use_rescue_card(rescuer: Player, dying: Player, sub: int) -> bool:
 		return false
 	if sub == RESCUE_EGG: return _spend_egg_to_heal(dying)
 	if sub == RESCUE_FIELD_PEACH:
-		return _pay_farming_peach(rescuer, dying, func(): return _rescue_options(rescuer, dying).has(RESCUE_FIELD_PEACH))
+		return await _pay_farming_peach(rescuer, dying, func(): return _rescue_options(rescuer, dying).has(RESCUE_FIELD_PEACH))
 	var card = HandPayment.take_card(rescuer, sub)
 	if card == null:
 		return false
 	deck.discard(card)
 	var action = _record_card_action(rescuer, card, CardActionEvent.Kind.USE, true, false, [dying])
+	if await _before_heinrich_card_effect(action, action.sub_type) == CHOICE_INVALID:
+		_abandon_card_actions([action])
+		return false
+	if not _has_character_body(dying) or dying.is_dead():
+		_complete_card_actions([action])
+		return false
 	var healed = 1
 	if sub == CardData.CardSubType.PEACH:
 		healed = _heal_with_staff(rescuer, dying)
@@ -13770,7 +13849,7 @@ func _use_rescue_card(rescuer: Player, dying: Player, sub: int) -> bool:
 
 # 兼容既有自救按钮/用例；不再有另一套支付逻辑。
 func _use_dying_card(dying: Player, sub: CardData.CardSubType) -> bool:
-	return _use_rescue_card(dying, dying, sub)
+	return await _use_rescue_card(dying, dying, sub)
 
 func _run_rescue_round(dying: Player) -> int:
 	if turn_manager == null or turn_manager.current_player_idx < 0 or turn_manager.current_player_idx >= players.size():
@@ -13790,7 +13869,11 @@ func _run_rescue_round(dying: Player) -> int:
 				_egg_rescue_turns.erase(dying)
 				return CHOICE_INVALID
 			var hp_before = dying.hp
-			if not _use_rescue_card(rescuer, dying, sub) or dying.hp <= hp_before:
+			var used = await _use_rescue_card(rescuer, dying, sub)
+			if not valid.call():
+				_egg_rescue_turns.erase(dying)
+				return CHOICE_INVALID
+			if not used or dying.hp <= hp_before:
 				break # 本人可连续出牌；拒绝/无牌/过期选择则轮到下一人。
 			# Q15/Q16: Peach has already healed; finish awakening/Corruption
 			# before the next Peach, responder or original dying parent.
@@ -13854,7 +13937,7 @@ func _choose_ai_rescue(rescuer: Player, dying: Player, options: Array[int]) -> i
 
 func _show_dying_prompt(dying: Player):
 	var sub = await _ask_rescue_card(dying, dying)
-	if sub != CHOICE_INVALID: _use_rescue_card(dying, dying, sub)
+	if sub != CHOICE_INVALID: await _use_rescue_card(dying, dying, sub)
 	return sub
 
 func _show_rescue_prompt(rescuer: Player, dying: Player, options: Array[int], allowed: Callable = Callable()) -> int:
