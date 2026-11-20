@@ -406,9 +406,9 @@ func strikes_used() -> int:
 # ---- 每回合卡牌使用次数（决斗/南蛮万箭/顺手拆桥/桃园/五谷）----
 
 # 查询是否还能使用（key: duel / aoe / steal / peach_garden / harvest）
-# limit 可选：指定上限（默认 -1 = 用内置上限；【霸王】杰基·斯特朗的决斗上限为 3）
+# limit 可选：为决斗或南蛮／万箭指定上限（默认 -1 = 用内置上限）
 func can_use(card_key: String, limit: int = -1, seat: Variant = -1) -> bool:
-	var limits = {"duel": 2 if limit < 0 else limit, "aoe": 2, "steal": 2,
+	var limits = {"duel": 2 if limit < 0 else limit, "aoe": 2 if limit < 0 else limit, "steal": 2,
 		"peach_garden": 1, "harvest": 1, "disarm": 1, "borrowed_sword": 2}
 	return not limits.has(card_key) or _get_turn_count(card_key, seat) < int(limits[card_key])
 

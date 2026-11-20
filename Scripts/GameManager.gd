@@ -1910,6 +1910,11 @@ func get_trick_targets(p: Player, sub: int) -> Array[Player]:
 		result.append(target)
 	return result
 
+func _can_use_attack_aoe(p: Player, quota_actor: Variant = -1) -> bool:
+	if p == null: return false
+	if quota_actor == -1: quota_actor = ActorIdentity.key_for(players, unit_registry, p)
+	return quota_actor != null and turn_manager.can_use("aoe", 3 if p.has_heinrich_meme() else 2, quota_actor)
+
 func can_declare_trick(p: Player, sub: int, virtual_payment: bool = false) -> bool:
 	if p.blocks_delayed_trick(sub): return false
 	if _game_over or not p.is_alive() or _is_kneeling(p) or not turn_manager.can_play_card() or (not virtual_payment and not _has_play_card(p, sub)):
@@ -1922,7 +1927,7 @@ func can_declare_trick(p: Player, sub: int, virtual_payment: bool = false) -> bo
 		CardData.CardSubType.SNATCH, CardData.CardSubType.DISMANTLE:
 			return turn_manager.can_use("steal")
 		CardData.CardSubType.BARBARIAN_INVASION, CardData.CardSubType.VOLLEY_OF_ARROWS:
-			return turn_manager.can_use("aoe")
+			return _can_use_attack_aoe(p)
 		CardData.CardSubType.PEACH_GARDEN:
 			return turn_manager.can_use("peach_garden")
 		CardData.CardSubType.HARVEST:
@@ -4195,15 +4200,15 @@ func play_card(sub: CardData.CardSubType):
 			_enter_targeting_mode(sub)
 
 		CardData.CardSubType.BARBARIAN_INVASION:
-			if not turn_manager.can_use("aoe"):
-				_update_debug("本回合【南蛮入侵】/【万箭齐发】已使用 2 次")
+			if not _can_use_attack_aoe(p):
+				_update_debug("本回合【南蛮入侵】/【万箭齐发】已达使用上限")
 				return
 			if not await _choose_yes_ah_for_play(p, "南蛮入侵"): return
 			await _play_aoe(CardData.CardSubType.STRIKE, "南蛮入侵", "杀")
 
 		CardData.CardSubType.VOLLEY_OF_ARROWS:
-			if not turn_manager.can_use("aoe"):
-				_update_debug("本回合【南蛮入侵】/【万箭齐发】已使用 2 次")
+			if not _can_use_attack_aoe(p):
+				_update_debug("本回合【南蛮入侵】/【万箭齐发】已达使用上限")
 				return
 			if not await _choose_yes_ah_for_play(p, "万箭齐发"): return
 			await _play_aoe(CardData.CardSubType.DODGE, "万箭齐发", "闪")
@@ -4552,6 +4557,7 @@ func play_card(sub: CardData.CardSubType):
 func _play_aoe(required_sub: CardData.CardSubType, card_name: String, required_name: String):
 	var response_revision = turn_manager.get_context_revision()
 	var p = _play_actor()
+	if not _can_use_attack_aoe(p): return
 
 	# 消耗手牌
 	var card_sub: CardData.CardSubType
@@ -5077,7 +5083,8 @@ func _prep_effect_candidates(attacker: Player, target: Player, current_sub: int,
 		if sub == CardData.CardSubType.PEACH_GARDEN: category = "peach_garden"
 		elif sub == CardData.CardSubType.HARVEST: category = "harvest"
 		elif sub == CardData.CardSubType.DISARM: category = "disarm"
-		if sub != current_sub and turn_manager.can_use(category, -1, quota_actor): candidates.append(sub)
+		var permitted = _can_use_attack_aoe(attacker, quota_actor) if category == "aoe" else turn_manager.can_use(category, -1, quota_actor)
+		if sub != current_sub and permitted: candidates.append(sub)
 	return candidates
 
 # UNIT-18: a dragon's AOE designating both players cannot shrink to a single
@@ -14022,7 +14029,8 @@ func _on_play_btn_pressed():
 		return
 
 	var selector = _selector_scene.instantiate()
-	selector.player = _play_actor()
+	selector.player = p
+	selector.attack_aoe_allowed = _can_use_attack_aoe(p)
 	$UI.add_child(selector)
 	selector.confirmed.connect(_on_selector_confirmed)
 	selector.cancelled.connect(_on_selector_cancelled)

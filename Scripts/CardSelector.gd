@@ -16,6 +16,7 @@ signal determined_card_clicked(card: CardBase)
 
 # 当前玩家（由 GameManager 注入，用于显示「已确定的牌」）
 var player: Player = null
+var attack_aoe_allowed := true
 
 var _selected_sub: CardData.CardSubType = -1
 var _confirm_pending := false
@@ -287,11 +288,15 @@ func _render_armors():
 	_render_card_grid_into(box, EQUIP_ARMOR, _render_equipment)
 	_add_back_button(box)
 
+func _card_disabled(sub: CardData.CardSubType) -> bool:
+	return (player != null and player.blocks_delayed_trick(sub)) or (not attack_aoe_allowed \
+		and sub in [CardData.CardSubType.BARBARIAN_INVASION, CardData.CardSubType.VOLLEY_OF_ARROWS])
+
 func _render_card_grid_into(box: VBoxContainer, cards: Array, _back_target: Callable):
 	var g = _make_grid(2)
 	for sub in cards:
 		var btn = _add_btn(g, CardData.get_type_name(sub), _on_sub_chosen.bind(sub))
-		btn.disabled = player != null and player.blocks_delayed_trick(sub)
+		btn.disabled = _card_disabled(sub)
 		_bind_tooltip(btn, sub)
 	box.add_child(g)
 
@@ -319,7 +324,7 @@ func _add_determined_section(box: VBoxContainer):
 	box.add_child(label)
 	for card in player.determined_cards:
 		var d_btn = _add_btn(box, card.card_name, _on_determined_card_clicked.bind(card))
-		d_btn.disabled = player.blocks_delayed_trick(card.sub_type)
+		d_btn.disabled = _card_disabled(card.sub_type)
 		_bind_tooltip(d_btn, card.sub_type)
 
 # ============ 选择逻辑 ============
