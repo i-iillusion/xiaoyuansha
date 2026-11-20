@@ -3749,8 +3749,9 @@ func _prepare_strike_target(p: Player, target: Player, ignore_restrictions: bool
 
 	# 雌雄双股剑：使用【杀】指定异性目标后，可令其选择：弃一张手牌 / 令你摸一张牌
 	# 时机在目标响应（出闪）之前，先于伤害结算（与方天画戟互斥武器，正常不会同时触发）
-	if target.is_alive() and p.has_chixiong_effect() and p.is_opposite_gender_to(target) \
-			and target.get_armor() != CardData.CardSubType.QINGGANG_SHIELD:
+	var homophobia = _heinrich_strike_choice_available(p, target)
+	if homophobia or (target.is_alive() and p.has_chixiong_effect() and p.is_opposite_gender_to(target) \
+			and target.get_armor() != CardData.CardSubType.QINGGANG_SHIELD):
 		var original_weapon = p.get_equipment_card("weapon")
 		var virtual_source = p.has_virtual_chixiong_effect()
 		var source_general = p.general_name
@@ -3764,16 +3765,22 @@ func _prepare_strike_target(p: Player, target: Player, ignore_restrictions: bool
 				and lifecycle == _dying_lifecycle_generation \
 				and _has_character_body(target) and target.is_alive()
 		var choice_valid = func():
-			return hit_valid.call() and _has_character_body(p) and p.is_alive() \
-				and p.has_chixiong_effect() and p.has_virtual_chixiong_effect() == virtual_source \
-				and p.general_name == source_general and p.general_reset_revision == source_reset \
-				and target.general_reset_revision == target_reset and [p.gender, target.gender] == genders \
+			if not hit_valid.call() or not _has_character_body(p) or not p.is_alive() \
+					or p.general_name != source_general or p.general_reset_revision != source_reset \
+					or target.general_reset_revision != target_reset or [p.gender, target.gender] != genders:
+				return false
+			if homophobia: return _heinrich_strike_choice_available(p, target)
+			return p.has_chixiong_effect() and p.has_virtual_chixiong_effect() == virtual_source \
 				and p.get_equipment_card("weapon") == original_weapon and p.is_opposite_gender_to(target) \
 				and target.get_armor() != CardData.CardSubType.QINGGANG_SHIELD
 		var activate = 1
 		if _is_human(p):
 			_set_input_player(p)
-			activate = await _ask_chixiong_activate(target.player_name, choice_valid)
+			if homophobia:
+				var selection = await _show_choice_popup("对 %s 发动【恐同】？" % target.player_name, ["发动恐同"], choice_valid)
+				activate = CHOICE_INVALID if selection == CHOICE_INVALID else int(selection == 0)
+			else:
+				activate = await _ask_chixiong_activate(target.player_name, choice_valid)
 		if not hit_valid.call():
 			return false
 		if p.is_dead():
@@ -3782,7 +3789,7 @@ func _prepare_strike_target(p: Player, target: Player, ignore_restrictions: bool
 			invalid_out.append(true)
 			return false
 		if activate == 1:
-			var resolved = await _resolve_chixiong(p, target, choice_valid, invalid_out)
+			var resolved = await _resolve_chixiong(p, target, choice_valid, invalid_out, homophobia)
 			if not hit_valid.call():
 				return false
 			if p.is_dead():
@@ -3792,6 +3799,11 @@ func _prepare_strike_target(p: Player, target: Player, ignore_restrictions: bool
 				return false # Resolver owns pre-confirmation checks; committed reaction may remove the weapon.
 
 	return true
+
+func _heinrich_strike_choice_available(source: Player, target: Player) -> bool:
+	# I05f-2-Q3: called after equipment clashes, including during revalidation.
+	return source.has_heinrich_homophobia() and source.is_alive() and not source.equipment.has("weapon") \
+		and players.has(target) and target.is_alive() and source.gender in ["male", "female"] and source.gender == target.gender
 
 # 【方天画戟】多目标杀：一次打出、逐目标结算。
 
@@ -5381,7 +5393,7 @@ func _before_external_card_loss(source: Player, reason: String, losses: Array[Di
 	# Incomplete/private reaction must not alter existing legacy cleanup paths,
 	# including a hidden placeholder that has no physical card to protect.
 	if not _david_rules_enabled or (not _card_loss_reaction_override.is_valid() and not _wrestling_rules_enabled) or losses.is_empty() \
-			or reason not in ["dismantle", "snatch", "ice_sword", "equipment_swap", "disarm", "borrowed_weapon", "chixiong", "gou_lian", "zhuangbi", "campus", "medicine", "corruption"]:
+			or reason not in ["dismantle", "snatch", "ice_sword", "equipment_swap", "disarm", "borrowed_weapon", "chixiong", "homophobia", "gou_lian", "zhuangbi", "campus", "medicine", "corruption"]:
 		return CardLossTransaction.Outcome.ALLOW
 	var tx = CardLossTransaction.new(source, reason, losses)
 	var revision = turn_manager.get_context_revision()
@@ -6288,7 +6300,7 @@ func _ask_chixiong_activate(target_name: String, allowed: Callable = Callable())
 
 # 结算雌雄双股剑：目标选择「弃置一张手牌」或「令使用者摸一张牌」
 # 目标没有手牌时只能选择令使用者摸一张牌（原版规则）
-func _resolve_chixiong(p: Player, target: Player, allowed: Callable = Callable(), invalid_out: Array = []) -> bool:
+func _resolve_chixiong(p: Player, target: Player, allowed: Callable = Callable(), invalid_out: Array = [], homophobia: bool = false) -> bool:
 	if _game_over or p == null or target == null or not p.is_alive() or not target.is_alive():
 		return false
 	var generation = _dying_lifecycle_generation
@@ -6298,7 +6310,8 @@ func _resolve_chixiong(p: Player, target: Player, allowed: Callable = Callable()
 			and turn_manager.get_context_revision() == revision and (not allowed.is_valid() or allowed.call())
 	if not valid.call():
 		return false
-	_public_result("%s 发动【雌雄双股剑】，令 %s 选择：弃置一张手牌 / 令 %s 摸一张牌" % [p.player_name, target.player_name, p.player_name])
+	var skill_name = "恐同" if homophobia else "雌雄双股剑"
+	_public_result("%s 发动【%s】，令 %s 选择：弃置一张手牌 / 令 %s 摸一张牌" % [p.player_name, skill_name, target.player_name, p.player_name])
 
 	if target.hand_size() <= 0:
 		var batch = _draw_blank_cards(p, 1)
@@ -6311,12 +6324,15 @@ func _resolve_chixiong(p: Player, target: Player, allowed: Callable = Callable()
 		return true # Draw committed; a nested reaction may remove the original sword.
 
 	var choice = 0
-	if _chixiong_target_override.is_valid():
+	if not homophobia and _chixiong_target_override.is_valid():
 		var result = await _chixiong_target_override.call()
 		choice = CHOICE_INVALID if typeof(result) == TYPE_INT and result == CHOICE_INVALID else (1 if result else 0)
 	elif _is_human(target):
 		_set_input_player(target)
-		choice = await _show_chixiong_target_prompt(p.player_name, valid)
+		if homophobia:
+			choice = await _show_choice_popup("你被【恐同】指定，请选择一项", ["令 %s 摸一张牌" % p.player_name, "弃置一张手牌"], valid, false)
+		else:
+			choice = await _show_chixiong_target_prompt(p.player_name, valid)
 	else:
 		# AI 目标：50% 概率弃一张手牌
 		choice = 1 if randi() % 2 == 0 else 0
@@ -6326,7 +6342,7 @@ func _resolve_chixiong(p: Player, target: Player, allowed: Callable = Callable()
 	if choice == 1:
 		# 已选择弃牌分支；烈火盾不替代雌雄失牌，快照失效重新选择。
 		while valid.call() and target.hand_size() > 0:
-			var outcome = await _select_hand_discard_result(target, 1, true, valid, p)
+			var outcome = await _select_hand_discard_result(target, 1, true, valid, p, "homophobia" if homophobia else "chixiong")
 			if outcome == HandDiscardOutcome.EFFECT_PREVENTED:
 				_sync_all_ui()
 				return true # No fallback draw; the chosen weapon effect was prevented.
@@ -10789,7 +10805,7 @@ func _try_reclaim_good_deeds(owner: Player, allowed: Callable) -> int:
 
 func _gay_target_valid(actor: Player, target: Player) -> bool:
 	return target != null and _has_character_body(target) and target != actor and target.is_alive() \
-		and not target.blocks_gay_target() and target.gender == actor.gender and target.hp < target.max_hp and not _is_kneeling(target) \
+		and not target.has_heinrich_homophobia() and target.gender == actor.gender and target.hp < target.max_hp and not _is_kneeling(target) \
 		and _can_target_body(actor, target) and _mountain_effect_reaches(_retained_effect_anchor(actor), target)
 
 func _on_gay_skill_clicked(p: Player) -> void:

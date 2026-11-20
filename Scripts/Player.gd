@@ -26,7 +26,7 @@ var general_name: String = "稻草人"
 # I05f-1: testable server capability until Heinrich opens in the roster.
 var heinrich_homophobia_enabled := false
 
-func blocks_gay_target() -> bool:
+func has_heinrich_homophobia() -> bool:
 	return heinrich_homophobia_enabled and general_name == "海因里希·迷因"
 
 # I05e-2a: private server capability, not a restored general-card field.
