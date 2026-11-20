@@ -1047,6 +1047,8 @@ func start_game():
 		p.sally_woman_enabled = p.general_name == "萨利·赛克斯"
 		p.sally_smoking_enabled = p.general_name == "萨利·赛克斯"
 		p.sally_surgery_enabled = p.general_name == "萨利·赛克斯"
+		p.heinrich_homophobia_enabled = p.general_name == "海因里希·迷因"
+		p.heinrich_meme_enabled = p.general_name == "海因里希·迷因"
 		p.max_hp = GeneralData.get_max_hp(p.general_name, player_count)
 		# Classic >=5 baseline: identity bonus is separate from
 		# the general snapshot, and must be set before Player._ready initializes HP.

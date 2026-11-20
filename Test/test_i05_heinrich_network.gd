@@ -6,6 +6,8 @@ var session: LanSession
 var barrier
 var child := false
 var host_controller := false
+var choose_heinrich := false
+var mode := ""
 var port := 0
 var size := 3
 var checks := 0
@@ -66,8 +68,11 @@ func run():
 	for arg in OS.get_cmdline_user_args():
 		if arg == "--lan-child": child = true
 		if arg == "--host-controller": host_controller = true
+		if arg == "--choose-heinrich": choose_heinrich = true
+		if arg.begins_with("--mode="): mode = arg.trim_prefix("--mode=")
 		if arg.begins_with("--port="): port = int(arg.trim_prefix("--port="))
 		if arg.begins_with("--players="): size = int(arg.trim_prefix("--players="))
+	if mode.is_empty(): mode = GameModes.CLASSIC if size == 5 else GameModes.FREE_FOR_ALL
 	session = LanSession.new()
 	session.name = "Session"
 	root.add_child(session)
@@ -84,20 +89,21 @@ func run():
 		session.lobby_changed.connect(func(state):
 			if state.is_empty() or state.playing: return
 			for member in state.members:
-				if member.peer == session.multiplayer.get_unique_id() and not member.ready: session.choose("稻草人", true))
+				if member.peer == session.multiplayer.get_unique_id() and not member.ready:
+					session.choose(HEINRICH if choose_heinrich else "稻草人", true))
 		check(session.join_room("127.0.0.1", "Remote", port) == OK, "I05f isolated client joins the real room")
 	else:
 		port = 26000 + randi_range(0, 10000)
-		var mode = GameModes.CLASSIC if size == 5 else GameModes.FREE_FOR_ALL
 		check(session.host("Host", size, port, mode) == OK, "I05f real ENet host starts")
-		session.choose("稻草人", true)
+		session.choose(HEINRICH if host_controller else "稻草人", true)
 		DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path("res://.git/lan-tests"))
 		for i in range(1, size):
 			var path = ProjectSettings.globalize_path("res://.git/lan-tests/heinrich-%d-%d.log" % [port, i])
 			child_logs.append(path)
 			var args = PackedStringArray(["--headless", "--disable-render-loop", "--log-file", path, "--path",
 				ProjectSettings.globalize_path("res://"), "--script", "res://Test/test_i05_heinrich_network.gd",
-				"--", "--lan-child", "--port="+str(port), "--players="+str(size)])
+				"--", "--lan-child", "--port="+str(port), "--players="+str(size), "--mode="+mode])
+			if i == 1 and not host_controller: args.append("--choose-heinrich")
 			var pid = OS.create_process(OS.get_executable_path(), args)
 			check(pid > 0, "I05f independent client process starts")
 			if pid > 0: children.append(pid)
@@ -110,11 +116,12 @@ func run():
 		if not child and game == null and session.members.size() == size and session.members.values().all(func(member): return member.ready):
 			if session.begin_match():
 				game = session.bridge.game
-				# Only the test fixture enables the incomplete character. The
-				# actual card choice, payment, prompt and answer travel normally.
-				hero = game.players[0 if host_controller else 1]
-				hero.general_name = HEINRICH
-				hero.heinrich_meme_enabled = true
+				var heroes = game.players.filter(func(player): return player.general_name == HEINRICH)
+				check(heroes.size() == 1, "I05f real room assigns exactly one chosen Heinrich")
+				if heroes.size() != 1: break
+				hero = heroes[0]
+				check((hero.seat_index == 0) == host_controller and hero.has_heinrich_meme() and hero.has_heinrich_homophobia()
+					and hero.hp == 4 + hero.identity_max_hp_bonus, "I05f real room enables both skills and correct HP on the chosen seat")
 				game.card_action_committed.connect(func(event): facts.append(event))
 				session._publish_states()
 		if game != null:

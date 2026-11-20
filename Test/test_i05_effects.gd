@@ -21,5 +21,6 @@ func run():
 	load("res://Test/i05_heinrich_meme_counter_cases.gd").new().run(self)
 	await load("res://Test/i05_heinrich_meme_effect_cases.gd").new().run(self)
 	await load("res://Test/i05_heinrich_aoe_quota_cases.gd").new().run(self)
+	await load("res://Test/i05_heinrich_public_opening_cases.gd").new().run(self)
 	print("RESULT: %d asserts, %d failures"%[checks,failures])
 	quit(1 if failures else 0)
