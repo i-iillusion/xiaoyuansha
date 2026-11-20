@@ -10789,7 +10789,7 @@ func _try_reclaim_good_deeds(owner: Player, allowed: Callable) -> int:
 
 func _gay_target_valid(actor: Player, target: Player) -> bool:
 	return target != null and _has_character_body(target) and target != actor and target.is_alive() \
-		and target.gender == actor.gender and target.hp < target.max_hp and not _is_kneeling(target) \
+		and not target.blocks_gay_target() and target.gender == actor.gender and target.hp < target.max_hp and not _is_kneeling(target) \
 		and _can_target_body(actor, target) and _mountain_effect_reaches(_retained_effect_anchor(actor), target)
 
 func _on_gay_skill_clicked(p: Player) -> void:
