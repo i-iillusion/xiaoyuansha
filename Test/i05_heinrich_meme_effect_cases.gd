@@ -1,0 +1,92 @@
+extends RefCounted
+
+func strike(game, target, completed: Array) -> void:
+	await game.execute_card_on_target(target, CardData.CardSubType.STRIKE)
+	completed.append(true)
+
+func duel(game, target, completed: Array) -> void:
+	await game.execute_card_on_target(target, CardData.CardSubType.DUEL)
+	completed.append(true)
+
+func virtual_duel(game, owner, target, completed: Array) -> void:
+	await game._resolve_wrestling_counter(owner, target)
+	completed.append(true)
+
+func run(t) -> void:
+	var saved = [GameManager.selected_players, GameManager.selected_mode, GameManager.selected_general, GameManager.random_general, GameManager.random_identity]
+	var fixture = load("res://Test/i05_sally_jiegui_cases.gd").new()
+	var controls = load("res://Test/i05_sally_smoking_action_cases.gd").new()
+	for mode in ["confirm", "extra", "timeout", "virtual", "replacement"]:
+		var game = fixture.fixture(t)
+		var owner: Player = game.players[0]
+		var target: Player = game.players[4]
+		var isolated: Player = game.players[1]
+		owner.general_name = "海因里希·迷因"
+		owner.heinrich_meme_enabled = true
+		owner.max_hp = 5
+		owner.hp = 4
+		var bridge = LanGameBridge.new()
+		t.root.add_child(bridge)
+		bridge.game = game
+		var completed: Array = []
+		var dragon: Player
+		if mode == "replacement":
+			var leo: Player = game.players[2]
+			leo.general_name = "里奥·普利威尔"
+			leo.prep_tokens = 1
+			game._prep_replace_override = func(_who, _actor, _fixed, _current, _options):
+				return CardData.CardSubType.PEACH_GARDEN
+			owner.heinrich_meme_counter.record(game.turn_manager.turn_id, CardData.CardSubType.PEACH_GARDEN)
+			owner.heinrich_meme_counter.record(game.turn_manager.turn_id, CardData.CardSubType.PEACH_GARDEN)
+			owner.hand.append(CardBase.create(CardData.CardSubType.DUEL))
+			duel(game, target, completed)
+		elif mode == "virtual":
+			# Feed the existing virtual Duel boundary, with future copied skills
+			# represented by the enabled test body rather than opening the roster.
+			owner.heinrich_meme_counter.record(game.turn_manager.turn_id, CardData.CardSubType.DUEL)
+			owner.heinrich_meme_counter.record(game.turn_manager.turn_id, CardData.CardSubType.DUEL)
+			virtual_duel(game, owner, target, completed)
+		else:
+			owner.heinrich_meme_counter.record(game.turn_manager.turn_id, CardData.CardSubType.FIRE_STRIKE)
+			owner.heinrich_meme_counter.record(game.turn_manager.turn_id, CardData.CardSubType.THUNDER_STRIKE)
+			owner.hand.append(CardBase.create(CardData.CardSubType.STRIKE))
+			if mode == "extra": owner.heinrich_meme_uses = 2
+			game._spawn_mountain_at(target, 0, 1)
+			game._spawn_mountain_at(target, 3, 4)
+			dragon = load("res://Test/i03_summon_cases.gd").new().seed_dragon(game, target)
+			if mode == "extra":
+				var witnesses: Array[Player] = [owner]
+				game.fire_dragon_state.record_use(game.unit_registry.id_for(dragon), 1, witnesses)
+			strike(game, target, completed)
+		await t.process_frame
+		var confirm = controls.token(bridge, 0, "发动玩烂梗")
+		t.check(not confirm.is_empty() and owner.hand.is_empty() and target.hp == 5 and completed.is_empty(), "I05f-3b accepted card opens skill before effect: " + mode)
+		if not confirm.is_empty():
+			t.check(not bridge.submit(4, confirm), "I05f-3b skill prompt belongs to the actual card actor")
+			if mode == "timeout": game._countdown_on_timeout.call()
+			else: bridge.submit(0, confirm)
+		if mode == "extra":
+			await t.process_frame
+			var add = controls.token(bridge, 0, "追加一轮")
+			t.check(not add.is_empty() and target.hp == 5 and not bridge.submit(0, confirm), "I05f-3b third activation asks before either damage round")
+			if not add.is_empty(): bridge.submit(0, add)
+		for _frame in 4: await t.process_frame
+		var expected_hp = {"confirm": 3, "extra": 2, "timeout": 4, "virtual": 3, "replacement": 5}
+		t.check(completed == [true] and target.hp == expected_hp[mode] and game._pending_card_actions.is_empty(), "I05f-3b finish original card after skill: " + mode)
+		var uses = 3 if mode == "extra" else int(mode != "timeout")
+		t.check(owner.heinrich_meme_uses == uses, "I05f-3b only confirmation counts as activation: " + mode)
+		if mode == "replacement":
+			t.check(owner.hp == 5 and owner.heinrich_meme_counter.count(CardData.CardSubType.DUEL) == 0, "I05f-3b only final replacement name counts")
+		elif mode == "virtual":
+			t.check(owner.heinrich_meme_counter.count(CardData.CardSubType.DUEL) == 3, "I05f-3b no-hand virtual use counts exactly once")
+		else:
+			t.check(dragon.hp == (1 if mode == "extra" else 3), "I05f-3b only revealed Dragon takes damage")
+			t.check(isolated.hp == 5 and owner.heinrich_meme_counter.count(CardData.CardSubType.STRIKE) == 3, "I05f-3b isolated target excluded and three Strike names grouped")
+		bridge.game = null
+		bridge.queue_free()
+		await fixture.dispose(t, game)
+	GameManager.selected_players = saved[0]
+	GameManager.selected_mode = saved[1]
+	GameManager.selected_general = saved[2]
+	GameManager.random_general = saved[3]
+	GameManager.random_identity = saved[4]

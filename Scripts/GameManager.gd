@@ -3449,6 +3449,62 @@ func _record_card_action(p: Player, card: CardBase, kind: CardActionEvent.Kind =
 	card_action_committed.emit(event)
 	return event
 
+# Count only at the accepted effect boundary. Immediate tricks reach here
+# after all Prep replacements, while responses and Strikes already know their name.
+func _before_heinrich_card_effect(action: CardActionEvent, effective: CardData.CardSubType) -> int:
+	var actor = action.actor_body
+	if not _has_character_body(actor) or not actor.has_heinrich_meme() or not actor.is_alive():
+		return 0
+	var pending = _pending_card_actions.get(action.id, {})
+	if pending.is_empty() or pending.get("meme_counted", false):
+		return 0
+	var generation = _dying_lifecycle_generation
+	var revision = turn_manager.get_context_revision()
+	if pending.generation != generation or action.turn_id != turn_manager.turn_id:
+		return CHOICE_INVALID
+	pending["meme_counted"] = true
+	if not actor.heinrich_meme_counter.record(action.turn_id, effective) or not _is_human(actor):
+		return 0
+	var reset_revision = actor.general_reset_revision
+	var context_valid = func():
+		return not _game_over and generation == _dying_lifecycle_generation and revision == turn_manager.get_context_revision()
+	var offer_valid = func():
+		return context_valid.call() and _has_character_body(actor) and actor.is_alive() \
+			and actor.has_heinrich_meme() and reset_revision == actor.general_reset_revision
+	var previous_input = _input_seat
+	_set_input_player(actor)
+	var answer = await _show_choice_popup("是否发动【玩烂梗】？", ["发动玩烂梗"], offer_valid)
+	if answer != 0:
+		if context_valid.call(): _input_seat = previous_input
+		return 0 if context_valid.call() else CHOICE_INVALID
+	actor.heinrich_meme_uses += 1
+	var rounds = 1
+	if actor.heinrich_meme_uses == 3:
+		answer = await _show_choice_popup("【玩烂梗】：是否追加一轮伤害？", ["追加一轮"], offer_valid)
+		if answer == CHOICE_INVALID:
+			if context_valid.call(): _input_seat = previous_input
+			return 0 if context_valid.call() else CHOICE_INVALID
+		if answer == 0: rounds += 1
+	_input_seat = previous_input
+	_public_result("%s 发动【玩烂梗】" % actor.player_name)
+	var anchor = _retained_effect_anchor(actor)
+	var targets: Array[Player] = []
+	for target in _character_order_from(actor):
+		if target != actor and target.is_alive() and not _is_kneeling(target) \
+				and _can_target_body(actor, target) and _mountain_effect_reaches(anchor, target):
+			targets.append(target)
+	for _round_index in rounds:
+		for target in targets:
+			if not context_valid.call(): return CHOICE_INVALID
+			if not _has_character_body(target) or not target.is_alive(): continue
+			var source = actor if actor.is_alive() else null
+			var damage = await _deal_damage_result(source, target, 1, EffectChain.DamageType.PHYSICAL)
+			if damage.invalidated or not context_valid.call():
+				if context_valid.call(): _input_seat = previous_input
+				return CHOICE_INVALID
+	_input_seat = previous_input
+	return 0
+
 func _apply_farming_card_action(p: Player, event: CardActionEvent) -> void:
 	# Q1: committed, before responses, rather than Leo's completion boundary.
 	# This hook is invoked once by _record_card_action, never by completion/replay.
@@ -3546,7 +3602,8 @@ func execute_card_on_target(target: Player, sub: CardData.CardSubType):
 			# 已在计数、酒和青龙效果前支付物理手牌，保留原实例。
 			deck.discard(card)
 			var action = _record_card_action(p, card, CardActionEvent.Kind.USE, true, false, [target])
-			if await _record_strike_played(p) == CHOICE_INVALID or _game_over \
+			if await _before_heinrich_card_effect(action, action.sub_type) == CHOICE_INVALID \
+					or await _record_strike_played(p) == CHOICE_INVALID or _game_over \
 					or action_revision != turn_manager.get_context_revision() or action_generation != _dying_lifecycle_generation:
 				_abandon_card_actions([action])
 				return
@@ -3833,7 +3890,8 @@ func execute_multi_strike(targets: Array[Player], sub: CardData.CardSubType):
 	base_damage += _rage_bonus(p)
 	deck.discard(card)
 	var action = _record_card_action(p, card, CardActionEvent.Kind.USE, true, false, targets)
-	if await _record_strike_played(p) == CHOICE_INVALID or _game_over \
+	if await _before_heinrich_card_effect(action, action.sub_type) == CHOICE_INVALID \
+			or await _record_strike_played(p) == CHOICE_INVALID or _game_over \
 			or action_revision != turn_manager.get_context_revision() or action_generation != _dying_lifecycle_generation:
 		_abandon_card_actions([action])
 		return
@@ -4561,6 +4619,9 @@ func _ask_basic_card_response_result(p: Player, expected: CardData.CardSubType, 
 		return BasicResponseOutcome.DECLINED
 	deck.discard(used_card)
 	var action = _record_card_action(p, used_card, CardActionEvent.Kind.RESPONSE, true, false)
+	if await _before_heinrich_card_effect(action, action.sub_type) == CHOICE_INVALID:
+		_abandon_card_actions([action])
+		return BasicResponseOutcome.INVALIDATED
 	# Q12: a committed last-card response must finish awakening before Bagua.
 	if await _await_hand_awakening(p) == CHOICE_INVALID or _game_over \
 			or generation != _dying_lifecycle_generation or revision != turn_manager.get_context_revision():
@@ -5186,7 +5247,8 @@ func _resolve_borrowed_strike(first: Player, targets: Array, strike_sub: int, al
 	deck.discard(card)
 	var strike_action = _record_card_action(first, card, CardActionEvent.Kind.USE, true, false, seen)
 	var damage = 1 + first.consume_wine_bonus() + _rage_bonus(first)
-	if await _record_strike_played(first) == CHOICE_INVALID or _game_over \
+	if await _before_heinrich_card_effect(strike_action, strike_action.sub_type) == CHOICE_INVALID \
+			or await _record_strike_played(first) == CHOICE_INVALID or _game_over \
 			or generation != _dying_lifecycle_generation or revision != turn_manager.get_context_revision():
 		_abandon_card_actions([strike_action])
 		return CHOICE_INVALID
@@ -5227,6 +5289,9 @@ func _replace_paid_global(p: Player, sub: int, actions: Array[CardActionEvent], 
 func _resolve_prep_effect(p: Player, original_targets: Array, sub: int, actions: Array[CardActionEvent], replacements: Array, allowed: Callable, revision: int, zone: String = "", roster: Array[Player] = [], extra_duel: bool = false, quota_actor: Variant = -1):
 	var generation = _dying_lifecycle_generation
 	if sub == CHOICE_INVALID or not allowed.call():
+		_abandon_card_actions(actions)
+		return
+	if not actions.is_empty() and await _before_heinrich_card_effect(actions[0], sub) == CHOICE_INVALID:
 		_abandon_card_actions(actions)
 		return
 	_history_event("effect", "%s 的本次效果为【%s】" % [p.player_name, CardData.get_type_name(sub)], p, original_targets, {"effective": sub})
@@ -7332,7 +7397,8 @@ func _ask_nullification_round_result(desc: String, allowed: Callable = Callable(
 				action_card = used_card
 				paid_response[0] = true
 			var action = _record_card_action(p, action_card, CardActionEvent.Kind.USE, not virtual_use, virtual_use)
-			if await _await_hand_awakening(p) == CHOICE_INVALID or not responder_valid.call():
+			if await _before_heinrich_card_effect(action, action.sub_type) == CHOICE_INVALID \
+					or await _await_hand_awakening(p) == CHOICE_INVALID or not responder_valid.call():
 				return {"outcome": NullificationOutcome.INVALIDATED, "actor_name": "", "card_action": action}
 			_update_debug("%s 打出了【无懈可击】" % p.player_name)
 			_sync_all_ui()
@@ -10446,7 +10512,8 @@ func _execute_shensu_strike(p: Player, target: Player) -> void:
 	if p.wine_stacks > 0:
 		base_damage += p.consume_wine_bonus()
 		_update_debug("%s 的【酒】加成：神速杀伤害 +%d" % [p.player_name, base_damage - 1])
-	if await _record_strike_played(p) == CHOICE_INVALID or _game_over \
+	if await _before_heinrich_card_effect(action, action.sub_type) == CHOICE_INVALID \
+			or await _record_strike_played(p) == CHOICE_INVALID or _game_over \
 			or generation != _dying_lifecycle_generation or revision != turn_manager.get_context_revision():
 		_abandon_card_actions([action])
 		return
