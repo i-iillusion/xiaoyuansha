@@ -89,6 +89,8 @@ func run(t) -> void:
 	await check_bonus_tiers(t, fixture, controls, true)
 	await check_remaining_entries(t, fixture, controls)
 	await check_ai_and_stale_window(t, fixture, controls)
+	await check_self_rescue(t, fixture, controls)
+	await check_committed_aoe_after_source_death(t, fixture, controls)
 	GameManager.selected_players = saved[0]
 	GameManager.selected_mode = saved[1]
 	GameManager.selected_general = saved[2]
@@ -258,3 +260,84 @@ func check_ai_and_stale_window(t, fixture, controls) -> void:
 			t.check(completed == [true] and owner.heinrich_meme_uses == int(mode == "ffa") \
 				and target.hp == (3 if mode == "ffa" else 4), "I05f-5 live AI decision uses public information: " + mode)
 		await fixture.dispose(t, game)
+
+func check_self_rescue(t, fixture, controls) -> void:
+	for accept in [true, false]:
+		var game = fixture.fixture(t)
+		var owner: Player = game.players[0]
+		var witness: Player = game.players[1]
+		var peach = CardBase.create(CardData.CardSubType.PEACH)
+		owner.general_name = "海因里希·迷因"
+		owner.heinrich_meme_enabled = true
+		owner.hp = 0
+		owner.hand.append(peach)
+		for _prior in 2:
+			owner.heinrich_meme_counter.record(game.turn_manager.turn_id, peach.sub_type)
+		game._rescue_choice_override = func(rescuer, dying, _options):
+			return peach.sub_type if rescuer == owner and dying == owner else -1
+		var bridge = LanGameBridge.new()
+		t.root.add_child(bridge)
+		bridge.game = game
+		game._resolve_dying(owner, null, "heinrich_test")
+		await t.process_frame
+		var confirm = controls.token(bridge, 0, "发动玩烂梗")
+		t.check(owner.is_dying() and owner.hp == 0 and witness.hp == 5 \
+			and game.deck._discard.count(peach) == 1 and not confirm.is_empty(),
+			"I05f-Q9 paid self-rescue Peach waits for skill while still dying")
+		var selected = confirm if accept else controls.token(bridge, 0, "取消")
+		if not selected.is_empty(): bridge.submit(0, selected)
+		for _frame in 3: await t.process_frame
+		t.check(owner.hp == 1 and owner.is_alive() and witness.hp == (4 if accept else 5) \
+			and owner.heinrich_meme_uses == int(accept) and game._pending_card_actions.is_empty(),
+			"I05f-Q9 same Peach resolves once after confirming or declining")
+		if accept:
+			var damages = game.action_history.entries.filter(func(event): return event.kind == "damage")
+			t.check(damages.size() == 4 and damages.all(func(event): return event.text.begins_with(owner.player_name + " 对")),
+				"I05f-Q9 the dying skill owner is still the source")
+		bridge.game = null
+		bridge.queue_free()
+		await fixture.dispose(t, game)
+
+func check_committed_aoe_after_source_death(t, fixture, controls) -> void:
+	var game = fixture.fixture(t)
+	var owner: Player = game.players[0]
+	var leo: Player = game.players[1]
+	owner.general_name = "海因里希·迷因"
+	owner.heinrich_meme_enabled = true
+	owner.hp = 2
+	leo.general_name = "里奥·普利威尔"
+	leo.hp = 1
+	leo.equip_card_to_slot("armor", CardBase.create(CardData.CardSubType.RENWANG_DUN))
+	for player in game.players.slice(2):
+		player.max_hp = 8
+		player.hp = 8
+	var sub = CardData.CardSubType.BARBARIAN_INVASION
+	for _prior in 2:
+		owner.hand.append(CardBase.create(sub))
+		await game.play_card(sub)
+	var card = CardBase.create(sub)
+	owner.hand.append(card)
+	var actions: Array[CardActionEvent] = []
+	game.card_action_committed.connect(func(event): actions.append(event))
+	var history_start = game.action_history.entries.size()
+	var bridge = LanGameBridge.new()
+	t.root.add_child(bridge)
+	bridge.game = game
+	game.play_card(sub)
+	await t.process_frame
+	var confirm = controls.token(bridge, 0, "发动玩烂梗")
+	t.check(not confirm.is_empty() and leo.hp == 1 and game.turn_manager.aoe_count_this_turn == 2 \
+		and game.deck._discard.count(card) == 1, "I05f-Q10 third South is paid before its later effects")
+	if not confirm.is_empty(): bridge.submit(0, confirm)
+	for _frame in 3: await t.process_frame
+	t.check(owner.is_dead() and leo.is_alive() and not game._game_over and not game.yudaxi.is_active(),
+		"I05f-Q10 Leo's actual Yudaxi kills only the source and resumes the pending effect")
+	t.check(actions.size() == 1 and actions[0].card == card and actions[0].settlement_completed \
+		and game.players.slice(2).all(func(player): return player.hp == 2),
+		"I05f-Q10 already paid South completes once and damages all its remaining targets")
+	var damages = game.action_history.entries.slice(history_start).filter(func(event): return event.kind == "damage")
+	t.check(damages.size() == 7 and damages.slice(4).all(func(event): return event.text.begins_with("无来源 对")),
+		"I05f-Q10 final three South damage events are sourceless")
+	bridge.game = null
+	bridge.queue_free()
+	await fixture.dispose(t, game)

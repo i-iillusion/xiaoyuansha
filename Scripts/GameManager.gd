@@ -3491,10 +3491,12 @@ func _heinrich_meme_targets(actor: Player) -> Array[Player]:
 
 # Count only at the accepted effect boundary. Immediate tricks reach here
 # after all Prep replacements, while responses and Strikes already know their name.
-func _before_heinrich_card_effect(action: CardActionEvent, effective: CardData.CardSubType) -> int:
+func _before_heinrich_card_effect(action: CardActionEvent, effective: CardData.CardSubType, self_rescue_peach: bool = false) -> int:
 	var actor = action.actor_body
-	if not _has_character_body(actor) or not actor.has_heinrich_meme() or not actor.is_alive():
-		return 0
+	var can_offer = func():
+		return _has_character_body(actor) and actor.has_heinrich_meme() \
+			and (actor.is_alive() or (self_rescue_peach and actor.is_dying()))
+	if not can_offer.call(): return 0
 	var pending = _pending_card_actions.get(action.id, {})
 	if pending.is_empty() or pending.get("meme_counted", false):
 		return 0
@@ -3509,8 +3511,7 @@ func _before_heinrich_card_effect(action: CardActionEvent, effective: CardData.C
 	var context_valid = func():
 		return not _game_over and generation == _dying_lifecycle_generation and revision == turn_manager.get_context_revision()
 	var offer_valid = func():
-		return context_valid.call() and _has_character_body(actor) and actor.is_alive() \
-			and actor.has_heinrich_meme() and reset_revision == actor.general_reset_revision
+		return context_valid.call() and can_offer.call() and reset_revision == actor.general_reset_revision
 	var previous_input = _input_seat
 	var human = _is_human(actor)
 	var answer: int
@@ -3547,7 +3548,7 @@ func _before_heinrich_card_effect(action: CardActionEvent, effective: CardData.C
 		for target in targets:
 			if not context_valid.call(): return CHOICE_INVALID
 			if not _has_character_body(target) or not target.is_alive(): continue
-			var source = actor if actor.is_alive() else null
+			var source = null if actor.is_dead() else actor
 			var damage = await _deal_damage_result(source, target, 1, EffectChain.DamageType.PHYSICAL)
 			if damage.invalidated or not context_valid.call():
 				if context_valid.call(): _input_seat = previous_input
@@ -13849,7 +13850,8 @@ func _use_rescue_card(rescuer: Player, dying: Player, sub: int) -> bool:
 		return false
 	deck.discard(card)
 	var action = _record_card_action(rescuer, card, CardActionEvent.Kind.USE, true, false, [dying])
-	if await _before_heinrich_card_effect(action, action.sub_type) == CHOICE_INVALID:
+	var self_rescue_peach = rescuer == dying and sub == CardData.CardSubType.PEACH
+	if await _before_heinrich_card_effect(action, action.sub_type, self_rescue_peach) == CHOICE_INVALID:
 		_abandon_card_actions([action])
 		return false
 	if not _has_character_body(dying) or dying.is_dead():
