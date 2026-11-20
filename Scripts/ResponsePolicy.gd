@@ -8,6 +8,8 @@ static func choose(view: Dictionary, kind: String, options: Array) -> int:
 		return -1
 	if kind in ["basic", "awaken", "corruption_activate", "corruption_tie"]:
 		return options[0]
+	if kind == "heinrich_meme":
+		return options[0] if _use_heinrich_meme(view) else -1
 	if kind != "rescue":
 		# 无懈/舍己默认保守放弃；可注入策略不会改变规则入口。
 		return -1
@@ -32,3 +34,19 @@ static func choose(view: Dictionary, kind: String, options: Array) -> int:
 		for cost in [CardData.CardSubType.PEACH, GameManager.RESCUE_FIELD_PEACH]:
 			if options.has(cost): return cost
 	return -1
+
+
+# In identity games only confirm when all eligible fixed-seat targets are
+# publicly hostile. A hidden identity or a unit with no known side is enough
+# for this optional AI action to pass.
+static func _use_heinrich_meme(view: Dictionary) -> bool:
+	var targets: Array = view.response.get("targets", [])
+	if targets.is_empty(): return false
+	if view.mode == GameModes.FREE_FOR_ALL: return true
+	var own = SimbaPolicy.body(view, view.actor).get("identity", "")
+	var hostile: Array = []
+	if own in ["主公", "忠臣"]: hostile = ["反贼"]
+	elif own == "反贼": hostile = ["主公", "忠臣"]
+	if hostile.is_empty(): return false
+	return targets.all(func(key):
+		return typeof(key) == TYPE_INT and SimbaPolicy.body(view, key).get("identity", "") in hostile)

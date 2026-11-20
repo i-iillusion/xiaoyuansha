@@ -88,6 +88,7 @@ func run(t) -> void:
 	await check_bonus_tiers(t, fixture, controls, false)
 	await check_bonus_tiers(t, fixture, controls, true)
 	await check_remaining_entries(t, fixture, controls)
+	await check_ai_and_stale_window(t, fixture, controls)
 	GameManager.selected_players = saved[0]
 	GameManager.selected_mode = saved[1]
 	GameManager.selected_general = saved[2]
@@ -216,4 +217,44 @@ func check_remaining_entries(t, fixture, controls) -> void:
 		t.check(effective and completed == [true] and game._pending_card_actions.is_empty(), "I05f-3c original effect or dead target cleanup: " + mode)
 		bridge.game = null
 		bridge.queue_free()
+		await fixture.dispose(t, game)
+
+func check_ai_and_stale_window(t, fixture, controls) -> void:
+	for mode in ["ffa", "identity", "stale"]:
+		var game = fixture.fixture(t, 1)
+		var owner: Player = game.players[1]
+		var target: Player = game.players[2]
+		owner.general_name = "海因里希·迷因"
+		owner.heinrich_meme_enabled = true
+		owner.heinrich_meme_counter.record(game.turn_manager.turn_id, CardData.CardSubType.FIRE_STRIKE)
+		owner.heinrich_meme_counter.record(game.turn_manager.turn_id, CardData.CardSubType.THUNDER_STRIKE)
+		var card = CardBase.create(CardData.CardSubType.STRIKE)
+		owner.hand.append(card)
+		if mode == "identity":
+			game.game_mode = GameModes.CLASSIC
+			owner.identity = "反贼"
+			target.identity = "主公"
+			target.identity_revealed = true
+		game.lan_enabled = mode == "stale"
+		var completed: Array = []
+		if mode == "stale":
+			var bridge = LanGameBridge.new()
+			t.root.add_child(bridge)
+			bridge.game = game
+			strike(game, target, completed)
+			await t.process_frame
+			var confirm = controls.token(bridge, 1, "发动玩烂梗")
+			t.check(not confirm.is_empty() and not bridge.submit(0, confirm), "I05f-5 wrong LAN seat cannot confirm")
+			game.turn_manager.current_phase = TurnManager.Phase.START
+			t.check(not bridge.submit(1, confirm), "I05f-5 old LAN token cannot confirm after the context changes")
+			for _frame in 4: await t.process_frame
+			t.check(completed == [true] and owner.heinrich_meme_uses == 0 and target.hp == 5 \
+				and game.deck._discard.count(card) == 1 and game._pending_card_actions.is_empty(),
+				"I05f-5 invalidated window keeps payment and stops stale original effect")
+			bridge.game = null
+			bridge.queue_free()
+		else:
+			await strike(game, target, completed)
+			t.check(completed == [true] and owner.heinrich_meme_uses == int(mode == "ffa") \
+				and target.hp == (3 if mode == "ffa" else 4), "I05f-5 live AI decision uses public information: " + mode)
 		await fixture.dispose(t, game)

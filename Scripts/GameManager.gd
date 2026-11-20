@@ -3480,6 +3480,15 @@ func _record_card_action(p: Player, card: CardBase, kind: CardActionEvent.Kind =
 	card_action_committed.emit(event)
 	return event
 
+func _heinrich_meme_targets(actor: Player) -> Array[Player]:
+	var anchor = _retained_effect_anchor(actor)
+	var targets: Array[Player] = []
+	for target in _character_order_from(actor):
+		if target != actor and target.is_alive() and not _is_kneeling(target) \
+				and _can_target_body(actor, target) and _mountain_effect_reaches(anchor, target):
+			targets.append(target)
+	return targets
+
 # Count only at the accepted effect boundary. Immediate tricks reach here
 # after all Prep replacements, while responses and Strikes already know their name.
 func _before_heinrich_card_effect(action: CardActionEvent, effective: CardData.CardSubType) -> int:
@@ -3494,7 +3503,7 @@ func _before_heinrich_card_effect(action: CardActionEvent, effective: CardData.C
 	if pending.generation != generation or action.turn_id != turn_manager.turn_id:
 		return CHOICE_INVALID
 	pending["meme_counted"] = true
-	if not actor.heinrich_meme_counter.record(action.turn_id, effective) or not _is_human(actor):
+	if not actor.heinrich_meme_counter.record(action.turn_id, effective):
 		return 0
 	var reset_revision = actor.general_reset_revision
 	var context_valid = func():
@@ -3503,16 +3512,23 @@ func _before_heinrich_card_effect(action: CardActionEvent, effective: CardData.C
 		return context_valid.call() and _has_character_body(actor) and actor.is_alive() \
 			and actor.has_heinrich_meme() and reset_revision == actor.general_reset_revision
 	var previous_input = _input_seat
-	_set_input_player(actor)
-	var answer = await _show_choice_popup("是否发动【玩烂梗】？", ["发动玩烂梗"], offer_valid)
-	if answer != 0:
+	var human = _is_human(actor)
+	var answer: int
+	if human:
+		_set_input_player(actor)
+		answer = await _show_choice_popup("是否发动【玩烂梗】？", ["发动玩烂梗"], offer_valid)
+	else:
+		var targets = _heinrich_meme_targets(actor).map(func(body): return ActorIdentity.key_for(players, unit_registry, body))
+		answer = await _choose_ai_response(actor, "heinrich_meme", [0], {"targets": targets})
+	if answer != 0 or not offer_valid.call():
 		if context_valid.call(): _input_seat = previous_input
 		return 0 if context_valid.call() else CHOICE_INVALID
 	actor.heinrich_meme_uses += 1
 	var rounds = 1
 	var level_uses = actor.heinrich_meme_uses
 	while level_uses % 3 == 0:
-		answer = await _show_choice_popup("【玩烂梗】：是否追加第%d轮伤害？" % (rounds + 1), ["追加一轮"], offer_valid)
+		if human:
+			answer = await _show_choice_popup("【玩烂梗】：是否追加第%d轮伤害？" % (rounds + 1), ["追加一轮"], offer_valid)
 		if answer == CHOICE_INVALID:
 			if context_valid.call(): _input_seat = previous_input
 			return 0 if context_valid.call() else CHOICE_INVALID
@@ -3526,12 +3542,7 @@ func _before_heinrich_card_effect(action: CardActionEvent, effective: CardData.C
 		rounds += 1
 	_input_seat = previous_input
 	_public_result("%s 发动【玩烂梗】：共结算%d轮" % [actor.player_name, rounds])
-	var anchor = _retained_effect_anchor(actor)
-	var targets: Array[Player] = []
-	for target in _character_order_from(actor):
-		if target != actor and target.is_alive() and not _is_kneeling(target) \
-				and _can_target_body(actor, target) and _mountain_effect_reaches(anchor, target):
-			targets.append(target)
+	var targets = _heinrich_meme_targets(actor)
 	for _round_index in rounds:
 		for target in targets:
 			if not context_valid.call(): return CHOICE_INVALID
