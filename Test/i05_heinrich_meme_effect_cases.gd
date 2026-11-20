@@ -85,8 +85,66 @@ func run(t) -> void:
 		bridge.game = null
 		bridge.queue_free()
 		await fixture.dispose(t, game)
+	await check_bonus_tiers(t, fixture, controls, false)
+	await check_bonus_tiers(t, fixture, controls, true)
 	GameManager.selected_players = saved[0]
 	GameManager.selected_mode = saved[1]
 	GameManager.selected_general = saved[2]
 	GameManager.random_general = saved[3]
 	GameManager.random_identity = saved[4]
+
+func check_bonus_tiers(t, fixture, controls, decline_first: bool) -> void:
+	var game = fixture.fixture(t)
+	var owner: Player = game.players[0]
+	var target: Player = game.players[4]
+	owner.general_name = "海因里希·迷因"
+	owner.heinrich_meme_enabled = true
+	owner.capture_game_start_state()
+	for player in game.players:
+		if player != owner:
+			player.hp = 100
+			player.max_hp = 100
+	var bridge = LanGameBridge.new()
+	t.root.add_child(bridge)
+	bridge.game = game
+
+	var last_activation = 9 if decline_first else 27
+	for activation in range(1, last_activation + 1):
+		# Supply the first two accepted names of the new actual turn. The third
+		# is paid and resolved through the same server entry as ordinary play.
+		game.turn_manager.turn_id += 1
+		game.turn_manager.strike_count_this_turn = 0
+		owner.heinrich_meme_counter.record(game.turn_manager.turn_id, CardData.CardSubType.FIRE_STRIKE)
+		owner.heinrich_meme_counter.record(game.turn_manager.turn_id, CardData.CardSubType.THUNDER_STRIKE)
+		owner.hand.append(CardBase.create(CardData.CardSubType.STRIKE))
+		var completed: Array = []
+		var hp_before = target.hp
+		strike(game, target, completed)
+		await t.process_frame
+		var confirm = controls.token(bridge, 0, "发动玩烂梗")
+		t.check(not confirm.is_empty() and bridge.submit(0, confirm), "I05f recursive progression: confirm base %d" % activation)
+		var expected = 1
+		if decline_first:
+			if activation in [6, 9]: expected = 2
+			if activation == 3:
+				await t.process_frame
+				var cancel = controls.token(bridge, 0, "取消")
+				t.check(target.hp == hp_before and not cancel.is_empty() and bridge.submit(0, cancel),
+					"I05f recursive progression: decline the first bonus")
+		else:
+			for threshold in [3, 9, 27]:
+				if activation % threshold == 0: expected += 1
+		for tier in range(1, expected):
+			await t.process_frame
+			var bonus = controls.token(bridge, 0, "追加一轮")
+			t.check(target.hp == hp_before and not bonus.is_empty() and bridge.submit(0, bonus), "I05f recursive progression: confirm tier %d before damage" % tier)
+		await t.process_frame
+		t.check(completed == [true] and target.hp == hp_before - expected - 1 and owner.heinrich_meme_uses == activation,
+			"I05f recursive progression: exact tier damage and independent base count at %d" % activation)
+	var expected_totals = [2] if decline_first else [9, 3, 1]
+	t.check(owner.heinrich_meme_bonus_uses == expected_totals, "I05f recursive progression: all bonus tiers have independent totals")
+	owner.restore_game_start_state()
+	t.check(owner.heinrich_meme_uses == 0 and owner.heinrich_meme_bonus_uses.is_empty(), "I05f recursive progression: Sage clears all activation tiers")
+	bridge.game = null
+	bridge.queue_free()
+	await fixture.dispose(t, game)

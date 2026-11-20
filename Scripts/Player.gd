@@ -28,6 +28,7 @@ var heinrich_homophobia_enabled := false
 var heinrich_meme_enabled := false
 var heinrich_meme_counter := HeinrichMemeCounter.new()
 var heinrich_meme_uses := 0
+var heinrich_meme_bonus_uses: Array[int] = []
 
 func has_heinrich_meme() -> bool:
 	return heinrich_meme_enabled and general_name == "海因里希·迷因"
@@ -355,6 +356,7 @@ func capture_game_start_state():
 
 func restore_game_start_state():
 	heinrich_meme_counter.reset()
+	heinrich_meme_bonus_uses.clear()
 	general_reset_revision += 1
 	awakening_revision += 1 # 即便复原前后标记同值，也使旧窗口失效。
 	assert(not _game_start_state.is_empty(), "缺少开局武将快照，不能猜测复活状态")

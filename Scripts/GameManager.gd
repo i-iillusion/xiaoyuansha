@@ -3479,14 +3479,22 @@ func _before_heinrich_card_effect(action: CardActionEvent, effective: CardData.C
 		return 0 if context_valid.call() else CHOICE_INVALID
 	actor.heinrich_meme_uses += 1
 	var rounds = 1
-	if actor.heinrich_meme_uses == 3:
-		answer = await _show_choice_popup("【玩烂梗】：是否追加一轮伤害？", ["追加一轮"], offer_valid)
+	var level_uses = actor.heinrich_meme_uses
+	while level_uses % 3 == 0:
+		answer = await _show_choice_popup("【玩烂梗】：是否追加第%d轮伤害？" % (rounds + 1), ["追加一轮"], offer_valid)
 		if answer == CHOICE_INVALID:
 			if context_valid.call(): _input_seat = previous_input
 			return 0 if context_valid.call() else CHOICE_INVALID
-		if answer == 0: rounds += 1
+		if answer != 0: break
+		# Each bonus belongs to the next tier; it never increments its parent.
+		var bonus_index = rounds - 1
+		if bonus_index == actor.heinrich_meme_bonus_uses.size():
+			actor.heinrich_meme_bonus_uses.append(0)
+		actor.heinrich_meme_bonus_uses[bonus_index] += 1
+		level_uses = actor.heinrich_meme_bonus_uses[bonus_index]
+		rounds += 1
 	_input_seat = previous_input
-	_public_result("%s 发动【玩烂梗】" % actor.player_name)
+	_public_result("%s 发动【玩烂梗】：共结算%d轮" % [actor.player_name, rounds])
 	var anchor = _retained_effect_anchor(actor)
 	var targets: Array[Player] = []
 	for target in _character_order_from(actor):

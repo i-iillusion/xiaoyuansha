@@ -40,7 +40,7 @@ enum CardSubType {
 	QINGLONG_BLADE, # 青龙偃月刀（武器）：每回合第一次打出杀时摸一张牌
 	ZHANGBA_SPEAR, # 丈八蛇矛（武器）：杀命中后、扣血前流失X体力并合并X伤害（X≤3）
 	CHIXIONG_SHUANGGU, # 雌雄双股剑（武器）：杀指定异性目标后，令其弃一张手牌或令你摸一张牌
-	ICE_SWORD,        # 寒冰剑（武器）：杀造成伤害后，可防止此伤害改为弃置其两张手牌
+	ICE_SWORD,        # 寒冰剑（武器）：杀造成伤害时，可防止此伤害改为弃置其两张手牌
 	QINGGANG_SWORD,   # 青釭剑（武器）：使用杀指定目标后，无视其防具
 	GUDING_BLADE,     # 古锭刀（武器）：杀将要对目标造成伤害时，若其没有手牌，此伤害+1
 	GUANSHI_AXE,      # 贯石斧（武器）：杀被闪抵消后，可弃置一张坐骑牌，令此杀依然造成伤害
@@ -173,8 +173,8 @@ const CARD_DESCRIPTIONS = {
 	CardSubType.QINGLONG_BLADE: "每回合第一次打出【杀】时，摸一张牌",
 	CardSubType.ZHANGBA_SPEAR: "每当你的【杀】命中时，你可以流失X点体力（X至多为3），令本次伤害增加X点（流失体力不算受到伤害；基础与加成先合并，再进行防具和扣血结算）",
 	CardSubType.CHIXIONG_SHUANGGU: "当你使用【杀】指定一名异性角色为目标后，你可以令其选择一项：1.弃置一张手牌；2.令你摸一张牌",
-	CardSubType.ICE_SWORD: "当你使用【杀】对目标角色造成伤害后，若该角色有手牌，你可以防止此伤害，改为依次弃置其两张手牌",
-	CardSubType.QINGGANG_SWORD: "当你使用【杀】指定一名目标角色后，你无视其防具",
+	CardSubType.ICE_SWORD: "每当你使用【杀】对目标角色造成伤害时，若该角色有手牌，你可以防止此伤害，改为依次弃置其两张手牌。当你使用杀指定装备了烈火盾的角色时，你和目标角色需分别弃置寒冰剑和烈火盾，再进行结算。目标不足两张手牌时，弃置其所有手牌。",
+	CardSubType.QINGGANG_SWORD: "每当你使用【杀】指定一名目标角色后，你无视其防具。当你使用杀指定装备了青釭盾的角色时，你和目标角色需分别弃置青釭剑和青釭盾，再进行结算。",
 	CardSubType.GUDING_BLADE: "当你使用【杀】将要对目标角色造成伤害时，若该角色没有手牌，此伤害+1",
 	CardSubType.GUANSHI_AXE: "当你打出的【杀】被目标角色使用【闪】抵消后，你可以弃置你装备区的一张坐骑牌，令此【杀】依然对其造成伤害",
 	CardSubType.QILING_BOW: "你的【杀】无距离限制",
