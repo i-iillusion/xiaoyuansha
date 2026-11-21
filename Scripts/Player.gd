@@ -115,7 +115,7 @@ func has_virtual_chixiong_effect() -> bool:
 
 func has_chixiong_effect() -> bool:
 	if is_dead() or unit_disappeared: return false
-	return get_weapon() == CardData.CardSubType.CHIXIONG_SHUANGGU or has_virtual_chixiong_effect()
+	return effective_weapon() == CardData.CardSubType.CHIXIONG_SHUANGGU or has_virtual_chixiong_effect()
 
 # I05d-2 private capability; enabled by the server only when Simba opens.
 # Configuration, not general-card state: Sage must not cache lord authority.
@@ -394,11 +394,11 @@ func restore_game_start_state():
 
 # 当前手牌上限（弃牌阶段用）：体力及现行技能/装备加成。
 func hand_limit() -> int:
-	var bonus = hand_limit_bonus
+	var bonus = 0 if philipp_sealed else hand_limit_bonus
 	if simba_lord_skill_enabled and general_name == "辛巴·古德曼" and has_lord_skill_authority():
 		bonus += 2
 	# 【圣光白衣】：你的手牌上限+2（锁定被动，装备即生效，失去/替换自动恢复）
-	if get_armor() == CardData.CardSubType.SHENGGUANG_BAIYI:
+	if effective_armor() == CardData.CardSubType.SHENGGUANG_BAIYI:
 		bonus += 2
 	# 【下跪】状态（布鲁斯·萨维奇）：固定手牌上限 5（【无谋】失效）
 	if general_name == "布鲁斯·萨维奇" and kneeling:
@@ -582,7 +582,7 @@ func remove_equipment(slot: String, loss_effects: bool = true) -> CardBase:
 	# 【白银狮子】：当你失去装备区里的白银狮子时，回复 1 点体力（上限内，死亡角色不回复）
 	# I02-Q1: attached disappearance removes resources/state, not loss effects.
 	# Any future equipment-loss trigger must honor this flag as well.
-	if loss_effects and sub == CardData.CardSubType.SILVER_LION and is_alive():
+	if loss_effects and sub == CardData.CardSubType.SILVER_LION and is_alive() and not philipp_sealed:
 		heal(1)
 	match sub:
 		CardData.CardSubType.MOUNT_PLUS:
@@ -626,7 +626,7 @@ func detach_equipment_quiet(slot: String) -> CardBase:
 	equipment.erase(slot)
 	equipment_cards.erase(slot)
 	_clear_equipment_state(sub)
-	if sub == CardData.CardSubType.SILVER_LION and is_alive():
+	if sub == CardData.CardSubType.SILVER_LION and is_alive() and not philipp_sealed:
 		heal(1)
 	return card
 
@@ -717,8 +717,8 @@ func has_mule_plus() -> bool:
 func attack_distance_to(target: Player) -> int:
 	var dist = seat_distance_to(target)
 	if dist == LivingTable.UNREACHABLE: return dist
-	dist -= mount_minus     # 每匹 -1 马缩短 1 距离
-	dist += target.mount_plus  # 目标的每匹 +1 马增加 1 距离
+	if not philipp_sealed: dist -= mount_minus
+	if not target.philipp_sealed: dist += target.mount_plus
 	# 读取实际双方的劣马，不遍历第三方；单位不借用控制者的装备。
 	var parent_node = get_parent()
 	if parent_node != null and parent_node.has_method("_mule_distance_mod"):
@@ -825,10 +825,17 @@ func get_weapon() -> CardData.CardSubType:
 func get_armor() -> CardData.CardSubType:
 	return equipment.get("armor", -1)
 
+# Equipment remains installed while sealed and can still leave its slot.
+func effective_weapon() -> CardData.CardSubType:
+	return -1 if philipp_sealed else get_weapon()
+
+func effective_armor() -> CardData.CardSubType:
+	return -1 if philipp_sealed else get_armor()
+
 # 本回合可使用的【杀】次数上限（-1 = 无次数限制）
 # 无武器：1 次；连弩：2 次（每回合可额外打出一张杀）；诸葛连弩：无限制
 func strike_limit() -> int:
-	var weapon = get_weapon()
+	var weapon = effective_weapon()
 	if weapon == CardData.CardSubType.ZHUGE_LIANNU:
 		return -1
 	if weapon == CardData.CardSubType.LIANNU:

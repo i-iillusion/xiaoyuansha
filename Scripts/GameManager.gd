@@ -1878,7 +1878,7 @@ func can_declare_basic(p: Player, sub: int) -> bool:
 		CardData.CardSubType.PEACH:
 			return p.hp < p.max_hp
 		CardData.CardSubType.WINE:
-			return turn_manager.can_play_wine(p.get_weapon() == CardData.CardSubType.RAGING_AXE, ActorIdentity.key_for(players, unit_registry, p))
+			return turn_manager.can_play_wine(p.effective_weapon() == CardData.CardSubType.RAGING_AXE, ActorIdentity.key_for(players, unit_registry, p))
 		CardData.CardSubType.STRIKE, CardData.CardSubType.FIRE_STRIKE, CardData.CardSubType.THUNDER_STRIKE:
 			return turn_manager.can_play_strike(p.strike_limit()) and not _get_strike_targets(p).is_empty()
 	return false
@@ -1913,7 +1913,7 @@ func get_trick_targets(p: Player, sub: int) -> Array[Player]:
 		if sub in [CardData.CardSubType.SNATCH, CardData.CardSubType.SUPPLY_SHORTAGE, CardData.CardSubType.BURNING_CAMP] and p.attack_distance_to(target) > 1:
 			continue
 		if sub == CardData.CardSubType.DUEL and (not _get_duel_targets(p).has(target)
-				or target.get_armor() == CardData.CardSubType.ZHANQI or _awake_blocks(target, 2)):
+				or target.effective_armor() == CardData.CardSubType.ZHANQI or _awake_blocks(target, 2)):
 			continue
 		if sub == CardData.CardSubType.BORROWED_SWORD and (_equipment_resource_for_pick(target, "weapon") == null or _get_strike_targets(target).is_empty()):
 			continue
@@ -2583,7 +2583,7 @@ func _selecting_strike_targets() -> bool:
 
 func _get_strike_targets(attacker: Player) -> Array[Player]:
 	var targets: Array[Player]
-	if attacker.get_weapon() == CardData.CardSubType.QILING_BOW:
+	if attacker.effective_weapon() == CardData.CardSubType.QILING_BOW:
 		targets = _get_all_alive_targets(attacker)
 	else:
 		targets = _get_attackable_targets(attacker)
@@ -2591,13 +2591,13 @@ func _get_strike_targets(attacker: Player) -> Array[Player]:
 	# candidate lists or ActorIdentity. Unlimited range still respects partitions.
 	for body in unit_registry.active_units():
 		if _is_mountain_body(body) and body.is_alive() and _has_damage_target_body(body) \
-				and (attacker.get_weapon() == CardData.CardSubType.QILING_BOW or attacker.can_attack(body)):
+				and (attacker.effective_weapon() == CardData.CardSubType.QILING_BOW or attacker.can_attack(body)):
 			targets.append(body)
 	var filtered: Array[Player] = []
 	for t in targets:
 		if not mountain_space.ids().is_empty() and ordinary_seat_distance(attacker,t) == LivingTable.UNREACHABLE:
 			continue
-		if t.get_armor() != CardData.CardSubType.TENGJIA and not _is_bare_running(t) and not _awake_blocks(t, 1):
+		if t.effective_armor() != CardData.CardSubType.TENGJIA and not _is_bare_running(t) and not _awake_blocks(t, 1):
 			filtered.append(t)
 	return filtered
 
@@ -3052,7 +3052,8 @@ func _choose_ordinary_actor_without_terrain(nominee: int) -> int:
 # 返回 Vector2i(minus, plus)；由 Player.attack_distance_to 调用（玩家是 GameManager 子节点）
 func _mule_distance_mod(attacker: Player, target: Player) -> Vector2i:
 	if not is_instance_valid(attacker) or not is_instance_valid(target) or attacker == target: return Vector2i.ZERO
-	return Vector2i(1 if target.has_mule_minus() else 0, 1 if attacker.has_mule_plus() else 0)
+	return Vector2i(1 if not target.philipp_sealed and target.has_mule_minus() else 0,
+		1 if not attacker.philipp_sealed and attacker.has_mule_plus() else 0)
 
 func _get_all_alive_targets(attacker: Player) -> Array[Player]:
 	var targets: Array[Player] = []
@@ -3215,7 +3216,7 @@ func _on_multi_target_click(target: Player):
 		_update_debug("%s 处于【下跪】状态，不能成为目标！" % target.player_name)
 		return
 	# 【藤甲】：你不能成为【杀】的目标（方天画戟多目标同样生效）
-	if target.get_armor() == CardData.CardSubType.TENGJIA:
+	if target.effective_armor() == CardData.CardSubType.TENGJIA:
 		_update_debug("%s 的【藤甲】：不能成为【杀】的目标！" % target.player_name)
 		return
 	# 【觉醒】选择1：不能成为【杀】的目标（方天画戟多目标同样生效）
@@ -3288,7 +3289,7 @@ func _on_detail_equip_clicked(sub: CardData.CardSubType, owner_player: Player):
 	_start_sage_ping_mode(p)
 
 func _start_sage_ping_mode(p: Player):
-	if p.get_armor() != CardData.CardSubType.SAGE_PROTECTION or p.sage_activated:
+	if p.effective_armor() != CardData.CardSubType.SAGE_PROTECTION or p.sage_activated:
 		_update_debug("【贤者的加护】未装备或已激活")
 		return
 	if p.hand_size() <= 0:
@@ -3320,7 +3321,7 @@ func _on_sage_target_click(target: Player):
 
 # 核心拼点：弃一张手牌 → 与目标拼点（平局继续直到分出胜负）→ 赢则 +1 贤者标记；3 标记激活
 func _sage_ping(wearer: Player, target: Player) -> bool:
-	if wearer.get_armor() != CardData.CardSubType.SAGE_PROTECTION or wearer.sage_activated:
+	if wearer.effective_armor() != CardData.CardSubType.SAGE_PROTECTION or wearer.sage_activated:
 		return false
 	if wearer.hand_size() <= 0:
 		return false
@@ -3335,7 +3336,7 @@ func _sage_ping(wearer: Player, target: Player) -> bool:
 			and wearer.is_alive() and target != wearer and target.is_alive() \
 			and not _is_kneeling(target) and _can_target_body(wearer, target) \
 			and wearer.get_equipment_card("armor") == original \
-			and wearer.get_armor() == CardData.CardSubType.SAGE_PROTECTION and not wearer.sage_activated
+			and wearer.effective_armor() == CardData.CardSubType.SAGE_PROTECTION and not wearer.sage_activated
 	if not await _select_hand_discard(wearer, 1, false, valid):
 		return false
 	_update_debug("%s 弃置一张手牌，与 %s 进行拼点（【贤者的加护】）" % [wearer.player_name, target.player_name])
@@ -3809,7 +3810,7 @@ func _execute_single_strike(p: Player, target: Player, card: CardBase, sub: Card
 	if _is_mountain_body(target) and not _has_damage_target_body(target):
 		return false
 	# “无论是否合法”只越过选目标限制，不跳过响应和伤害防止。
-	if not ignore_target_restrictions and (target.get_armor() == CardData.CardSubType.TENGJIA \
+	if not ignore_target_restrictions and (target.effective_armor() == CardData.CardSubType.TENGJIA \
 			or (not awakening_target_bound and _awake_blocks(target, 1)) or _is_bare_running(target) or _is_kneeling(target)):
 		return false
 	var chain = _new_damage_chain(p, target, card, base_damage, element)
@@ -3824,16 +3825,16 @@ func _execute_single_strike(p: Player, target: Player, card: CardBase, sub: Card
 	if result == EffectChain.ResponseResult.DODGED:
 		var actual = chain.target_player
 		_update_debug("%s → %s 被【闪】避" % [p.player_name, actual.player_name])
-		if p.is_alive() and actual.is_alive() and p.get_weapon() == CardData.CardSubType.GUANSHI_AXE \
-				and p.mount_count() > 0 and actual.get_armor() != CardData.CardSubType.QINGGANG_SHIELD:
+		if p.is_alive() and actual.is_alive() and p.effective_weapon() == CardData.CardSubType.GUANSHI_AXE \
+				and p.mount_count() > 0 and actual.effective_armor() != CardData.CardSubType.QINGGANG_SHIELD:
 			var original_weapon = p.get_equipment_card("weapon")
 			var choice_valid = func():
 				return not _game_over and strike_revision == turn_manager.get_context_revision() \
 					and strike_generation == _dying_lifecycle_generation \
 					and _has_character_body(p) and p.is_alive() and _has_character_body(actual) and actual.is_alive() \
-					and chain.target_player == actual and p.get_weapon() == CardData.CardSubType.GUANSHI_AXE \
+					and chain.target_player == actual and p.effective_weapon() == CardData.CardSubType.GUANSHI_AXE \
 					and p.get_equipment_card("weapon") == original_weapon and p.mount_count() > 0 \
-					and actual.get_armor() != CardData.CardSubType.QINGGANG_SHIELD
+					and actual.effective_armor() != CardData.CardSubType.QINGGANG_SHIELD
 			if not choice_valid.call():
 				return CHOICE_INVALID
 			_set_input_player(p)
@@ -3872,7 +3873,7 @@ func _execute_single_strike(p: Player, target: Player, card: CardBase, sub: Card
 
 func _prepare_strike_target(p: Player, target: Player, ignore_restrictions: bool, invalid_out: Array = [], awakening_target_bound: bool = false) -> bool:
 	# 【藤甲】：你不能成为【杀】的目标（目标选择已过滤，这里兜底防直调）
-	if not ignore_restrictions and target.get_armor() == CardData.CardSubType.TENGJIA:
+	if not ignore_restrictions and target.effective_armor() == CardData.CardSubType.TENGJIA:
 		_update_debug("%s 的【藤甲】：不能成为【杀】的目标！" % target.player_name)
 		return false
 	# 【觉醒】选择1：不能成为【杀】的目标（兜底防直调）
@@ -3889,7 +3890,7 @@ func _prepare_strike_target(p: Player, target: Player, ignore_restrictions: bool
 
 	# 【烈火盾】vs【寒冰剑】：装备寒冰剑者杀装备烈火盾者 → 双方分别弃置这两张装备，再进行之后的结算
 	# 时机在雌雄/响应/伤害之前；装备弃置后寒冰剑的「防止伤害弃两张」不再触发
-	if p.get_weapon() == CardData.CardSubType.ICE_SWORD and target.get_armor() == CardData.CardSubType.LIEHUO_SHIELD:
+	if p.effective_weapon() == CardData.CardSubType.ICE_SWORD and target.effective_armor() == CardData.CardSubType.LIEHUO_SHIELD:
 		var ice_sword = p.remove_equipment("weapon")
 		var fire_shield = target.remove_equipment("armor")
 		if ice_sword != null:
@@ -3900,7 +3901,7 @@ func _prepare_strike_target(p: Player, target: Player, ignore_restrictions: bool
 		_sync_all_ui()
 
 	# 【青釭盾】vs【青釭剑】：装备青釭剑者杀装备青釭盾者 → 双方分别弃置这两张装备，再进行之后的结算
-	if p.get_weapon() == CardData.CardSubType.QINGGANG_SWORD and target.get_armor() == CardData.CardSubType.QINGGANG_SHIELD:
+	if p.effective_weapon() == CardData.CardSubType.QINGGANG_SWORD and target.effective_armor() == CardData.CardSubType.QINGGANG_SHIELD:
 		var qinggang_sword = p.remove_equipment("weapon")
 		var qinggang_shield = target.remove_equipment("armor")
 		if qinggang_sword != null:
@@ -3914,7 +3915,7 @@ func _prepare_strike_target(p: Player, target: Player, ignore_restrictions: bool
 	# 时机在目标响应（出闪）之前，先于伤害结算（与方天画戟互斥武器，正常不会同时触发）
 	var homophobia = _heinrich_strike_choice_available(p, target)
 	if homophobia or (target.is_alive() and p.has_chixiong_effect() and p.is_opposite_gender_to(target) \
-			and target.get_armor() != CardData.CardSubType.QINGGANG_SHIELD):
+			and target.effective_armor() != CardData.CardSubType.QINGGANG_SHIELD):
 		var original_weapon = p.get_equipment_card("weapon")
 		var virtual_source = p.has_virtual_chixiong_effect()
 		var source_general = p.general_name
@@ -3935,7 +3936,7 @@ func _prepare_strike_target(p: Player, target: Player, ignore_restrictions: bool
 			if homophobia: return _heinrich_strike_choice_available(p, target)
 			return p.has_chixiong_effect() and p.has_virtual_chixiong_effect() == virtual_source \
 				and p.get_equipment_card("weapon") == original_weapon and p.is_opposite_gender_to(target) \
-				and target.get_armor() != CardData.CardSubType.QINGGANG_SHIELD
+				and target.effective_armor() != CardData.CardSubType.QINGGANG_SHIELD
 		var activate = 1
 		if _is_human(p):
 			_set_input_player(p)
@@ -4169,7 +4170,7 @@ func play_card(sub: CardData.CardSubType):
 				return
 
 			# 方天画戟：进入多目标选择模式（攻击范围内任意数量角色）
-			if p.get_weapon() == CardData.CardSubType.FANGTIAN_HALBERD:
+			if p.effective_weapon() == CardData.CardSubType.FANGTIAN_HALBERD:
 				_enter_multi_target_mode(sub)
 			else:
 				_enter_targeting_mode(sub)
@@ -4180,7 +4181,7 @@ func play_card(sub: CardData.CardSubType):
 
 		CardData.CardSubType.WINE:
 			# 出牌阶段使用：buff 下一张杀（狂暴战斧可叠加：连续喝；普通玩家本回合只能喝一次）
-			if not turn_manager.can_play_wine(p.get_weapon() == CardData.CardSubType.RAGING_AXE, p.seat_index):
+			if not turn_manager.can_play_wine(p.effective_weapon() == CardData.CardSubType.RAGING_AXE, p.seat_index):
 				_update_debug("本回合已使用过【酒】")
 				return
 			var used_wine = _take_play_card(p, sub)
@@ -4198,7 +4199,7 @@ func play_card(sub: CardData.CardSubType):
 				_complete_card_actions([action])
 				return
 			p.wine_stacks += 1
-			if p.get_weapon() == CardData.CardSubType.RAGING_AXE:
+			if p.effective_weapon() == CardData.CardSubType.RAGING_AXE:
 				p.raging_wine_stacks += 1
 			_update_debug("%s 使用了【酒】（当前 %d 层，下一张【杀】伤害+%d）" % [p.player_name, p.wine_stacks, p.wine_stacks])
 			_complete_card_actions([action])
@@ -4661,7 +4662,7 @@ func _resolve_paid_aoe(p: Player, required_sub: CardData.CardSubType, card_name:
 		if immune == 1: continue
 
 		# 【仁王盾】：南蛮入侵和万箭齐发对你无效（锁定技；判定在无懈询问之前，青釭剑只对杀生效不例外）
-		if target.get_armor() == CardData.CardSubType.RENWANG_DUN:
+		if target.effective_armor() == CardData.CardSubType.RENWANG_DUN:
 			_update_debug("%s 的【仁王盾】使【%s】对你无效！" % [target.player_name, card_name])
 			continue
 		# Q13: awakening was checked when the whole audience was declared.
@@ -5234,7 +5235,7 @@ func _choose_borrowed_strike_targets(first: Player, second: Player, sub: int, al
 			and first.hand == snapshot.hand and first.determined_cards == snapshot.determined \
 			and HandPayment.has_card(first, sub) and (not allowed.is_valid() or allowed.call())
 	if not valid.call() or not candidates.has(second): return CHOICE_INVALID
-	if first.get_weapon() != CardData.CardSubType.FANGTIAN_HALBERD: return [second]
+	if first.effective_weapon() != CardData.CardSubType.FANGTIAN_HALBERD: return [second]
 	var selected: Variant = [second]
 	if _borrowed_extra_targets_override.is_valid():
 		selected = await _borrowed_extra_targets_override.call(first, second, candidates.duplicate())
@@ -5379,7 +5380,7 @@ func _resolve_borrowed_strike(first: Player, targets: Array, strike_sub: int, al
 	var generation = _dying_lifecycle_generation
 	if first == null or not _has_character_body(first) or not first.is_alive() or _game_over: return CHOICE_INVALID
 	if not allowed.call() or targets.is_empty() or not strike_sub in [CardData.CardSubType.STRIKE, CardData.CardSubType.FIRE_STRIKE, CardData.CardSubType.THUNDER_STRIKE]: return CHOICE_INVALID
-	if targets.size() > 1 and first.get_weapon() != CardData.CardSubType.FANGTIAN_HALBERD: return CHOICE_INVALID
+	if targets.size() > 1 and first.effective_weapon() != CardData.CardSubType.FANGTIAN_HALBERD: return CHOICE_INVALID
 	var seen: Array[Player] = []
 	var legal = _get_strike_targets(first)
 	for target in targets:
@@ -5684,7 +5685,7 @@ func _wrestling_duel_legal(owner: Player, source: Player) -> bool:
 	return is_instance_valid(source) and source != owner and _has_character_body(source) and source.is_alive() \
 		and owner.is_alive() and not _is_kneeling(source) and not _is_kneeling(owner) \
 		and _can_target_body(owner, source) and _mountain_allows_single_declaration(owner, source) \
-		and source.get_armor() != CardData.CardSubType.ZHANQI and not _awake_blocks(source, 2)
+		and source.effective_armor() != CardData.CardSubType.ZHANQI and not _awake_blocks(source, 2)
 
 func _resolve_wrestling_counter(owner: Player, source: Player) -> int:
 	# Q6/Q10/Q11: prevention remains committed even without a legal Duel target.
@@ -7035,7 +7036,7 @@ func _play_duel(attacker: Player, target: Player, ignore_distance: bool = false,
 		_update_debug("%s 距离 %s 为 %d，超出决斗距离 2，无法发起【决斗】！" % [attacker.player_name, target.player_name, attacker.attack_distance_to(target)])
 		return
 	# 【战旗】：你不能成为【决斗】的目标（目标选择已拒绝，这里兜底防直调）
-	if target.get_armor() == CardData.CardSubType.ZHANQI:
+	if target.effective_armor() == CardData.CardSubType.ZHANQI:
 		_update_debug("%s 的【战旗】：不能成为【决斗】的目标！" % target.player_name)
 		return
 	# 【觉醒】选择2：不能成为【决斗】的目标（兜底防直调）
@@ -7672,7 +7673,7 @@ func _record_strike_played(p: Player) -> int:
 	var first := turn_manager.record_strike_played(ActorIdentity.key_for(players, unit_registry, p))
 	if await _await_hand_awakening(p) == CHOICE_INVALID or _game_over \
 			or generation != _dying_lifecycle_generation or revision != turn_manager.get_context_revision(): return CHOICE_INVALID
-	if first and p.is_alive() and p.get_weapon() == CardData.CardSubType.QINGLONG_BLADE:
+	if first and p.is_alive() and p.effective_weapon() == CardData.CardSubType.QINGLONG_BLADE:
 		var batch = _draw_blank_cards(p, 1)
 		_public_result("%s 发动【青龙偃月刀】：本回合首次使用或打出【杀】，摸一张牌（手牌 %d 张）" % [p.player_name, p.hand_size()])
 		if await _resolve_corruption_batch(batch) == CHOICE_INVALID or _game_over \
@@ -7683,7 +7684,7 @@ func _record_strike_played(p: Player) -> int:
 func _try_bagua_draw(p: Player) -> int:
 	if p == null or not p.is_alive():
 		return 0
-	if p.get_armor() != CardData.CardSubType.BAGUA_ZHEN:
+	if p.effective_armor() != CardData.CardSubType.BAGUA_ZHEN:
 		return 0
 	var generation = _dying_lifecycle_generation
 	var revision = turn_manager.get_context_revision()
@@ -7703,7 +7704,7 @@ func _try_liehuo_nullify(p: Player, sub: CardData.CardSubType, allowed: Callable
 
 func _try_liehuo_nullify_result(p: Player, sub: CardData.CardSubType, allowed: Callable = Callable()) -> LiehuoOutcome:
 	if sub not in [CardData.CardSubType.SNATCH, CardData.CardSubType.DISMANTLE] \
-			or p == null or not p.is_alive() or p.get_armor() != CardData.CardSubType.LIEHUO_SHIELD:
+			or p == null or not p.is_alive() or p.effective_armor() != CardData.CardSubType.LIEHUO_SHIELD:
 		return LiehuoOutcome.NOT_USED
 	var shield = p.get_equipment_card("armor")
 	var revision = turn_manager.get_context_revision()
@@ -7940,8 +7941,8 @@ func _on_chain_trigger(chain: EffectChain, event_name: String, subject: Player, 
 		if subject == null or record.is_chain:
 			return false
 		data["value"] += subject.sally_source_bonus(actual)
-		var weapon = subject.get_weapon()
-		var weapon_enabled = actual.get_armor() != CardData.CardSubType.QINGGANG_SHIELD
+		var weapon = subject.effective_weapon()
+		var weapon_enabled = actual.effective_armor() != CardData.CardSubType.QINGGANG_SHIELD
 		if record.from_strike and weapon_enabled:
 			if weapon == CardData.CardSubType.ICE_SWORD and actual.hand_size() > 0:
 				# E03e-6-Q1：不足两张时弃置全部现有手牌。
@@ -7953,9 +7954,9 @@ func _on_chain_trigger(chain: EffectChain, event_name: String, subject: Player, 
 						and _has_damage_target_body(actual) and actual.is_alive() and chain.target_player == actual
 				var choice_valid = func():
 					return hit_valid.call() and _has_character_body(subject) and subject.is_alive() \
-						and record.source == subject and subject.get_weapon() == CardData.CardSubType.ICE_SWORD \
+						and record.source == subject and subject.effective_weapon() == CardData.CardSubType.ICE_SWORD \
 						and subject.get_equipment_card("weapon") == original_weapon \
-						and actual.get_armor() != CardData.CardSubType.QINGGANG_SHIELD
+						and actual.effective_armor() != CardData.CardSubType.QINGGANG_SHIELD
 				_set_input_player(subject)
 				var chosen = 1 if not _is_human(subject) else await _ask_ice_sword(actual.player_name, choice_valid)
 				if not hit_valid.call():
@@ -7989,9 +7990,9 @@ func _on_chain_trigger(chain: EffectChain, event_name: String, subject: Player, 
 						and _has_damage_target_body(actual) and actual.is_alive() and chain.target_player == actual
 				var choice_valid = func():
 					return hit_valid.call() and _has_character_body(subject) and subject.is_alive() \
-						and record.source == subject and subject.get_weapon() == CardData.CardSubType.ZHANGBA_SPEAR \
+						and record.source == subject and subject.effective_weapon() == CardData.CardSubType.ZHANGBA_SPEAR \
 						and subject.get_equipment_card("weapon") == original_weapon \
-						and actual.get_armor() != CardData.CardSubType.QINGGANG_SHIELD
+						and actual.effective_armor() != CardData.CardSubType.QINGGANG_SHIELD
 				var chosen = await _ask_zhangba_extra(subject, choice_valid)
 				if not hit_valid.call():
 					chain.is_cancelled = true
@@ -8045,8 +8046,8 @@ func _on_chain_trigger(chain: EffectChain, event_name: String, subject: Player, 
 		record.refresh_source()
 		source = record.source
 		var ignore_armor = record.from_strike and not record.is_chain and source != null \
-			and source.get_weapon() == CardData.CardSubType.QINGGANG_SWORD
-		var armor = subject.get_armor()
+			and source.effective_weapon() == CardData.CardSubType.QINGGANG_SWORD
+		var armor = subject.effective_armor()
 		if not ignore_armor:
 			if (armor == CardData.CardSubType.QIXING_PAO and chain.damage_element != EffectChain.DamageType.PHYSICAL) \
 					or (armor == CardData.CardSubType.BAIHUA_SKIRT and subject.hp == 1):
@@ -8138,7 +8139,7 @@ func _on_chain_trigger(chain: EffectChain, event_name: String, subject: Player, 
 			return false
 		# EQ-06：首次达到阈值的整次伤害只激活，从下一次伤害才按点发动。
 		var soul_original = subject.get_equipment_card("weapon")
-		var soul_was_active = subject.get_weapon() == CardData.CardSubType.SOUL_BLADE and subject.soul_blade_activated
+		var soul_was_active = subject.effective_weapon() == CardData.CardSubType.SOUL_BLADE and subject.soul_blade_activated
 		_update_soul_blade_count(subject, chain.target_player, data["damage"])
 		if soul_was_active and record.from_strike and not record.is_chain and not _is_mountain_body(chain.target_player):
 			for point in data["damage"]:
@@ -8169,7 +8170,7 @@ func _try_thorn_counter(victim: Player, source: Player, amount: int) -> int:
 		return 0
 	if not victim.is_alive() or not source.is_alive():
 		return 0
-	if victim.get_armor() != CardData.CardSubType.THORN_ARMOR:
+	if victim.effective_armor() != CardData.CardSubType.THORN_ARMOR:
 		return 0
 	var original = victim.get_equipment_card("armor")
 	var revision = turn_manager.get_context_revision()
@@ -8349,7 +8350,7 @@ func _deal_damage_result(source: Player, target: Player, amount: int, element: E
 func _trigger_pofeng(source: Player, amount: int):
 	if source == null or amount <= 0:
 		return
-	if source.get_weapon() != CardData.CardSubType.POFENG_SPEAR:
+	if source.effective_weapon() != CardData.CardSubType.POFENG_SPEAR:
 		return
 	source.hand_limit_bonus += amount
 	_public_result("%s 发动【破风枪】：造成 %d 点伤害，手牌上限 +%d（当前上限 %d）" % [source.player_name, amount, amount, source.hand_limit()])
@@ -8364,7 +8365,7 @@ func _trigger_pofeng(source: Player, amount: int):
 func _try_fate_blade_save(victim: Player, amount: int, allowed: Callable = Callable()) -> int:
 	if victim == null or not victim.is_alive():
 		return 0
-	if victim.get_weapon() != CardData.CardSubType.FATE_BLADE:
+	if victim.effective_weapon() != CardData.CardSubType.FATE_BLADE:
 		return 0
 	if amount <= 0 or amount < victim.hp:
 		return 0  # 非致命伤害，不触发
@@ -8373,7 +8374,7 @@ func _try_fate_blade_save(victim: Player, amount: int, allowed: Callable = Calla
 	var valid = func():
 		return not _game_over and revision == turn_manager.get_context_revision() \
 			and _has_character_body(victim) and victim.is_alive() and amount >= victim.hp \
-			and victim.get_weapon() == CardData.CardSubType.FATE_BLADE \
+			and victim.effective_weapon() == CardData.CardSubType.FATE_BLADE \
 			and original_weapon != null and victim.get_equipment_card("weapon") == original_weapon \
 			and (not allowed.is_valid() or allowed.call())
 	if not valid.call():
@@ -8460,10 +8461,10 @@ func _try_gou_lian_claw(source: Player, victim: Player) -> int:
 		return 0
 	if not source.is_alive() or not victim.is_alive():
 		return 0
-	if source.get_weapon() != CardData.CardSubType.GOU_LIAN_CLAW:
+	if source.effective_weapon() != CardData.CardSubType.GOU_LIAN_CLAW:
 		return 0
 	# 【青釭盾】：目标无视使用效果者的武器
-	if victim.get_armor() == CardData.CardSubType.QINGGANG_SHIELD:
+	if victim.effective_armor() == CardData.CardSubType.QINGGANG_SHIELD:
 		_update_debug("%s 的【青釭盾】无视了 %s 的【勾镰爪】！" % [victim.player_name, source.player_name])
 		return 0
 	var slots = victim.get_mount_slots()
@@ -8479,9 +8480,9 @@ func _try_gou_lian_claw(source: Player, victim: Player) -> int:
 		return not _game_over and revision == turn_manager.get_context_revision() \
 			and generation == _dying_lifecycle_generation \
 			and _has_character_body(source) and source.is_alive() and _has_character_body(victim) and victim.is_alive() \
-			and source.get_weapon() == CardData.CardSubType.GOU_LIAN_CLAW \
+			and source.effective_weapon() == CardData.CardSubType.GOU_LIAN_CLAW \
 			and source.get_equipment_card("weapon") == original_weapon \
-			and victim.get_armor() != CardData.CardSubType.QINGGANG_SHIELD
+			and victim.effective_armor() != CardData.CardSubType.QINGGANG_SHIELD
 
 	var slot: String
 	if _is_human(source):
@@ -10816,7 +10817,7 @@ func _pick_shensu_strike_target(p: Player, allowed: Callable = Callable()):
 func _shensu_strike_target_valid(p: Player, target: Player) -> bool:
 	return target != null and _has_character_body(target) and target != p and target.is_alive() and not _is_kneeling(target) \
 		and _can_target_body(p, target) \
-		and target.get_armor() != CardData.CardSubType.TENGJIA and not _is_bare_running(target) and not _awake_blocks(target, 1)
+		and target.effective_armor() != CardData.CardSubType.TENGJIA and not _is_bare_running(target) and not _awake_blocks(target, 1)
 
 # 神速杀目标点击（分发器在 _on_player_panel_click）
 func _on_shensu_target_click(target: Player):
@@ -10832,7 +10833,7 @@ func _on_shensu_target_click(target: Player):
 		_update_debug("%s 处于【下跪】状态，不能成为目标！" % target.player_name)
 		return
 	# 杀的目标免疫与正常杀一致（藤甲/裸奔/觉醒1）
-	if target.get_armor() == CardData.CardSubType.TENGJIA or _is_bare_running(target) or _awake_blocks(target, 1):
+	if target.effective_armor() == CardData.CardSubType.TENGJIA or _is_bare_running(target) or _awake_blocks(target, 1):
 		_update_debug("%s 不能成为【杀】的目标！" % target.player_name)
 		return
 	if _shensu_target_answer != null and _shensu_strike_target_valid(p, target) and _shensu_target_bodies.has(target):
@@ -12223,10 +12224,10 @@ func _try_bloodthirsty(source: Player, victim: Player, amount: int) -> int:
 		return 0 # I04-Q14: do not open a choice or convert no gesture to a loss.
 	if not source.is_alive() or not victim.is_alive():
 		return 0
-	if source.get_weapon() != CardData.CardSubType.BLOODTHIRSTY_BLADE:
+	if source.effective_weapon() != CardData.CardSubType.BLOODTHIRSTY_BLADE:
 		return 0
 	# 【青釭盾】：目标无视使用效果者的武器
-	if victim.get_armor() == CardData.CardSubType.QINGGANG_SHIELD:
+	if victim.effective_armor() == CardData.CardSubType.QINGGANG_SHIELD:
 		_update_debug("%s 的【青釭盾】无视了 %s 的【噬血之刃】！" % [victim.player_name, source.player_name])
 		return 0
 	var original = source.get_equipment_card("weapon")
@@ -12238,7 +12239,7 @@ func _try_bloodthirsty(source: Player, victim: Player, amount: int) -> int:
 			and _has_character_body(source) and _has_character_body(victim) \
 			and source.is_alive() and victim.is_alive() and original != null \
 			and source.get_equipment_card("weapon") == original \
-			and victim.get_armor() != CardData.CardSubType.QINGGANG_SHIELD
+			and victim.effective_armor() != CardData.CardSubType.QINGGANG_SHIELD
 	for i in amount:
 		if not valid.call():
 			return CHOICE_INVALID
@@ -12323,9 +12324,9 @@ func _show_bloodthirsty_prompt(source: Player, victim: Player, allowed: Callable
 # 【灾厄剑】锁定被动：你造成的所有伤害-1（最低 0；减至 0 = 未造成伤害，不触发任何效果）
 func _calamity_adjust(source: Player, target: Player, amount: int) -> int:
 	# 【青釭盾】：成为效果目标时无视使用效果者的武器（灾厄剑的减伤不生效，全额伤害）
-	if target != null and target.get_armor() == CardData.CardSubType.QINGGANG_SHIELD:
+	if target != null and target.effective_armor() == CardData.CardSubType.QINGGANG_SHIELD:
 		return amount
-	if source != null and source.get_weapon() == CardData.CardSubType.CALAMITY_SWORD and amount > 0:
+	if source != null and source.effective_weapon() == CardData.CardSubType.CALAMITY_SWORD and amount > 0:
 		return maxi(amount - 1, 0)
 	return amount
 
@@ -12334,7 +12335,7 @@ func _calamity_adjust(source: Player, target: Player, amount: int) -> int:
 func _try_calamity_transfer(source: Player) -> int:
 	if _game_over or source == null or not source.is_alive():
 		return 0
-	if source.get_weapon() != CardData.CardSubType.CALAMITY_SWORD:
+	if source.effective_weapon() != CardData.CardSubType.CALAMITY_SWORD:
 		return 0
 	var original_card = source.get_equipment_card("weapon")
 	if original_card == null:
@@ -12458,7 +12459,7 @@ func _emit_calamity_target(overlay: ColorRect, target: Player):
 func _try_calamity_robe_transfer(victim: Player) -> int:
 	if victim == null or not victim.is_alive():
 		return 0
-	if victim.get_armor() != CardData.CardSubType.CALAMITY_ROBE:
+	if victim.effective_armor() != CardData.CardSubType.CALAMITY_ROBE:
 		return 0
 	var original_card = victim.get_equipment_card("armor")
 	if original_card == null:
@@ -12467,7 +12468,7 @@ func _try_calamity_robe_transfer(victim: Player) -> int:
 	var allowed = func():
 		return not _game_over and revision == turn_manager.get_context_revision() \
 			and _has_character_body(victim) and victim.is_alive() \
-			and victim.get_armor() == CardData.CardSubType.CALAMITY_ROBE \
+			and victim.effective_armor() == CardData.CardSubType.CALAMITY_ROBE \
 			and victim.get_equipment_card("armor") == original_card
 	var target = await _ask_calamity_robe_target(victim, allowed)
 	if target is int or not allowed.call():
@@ -12582,7 +12583,7 @@ func _try_plus_mule_transfer(source: Player) -> int:
 
 # 劣马转移核心：空槽直接装；满槽由转移者必须选择被顶掉的马。
 func _try_mule_transfer(p: Player, mule_sub: CardData.CardSubType, is_minus: bool) -> int:
-	if _game_over or p == null or not p.is_alive():
+	if _game_over or p == null or not p.is_alive() or p.philipp_sealed:
 		return 0
 	var source_slot := ""
 	var original_card: CardBase = null
@@ -12771,7 +12772,7 @@ func _update_soul_blade_count(source: Player, victim: Player, amount: int):
 		return
 	if _is_mountain_body(victim):
 		return # I04-Q15: neither accumulate nor interrupt the previous player.
-	if source.get_weapon() != CardData.CardSubType.SOUL_BLADE:
+	if source.effective_weapon() != CardData.CardSubType.SOUL_BLADE:
 		return
 	if source.soul_blade_activated:
 		return
@@ -12793,10 +12794,10 @@ func _try_soul_blade(source: Player, victim: Player) -> int:
 		return 0 # I04-Q14: ordinary mountains never participate in RPS.
 	if not source.is_alive() or not victim.is_alive():
 		return 0
-	if source.get_weapon() != CardData.CardSubType.SOUL_BLADE:
+	if source.effective_weapon() != CardData.CardSubType.SOUL_BLADE:
 		return 0
 	# 【青釭盾】：目标无视使用效果者的武器
-	if victim.get_armor() == CardData.CardSubType.QINGGANG_SHIELD:
+	if victim.effective_armor() == CardData.CardSubType.QINGGANG_SHIELD:
 		_update_debug("%s 的【青釭盾】无视了 %s 的【摄魂刀】！" % [victim.player_name, source.player_name])
 		return 0
 	if not source.soul_blade_activated:
@@ -12808,8 +12809,8 @@ func _try_soul_blade(source: Player, victim: Player) -> int:
 			and _has_character_body(source) and _has_character_body(victim) and original != null \
 			and source.is_alive() and victim.is_alive() \
 			and source.get_equipment_card("weapon") == original \
-			and source.get_weapon() == CardData.CardSubType.SOUL_BLADE \
-			and source.soul_blade_activated and victim.get_armor() != CardData.CardSubType.QINGGANG_SHIELD
+			and source.effective_weapon() == CardData.CardSubType.SOUL_BLADE \
+			and source.soul_blade_activated and victim.effective_armor() != CardData.CardSubType.QINGGANG_SHIELD
 
 	# 是否发动拼点（玩家0弹窗 / AI 默认发动）
 	if _is_human(source):
@@ -13167,8 +13168,8 @@ func _heal_with_staff(p: Player, recipient: Player = null) -> int:
 	if recipient == null:
 		recipient = p
 	var amount = 1
-	if p.get_weapon() == CardData.CardSubType.HEAL_STAFF and not p.heal_staff_peach_used \
-			and recipient.get_armor() != CardData.CardSubType.QINGGANG_SHIELD:
+	if p.effective_weapon() == CardData.CardSubType.HEAL_STAFF and not p.heal_staff_peach_used \
+			and recipient.effective_armor() != CardData.CardSubType.QINGGANG_SHIELD:
 		amount = 2
 		_public_result("%s 发动【治疗权杖】：本回合第一张【桃】额外回复 1 点体力" % p.player_name)
 	# 记录出桃者的首次使用；中途装备或解除目标青釭盾不能补触发。
@@ -14471,7 +14472,7 @@ func _on_target_click(target: Player):
 	var is_strike_target = _targeting_card_sub == CardData.CardSubType.STRIKE \
 			or _targeting_card_sub == CardData.CardSubType.FIRE_STRIKE \
 			or _targeting_card_sub == CardData.CardSubType.THUNDER_STRIKE
-	if is_strike_target and target.get_armor() == CardData.CardSubType.TENGJIA:
+	if is_strike_target and target.effective_armor() == CardData.CardSubType.TENGJIA:
 		_update_debug("%s 的【藤甲】：不能成为【杀】的目标！" % target.player_name)
 		return
 	# 【觉醒】选择1：不能成为【杀】的目标（目标选择层面免疫，青釭剑不例外）
@@ -14484,7 +14485,7 @@ func _on_target_click(target: Player):
 		return
 
 	# 【战旗】：你不能成为【决斗】的目标
-	if _targeting_card_sub == CardData.CardSubType.DUEL and target.get_armor() == CardData.CardSubType.ZHANQI:
+	if _targeting_card_sub == CardData.CardSubType.DUEL and target.effective_armor() == CardData.CardSubType.ZHANQI:
 		_update_debug("%s 的【战旗】：不能成为【决斗】的目标！" % target.player_name)
 		return
 	# 【觉醒】选择2：不能成为【决斗】的目标
@@ -14498,7 +14499,7 @@ func _on_target_click(target: Player):
 		CardData.CardSubType.INDULGENCE,
 		CardData.CardSubType.BORROWED_SWORD,
 	]
-	var qiling_bow = is_strike_target and attacker.get_weapon() == CardData.CardSubType.QILING_BOW
+	var qiling_bow = is_strike_target and attacker.effective_weapon() == CardData.CardSubType.QILING_BOW
 	# 【决斗】距离限制 2（含马修正）：与杀的距离规则一致，只是上限为 2
 	var duel_in_range = _targeting_card_sub == CardData.CardSubType.DUEL and attacker.attack_distance_to(target) <= 2
 	# 【霸王】（杰基·斯特朗）：你的【决斗】无距离限制

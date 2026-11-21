@@ -69,3 +69,35 @@ func run(t):
 		bridge.game = null
 		bridge.queue_free()
 		await fixture.dispose(t, game)
+	await check_equipment(t, fixture)
+
+func check_equipment(t, fixture):
+	var game = fixture.fixture(t)
+	var attacker: Player = game.players[0]
+	var target: Player = game.players[1]
+	var sword = CardBase.create(CardData.CardSubType.LIANNU)
+	var armor = CardBase.create(CardData.CardSubType.TENGJIA)
+	var mount = CardBase.create(CardData.CardSubType.MOUNT_PLUS)
+	target.equip_card_to_slot("weapon", sword)
+	target.equip_card_to_slot("armor", armor)
+	target.equip_mount_card(mount)
+	t.check(target.strike_limit() == 2 and attacker.attack_distance_to(target) == 2,
+		"I05g4b attached weapon and mount normally affect play")
+	var strike = CardBase.create(CardData.CardSubType.STRIKE)
+	var attempt = await game._execute_single_strike(attacker, target, strike, strike.sub_type, EffectChain.DamageType.PHYSICAL, 1)
+	t.check(not attempt and target.hp == 5, "I05g4b active Tengjia rejects Strike")
+	target.philipp_sealed = true
+	t.check(target.strike_limit() == 1 and attacker.attack_distance_to(target) == 1
+		and target.get_equipment_card("armor") == armor and target.get_equipment_card("weapon") == sword
+		and target.get_equipment_card("mount_1") == mount, "I05g4b seal detaches effects while preserving slots and originals")
+	attempt = await game._execute_single_strike(attacker, target, strike, strike.sub_type, EffectChain.DamageType.PHYSICAL, 1)
+	t.check(attempt == true and target.hp == 4, "I05g4b sealed Tengjia does not reject Strike")
+	target.philipp_sealed = false
+	t.check(target.strike_limit() == 2 and attacker.attack_distance_to(target) == 2 and not game._get_strike_targets(attacker).has(target),
+		"I05g4b release restores the original equipment effects")
+	var lion = CardBase.create(CardData.CardSubType.SILVER_LION)
+	target.remove_equipment("armor")
+	target.equip_card_to_slot("armor", lion)
+	target.philipp_sealed = true
+	t.check(target.remove_equipment("armor") == lion and target.hp == 4, "I05g4b sealed Silver Lion can leave without healing")
+	await fixture.dispose(t, game)
