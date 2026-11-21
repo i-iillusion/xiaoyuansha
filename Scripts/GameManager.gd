@@ -3485,6 +3485,40 @@ func _record_card_action(p: Player, card: CardBase, kind: CardActionEvent.Kind =
 	card_action_committed.emit(event)
 	return event
 
+# Phillip's confirmation and the remaining response rules belong to this
+# committed card, including every target of the same card.
+func _before_philipp_english(action: CardActionEvent, effective: int) -> int:
+	var p = action.actor_body
+	if not p.has_philipp_english() or not _is_human(p) or not p.is_alive() or action.kind != CardActionEvent.Kind.USE:
+		return 0
+	var ledger = turn_manager.rounds
+	if ledger == null or ledger.round_id <= 0 or p.philipp_english_round == ledger.round_id:
+		return 0
+	var played_round = ledger.round_id
+	var revision = turn_manager.get_context_revision()
+	var generation = _dying_lifecycle_generation
+	var reset = p.general_reset_revision
+	var current = func():
+		return not _game_over and revision == turn_manager.get_context_revision() and generation == _dying_lifecycle_generation \
+			and ledger == turn_manager.rounds and played_round == ledger.round_id
+	var allowed = func():
+		return current.call() and p.is_alive() and p.has_philipp_english() and reset == p.general_reset_revision \
+			and p.philipp_english_round != played_round and _pending_card_actions.get(action.id, {}).get("event") == action
+	if not allowed.call(): return 0
+	var previous = _input_seat
+	_set_input_player(p)
+	var answer = await _show_choice_popup("【日式英语】是否禁止响应本张【%s】？" % CardData.get_type_name(effective), ["发动日式英语"], allowed)
+	if not current.call(): return CHOICE_INVALID
+	_input_seat = previous
+	if answer == 0 and allowed.call():
+		p.philipp_english_round = played_round
+		action.philipp_unrespondable = true
+		_history_event("skill", "%s 发动【日式英语】" % p.player_name, p, [], {"action": action.id})
+	return 0
+
+func _is_philipp_unrespondable(actions: Array[CardActionEvent]) -> bool:
+	return not actions.is_empty() and actions[0].philipp_unrespondable
+
 func _heinrich_meme_targets(actor: Player) -> Array[Player]:
 	var anchor = _retained_effect_anchor(actor)
 	var targets: Array[Player] = []
@@ -3658,7 +3692,8 @@ func execute_card_on_target(target: Player, sub: CardData.CardSubType):
 			# 已在计数、酒和青龙效果前支付物理手牌，保留原实例。
 			deck.discard(card)
 			var action = _record_card_action(p, card, CardActionEvent.Kind.USE, true, false, [target])
-			if await _before_heinrich_card_effect(action, action.sub_type) == CHOICE_INVALID \
+			if await _before_philipp_english(action, action.sub_type) == CHOICE_INVALID \
+					or await _before_heinrich_card_effect(action, action.sub_type) == CHOICE_INVALID \
 					or await _record_strike_played(p) == CHOICE_INVALID or _game_over \
 					or action_revision != turn_manager.get_context_revision() or action_generation != _dying_lifecycle_generation:
 				_abandon_card_actions([action])
@@ -3672,7 +3707,7 @@ func execute_card_on_target(target: Player, sub: CardData.CardSubType):
 				CardData.CardSubType.THUNDER_STRIKE:
 					element = EffectChain.DamageType.THUNDER
 
-			var dealt = await _execute_single_strike(p, target, card, sub, element, base_damage, false, declared, true)
+			var dealt = await _execute_single_strike(p, target, card, sub, element, base_damage, false, declared, true, action.philipp_unrespondable)
 			if (dealt is int and dealt == CHOICE_INVALID) or action_revision != turn_manager.get_context_revision():
 				_abandon_card_actions([action])
 				return
@@ -3762,7 +3797,7 @@ func execute_card_on_target(target: Player, sub: CardData.CardSubType):
 # 杀次数/手牌/酒 buff 已在调用方消耗
 # 返回 true = 本次结算对目标造成了伤害（供【灾厄剑】转移判定：全部处理完成后再转移）
 # 已提交伤害后的选择失效须通知多目标调用者；普通命中/闪仍为bool。
-func _execute_single_strike(p: Player, target: Player, card: CardBase, sub: CardData.CardSubType, element: EffectChain.DamageType, base_damage: int, ignore_target_restrictions: bool = false, declared_targets: Array[Player] = [], awakening_target_bound: bool = false) -> Variant:
+func _execute_single_strike(p: Player, target: Player, card: CardBase, sub: CardData.CardSubType, element: EffectChain.DamageType, base_damage: int, ignore_target_restrictions: bool = false, declared_targets: Array[Player] = [], awakening_target_bound: bool = false, disable_response: bool = false) -> Variant:
 	if _game_over or target == null or not target.is_alive():
 		return false
 	if _is_mountain_body(target) and not _has_damage_target_body(target):
@@ -3775,6 +3810,7 @@ func _execute_single_strike(p: Player, target: Player, card: CardBase, sub: Card
 	chain.ignore_target_restrictions = ignore_target_restrictions
 	chain.declared_targets = declared_targets.duplicate()
 	chain.awakening_target_bound = awakening_target_bound
+	chain.skip_response = disable_response
 	chain.response_callback = _on_chain_response_check.bind(_sally_response_count(p))
 	var strike_revision = turn_manager.get_context_revision()
 	var strike_generation = _dying_lifecycle_generation
@@ -3954,7 +3990,8 @@ func execute_multi_strike(targets: Array[Player], sub: CardData.CardSubType):
 	base_damage += _rage_bonus(p)
 	deck.discard(card)
 	var action = _record_card_action(p, card, CardActionEvent.Kind.USE, true, false, targets)
-	if await _before_heinrich_card_effect(action, action.sub_type) == CHOICE_INVALID \
+	if await _before_philipp_english(action, action.sub_type) == CHOICE_INVALID \
+			or await _before_heinrich_card_effect(action, action.sub_type) == CHOICE_INVALID \
 			or await _record_strike_played(p) == CHOICE_INVALID or _game_over \
 			or action_revision != turn_manager.get_context_revision() or action_generation != _dying_lifecycle_generation:
 		_abandon_card_actions([action])
@@ -3982,7 +4019,7 @@ func execute_multi_strike(targets: Array[Player], sub: CardData.CardSubType):
 		# 胜负已分：不再结算后续目标
 		if _game_over:
 			break
-		var dealt = await _execute_single_strike(p, target, card, sub, element, base_damage, false, targets, true)
+		var dealt = await _execute_single_strike(p, target, card, sub, element, base_damage, false, targets, true, action.philipp_unrespondable)
 		if (dealt is int and dealt == CHOICE_INVALID) or action_revision != turn_manager.get_context_revision():
 			_abandon_card_actions([action])
 			return
@@ -4629,7 +4666,7 @@ func _resolve_paid_aoe(p: Player, required_sub: CardData.CardSubType, card_name:
 			continue
 
 		# 无懈可击：效果即将对目标生效前，询问所有角色
-		var nullified = await _ask_nullification_chain_result("%s的【%s】即将对 %s 生效，是否打出一张【无懈可击】？" % [p.player_name, card_name, target.player_name], Callable(), p, target, peter_scope)
+		var nullified = await _ask_nullification_chain_result("%s的【%s】即将对 %s 生效，是否打出一张【无懈可击】？" % [p.player_name, card_name, target.player_name], Callable(), p, target, peter_scope, 0, _is_philipp_unrespondable(actions))
 		if nullified == NullificationOutcome.INVALIDATED:
 			_abandon_card_actions(actions)
 			return
@@ -4641,7 +4678,9 @@ func _resolve_paid_aoe(p: Player, required_sub: CardData.CardSubType, card_name:
 			return
 		if not _mountain_effect_reaches(origin,target): continue
 
-		var responded = await _ask_basic_card_responses(target, required_sub, _show_aoe_prompt.bind(card_name, required_name), response_count)
+		var responded = BasicResponseOutcome.DECLINED
+		if not _is_philipp_unrespondable(actions):
+			responded = await _ask_basic_card_responses(target, required_sub, _show_aoe_prompt.bind(card_name, required_name), response_count)
 		if _game_over or generation != _dying_lifecycle_generation or response_revision != turn_manager.get_context_revision():
 			_abandon_card_actions(actions)
 			return
@@ -4844,7 +4883,7 @@ func _resolve_paid_peach_garden(p: Player, actions: Array[CardActionEvent], revi
 			_update_debug("%s 处于【下跪】状态，【桃园结义】对其无效" % target.player_name)
 			continue
 		# 无懈可击：效果即将对目标生效前
-		var nullified = await _ask_nullification_chain_result("%s的【桃园结义】即将对 %s 生效，是否打出一张【无懈可击】？" % [p.player_name, target.player_name], Callable(), p, target, peter_scope)
+		var nullified = await _ask_nullification_chain_result("%s的【桃园结义】即将对 %s 生效，是否打出一张【无懈可击】？" % [p.player_name, target.player_name], Callable(), p, target, peter_scope, 0, _is_philipp_unrespondable(actions))
 		if nullified == NullificationOutcome.INVALIDATED or _game_over or generation != _dying_lifecycle_generation or revision != turn_manager.get_context_revision():
 			_abandon_card_actions(actions)
 			return
@@ -4921,7 +4960,7 @@ func _resolve_paid_harvest(p: Player, actions: Array[CardActionEvent], revision:
 			continue
 
 		# 无懈可击：效果即将对目标生效前
-		var nullified = await _ask_nullification_chain_result("%s的【五谷丰登】即将对 %s 生效，是否打出一张【无懈可击】？" % [p.player_name, target.player_name], Callable(), p, target, peter_scope)
+		var nullified = await _ask_nullification_chain_result("%s的【五谷丰登】即将对 %s 生效，是否打出一张【无懈可击】？" % [p.player_name, target.player_name], Callable(), p, target, peter_scope, 0, _is_philipp_unrespondable(actions))
 		if nullified == NullificationOutcome.INVALIDATED or _game_over or generation != _dying_lifecycle_generation or revision != turn_manager.get_context_revision():
 			_abandon_card_actions(actions)
 			return
@@ -4998,7 +5037,7 @@ func _resolve_paid_disarm(p: Player, actions: Array[CardActionEvent], revision: 
 			continue
 
 		# 无懈可击：效果即将对目标生效前
-		var nullified = await _ask_nullification_chain_result("%s的【卸甲归田】即将对 %s 生效，是否打出一张【无懈可击】？" % [p.player_name, target.player_name], Callable(), p, target, peter_scope)
+		var nullified = await _ask_nullification_chain_result("%s的【卸甲归田】即将对 %s 生效，是否打出一张【无懈可击】？" % [p.player_name, target.player_name], Callable(), p, target, peter_scope, 0, _is_philipp_unrespondable(actions))
 		if nullified == NullificationOutcome.INVALIDATED or _game_over or generation != _dying_lifecycle_generation or revision != turn_manager.get_context_revision():
 			_abandon_card_actions(actions)
 			return
@@ -5345,7 +5384,8 @@ func _resolve_borrowed_strike(first: Player, targets: Array, strike_sub: int, al
 	deck.discard(card)
 	var strike_action = _record_card_action(first, card, CardActionEvent.Kind.USE, true, false, seen)
 	var damage = 1 + first.consume_wine_bonus() + _rage_bonus(first)
-	if await _before_heinrich_card_effect(strike_action, strike_action.sub_type) == CHOICE_INVALID \
+	if await _before_philipp_english(strike_action, strike_action.sub_type) == CHOICE_INVALID \
+			or await _before_heinrich_card_effect(strike_action, strike_action.sub_type) == CHOICE_INVALID \
 			or await _record_strike_played(first) == CHOICE_INVALID or _game_over \
 			or generation != _dying_lifecycle_generation or revision != turn_manager.get_context_revision():
 		_abandon_card_actions([strike_action])
@@ -5359,7 +5399,7 @@ func _resolve_borrowed_strike(first: Player, targets: Array, strike_sub: int, al
 			_abandon_card_actions([strike_action])
 			return CHOICE_INVALID
 		if not target.is_alive(): continue
-		var dealt = await _execute_single_strike(first, target, card, strike_sub, element, damage, false, seen, true)
+		var dealt = await _execute_single_strike(first, target, card, strike_sub, element, damage, false, seen, true, strike_action.philipp_unrespondable)
 		if (typeof(dealt) == TYPE_INT and dealt == CHOICE_INVALID) or _game_over \
 				or generation != _dying_lifecycle_generation or revision != turn_manager.get_context_revision():
 			_abandon_card_actions([strike_action])
@@ -5389,9 +5429,11 @@ func _resolve_prep_effect(p: Player, original_targets: Array, sub: int, actions:
 	if sub == CHOICE_INVALID or not allowed.call():
 		_abandon_card_actions(actions)
 		return
-	if not actions.is_empty() and await _before_heinrich_card_effect(actions[0], sub) == CHOICE_INVALID:
-		_abandon_card_actions(actions)
-		return
+	if not actions.is_empty():
+		if (sub != CardData.CardSubType.BORROWED_SWORD and await _before_philipp_english(actions[0], sub) == CHOICE_INVALID) \
+				or await _before_heinrich_card_effect(actions[0], sub) == CHOICE_INVALID:
+			_abandon_card_actions(actions)
+			return
 	_history_event("effect", "%s 的本次效果为【%s】" % [p.player_name, CardData.get_type_name(sub)], p, original_targets, {"effective": sub})
 	match sub:
 		CardData.CardSubType.BARBARIAN_INVASION:
@@ -5440,7 +5482,7 @@ func _resolve_prep_effect(p: Player, original_targets: Array, sub: int, actions:
 		var original_extra = extra_duel and replacements.is_empty()
 		if not original_extra: turn_manager.use_card("duel", quota_actor)
 		_reset_play_countdown_if_p0()
-		var result = await _play_duel(p, target, original_extra)
+		var result = await _play_duel(p, target, original_extra, _is_philipp_unrespondable(actions))
 		if (result is int and result == CHOICE_INVALID) or _game_over \
 				or generation != _dying_lifecycle_generation or revision != turn_manager.get_context_revision():
 			_abandon_card_actions(actions)
@@ -5700,7 +5742,7 @@ func _resolve_paid_steal(attacker: Player, target: Player, is_snatch: bool, zone
 		return
 
 	# 无懈可击：效果即将对目标生效前
-	var nullified = await _ask_nullification_chain_result("%s的【%s】即将对 %s 生效，是否打出一张【无懈可击】？" % [attacker.player_name, card_name, target.player_name], valid, attacker, target)
+	var nullified = await _ask_nullification_chain_result("%s的【%s】即将对 %s 生效，是否打出一张【无懈可击】？" % [attacker.player_name, card_name, target.player_name], valid, attacker, target, {}, 0, _is_philipp_unrespondable(actions))
 	if nullified == NullificationOutcome.INVALIDATED:
 		_abandon_card_actions(actions)
 		return
@@ -6929,7 +6971,7 @@ func _resolve_paid_iron_chain(p: Player, targets: Array[Player], actions: Array[
 		if immune == CHOICE_INVALID: _abandon_card_actions(actions); return
 		if immune == 1: continue
 		# 无懈可击：效果即将对目标生效前
-		var nullified = await _ask_nullification_chain_result("%s的【铁索连环】即将对 %s 生效，是否打出一张【无懈可击】？" % [p.player_name, t.player_name], Callable(), p, t, peter_scope)
+		var nullified = await _ask_nullification_chain_result("%s的【铁索连环】即将对 %s 生效，是否打出一张【无懈可击】？" % [p.player_name, t.player_name], Callable(), p, t, peter_scope, 0, _is_philipp_unrespondable(actions))
 		if nullified == NullificationOutcome.INVALIDATED or _game_over or generation != _dying_lifecycle_generation or revision != turn_manager.get_context_revision():
 			_abandon_card_actions(actions)
 			return
@@ -6978,7 +7020,7 @@ func _resolve_chain_propagation(source: Player, damaged: Player, amount: int, el
 			return CHOICE_INVALID
 	_sync_all_ui()
 
-func _play_duel(attacker: Player, target: Player, ignore_distance: bool = false):
+func _play_duel(attacker: Player, target: Player, ignore_distance: bool = false, disable_response: bool = false):
 	var response_revision = turn_manager.get_context_revision()
 	var boosted_duel = _sally_response_count(attacker) == 2
 	# 【决斗】距离限制 2（含马修正，兜底防直调）；【霸王】（杰基·斯特朗）你的决斗无距离限制
@@ -6994,6 +7036,9 @@ func _play_duel(attacker: Player, target: Player, ignore_distance: bool = false)
 		_update_debug("%s 的【觉醒】：不能成为【决斗】的目标！" % target.player_name)
 		return
 	_update_debug("%s 对 %s 发起【决斗】！" % [attacker.player_name, target.player_name])
+	if disable_response:
+		var direct = await _deal_damage_result(attacker, target, 1, EffectChain.DamageType.PHYSICAL)
+		return CHOICE_INVALID if direct.invalidated else null
 
 	# 无懈可击：决斗即将对目标生效前
 	var nullified = await _ask_nullification_chain_result("%s的【决斗】即将对 %s 生效，是否打出一张【无懈可击】？" % [attacker.player_name, target.player_name], Callable(), attacker, target)
@@ -7314,7 +7359,8 @@ func _prepare_peter_nullification(trick: Dictionary, response_scope: Dictionary,
 		_history_event("skill","%s 发动【关你屁事】：所选角色不能对本张牌使用无懈" % owner.player_name,owner,trick.excluded)
 	return 0
 
-func _ask_nullification_chain_result(desc: String, allowed: Callable = Callable(), first_origin: Player = null, first_region: Player = null, peter_scope: Dictionary = {}, judgment_count: int = 0) -> NullificationOutcome:
+func _ask_nullification_chain_result(desc: String, allowed: Callable = Callable(), first_origin: Player = null, first_region: Player = null, peter_scope: Dictionary = {}, judgment_count: int = 0, disable_response: bool = false) -> NullificationOutcome:
+	if disable_response: return NullificationOutcome.PASSED
 	# Immediate tricks use the original user's boost. A judgment supplies
 	# the original card's stored count because its origin is the holder.
 	var required = judgment_count if judgment_count > 0 else _sally_response_count(first_origin)
@@ -7349,12 +7395,14 @@ func _ask_nullification_chain_result(desc: String, allowed: Callable = Callable(
 			_abandon_card_actions(actions)
 			return NullificationOutcome.INVALIDATED
 		if reply.outcome == NullificationOutcome.PASSED:
-			_complete_card_actions(actions)
-			_sync_all_ui()
-			# Empty-hand responders can skip without opening a prompt, so there
-			# may be no prompt cleanup to return input to the suspended caller.
-			_restore_input_owner()
-			return NullificationOutcome.NULLIFIED if pending else NullificationOutcome.PASSED
+			return _finish_nullification_chain(actions, pending)
+		var counter: CardActionEvent = reply.get("card_action")
+		if counter != null and paid_in_group + 1 == required:
+			if await _before_philipp_english(counter, CardData.CardSubType.NULLIFICATION) == CHOICE_INVALID:
+				_abandon_card_actions(actions)
+				return NullificationOutcome.INVALIDATED
+			if counter.philipp_unrespondable:
+				return _finish_nullification_chain(actions, not pending)
 		paid_in_group += 1
 		if not scope.is_empty():
 			scope.origin = reply.actor
@@ -7369,6 +7417,12 @@ func _ask_nullification_chain_result(desc: String, allowed: Callable = Callable(
 			# group closes, so its regional eligibility remains in force.
 			round_desc = "%s已为本组打出【无懈可击】，是否补足？" % reply.actor_name
 	return NullificationOutcome.INVALIDATED
+
+func _finish_nullification_chain(actions: Array[CardActionEvent], pending: bool) -> NullificationOutcome:
+	_complete_card_actions(actions)
+	_sync_all_ui()
+	_restore_input_owner()
+	return NullificationOutcome.NULLIFIED if pending else NullificationOutcome.PASSED
 
 # 询问一轮：按座位顺序询问所有存活角色，返回打出无懈的玩家名（无人打出返回 ""）
 func _ask_nullification_round(desc: String) -> String:
@@ -10723,12 +10777,13 @@ func _execute_shensu_strike(p: Player, target: Player) -> void:
 	if p.wine_stacks > 0:
 		base_damage += p.consume_wine_bonus()
 		_update_debug("%s 的【酒】加成：神速杀伤害 +%d" % [p.player_name, base_damage - 1])
-	if await _before_heinrich_card_effect(action, action.sub_type) == CHOICE_INVALID \
+	if await _before_philipp_english(action, action.sub_type) == CHOICE_INVALID \
+			or await _before_heinrich_card_effect(action, action.sub_type) == CHOICE_INVALID \
 			or await _record_strike_played(p) == CHOICE_INVALID or _game_over \
 			or generation != _dying_lifecycle_generation or revision != turn_manager.get_context_revision():
 		_abandon_card_actions([action])
 		return
-	var result = await _execute_single_strike(p, target, card, CardData.CardSubType.STRIKE, EffectChain.DamageType.PHYSICAL, base_damage, false, declared, true)
+	var result = await _execute_single_strike(p, target, card, CardData.CardSubType.STRIKE, EffectChain.DamageType.PHYSICAL, base_damage, false, declared, true, action.philipp_unrespondable)
 	if (result is int and result == CHOICE_INVALID) or _game_over or revision != turn_manager.get_context_revision() \
 			or generation != _dying_lifecycle_generation:
 		_abandon_card_actions([action])

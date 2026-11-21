@@ -18,6 +18,7 @@ func run():
 	await check_play_details(fixture)
 	await check_han_rescue(fixture)
 	await check_self_han_rescue(fixture)
+	await load("res://Test/i05_philipp_english_cases.gd").new().run(self)
 	print("RESULT: %d asserts, %d failures" % [checks, failures])
 	quit(1 if failures else 0)
 
