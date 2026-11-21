@@ -25,11 +25,18 @@ var general_name: String = "稻草人"
 
 # I05f-1: testable server capability until Heinrich opens in the roster.
 var heinrich_homophobia_enabled := false
+var philipp_lantern_enabled := false
+# External status survives a general-card reset. The room owns its expiry.
+var philipp_sealed := false
+
+func has_philipp_lantern() -> bool:
+	return philipp_lantern_enabled and general_name == "菲利普·霓虹" and not philipp_sealed
+
 var philipp_english_enabled := false
 var philipp_english_round := -1
 
 func has_philipp_english() -> bool:
-	return philipp_english_enabled and general_name == "菲利普·霓虹"
+	return philipp_english_enabled and general_name == "菲利普·霓虹" and not philipp_sealed
 
 var philipp_han_enabled := false
 var philipp_han_marks := 0
@@ -37,7 +44,7 @@ var philipp_han_pending_marks := 0
 var philipp_han_paid_turn := -1
 
 func has_philipp_han() -> bool:
-	return philipp_han_enabled and general_name == "菲利普·霓虹"
+	return philipp_han_enabled and general_name == "菲利普·霓虹" and not philipp_sealed
 
 func philipp_han_healing(marks: int, in_play: bool) -> int:
 	@warning_ignore("integer_division")

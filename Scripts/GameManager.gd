@@ -64,6 +64,8 @@ var _tuanfei_round_callback: Callable = Callable()
 var _david_rules_enabled := true
 var _farming_upgrade_pending: Dictionary = {}
 var _philipp_han_payment: Dictionary = {}
+var _philipp_lantern_payment: Dictionary = {}
+var _philipp_seals: Dictionary = {}
 var _farming_peach_pending: Dictionary = {}
 var _farming_peach_override: Callable = Callable()
 # I05b-4a: pre-loss boundary; no skill is authorized by the diagnostic hook.
@@ -1228,6 +1230,7 @@ func _do_start_pending(pid: int, generation: int):
 			and turn_manager.current_player_idx == pid and turn_manager.current_phase == TurnManager.Phase.START \
 			and revision[0] == turn_manager.get_context_revision()
 	if not current.call(): return
+	_expire_philipp_seals(p, false)
 	# 武将牌反面：翻回正面并跳过本回合（不摸牌/不出牌/不弃牌）
 	if p.facedown:
 		p.facedown = false
@@ -1260,6 +1263,7 @@ func _do_start_pending(pid: int, generation: int):
 		# 仅正常完成的赠送允许接受暂停START后的新上下文；失效不刷新授权。
 		if granted == 1: revision[0] = turn_manager.get_context_revision()
 	if not current.call(): return
+	_expire_philipp_seals(p, true)
 	_sync_all_ui()
 	# advance_phase可同步走到下一角色START；先释放本轮入口，不能锁住合法轮转。
 	if _start_phase_owner == generation: _start_phase_owner = -1
@@ -1865,6 +1869,7 @@ func _choose_ai_response(p: Player, kind: String, options: Array, context: Dicti
 
 # 规则查询同时供普通出牌和AI使用；策略不会另造次数、距离或支付规则。
 func can_declare_basic(p: Player, sub: int) -> bool:
+	if p.philipp_sealed: return false
 	if _game_over or not p.is_alive() or _is_kneeling(p) or not turn_manager.can_play_card() \
 			or not (_has_play_card(p, sub) or (sub == CardData.CardSubType.PEACH \
 			and _pending_determined_card == null and _can_pay_farming_peach(p))):
@@ -1921,7 +1926,7 @@ func _can_use_attack_aoe(p: Player, quota_actor: Variant = -1) -> bool:
 	return quota_actor != null and turn_manager.can_use("aoe", 3 if p.has_heinrich_meme() else 2, quota_actor)
 
 func can_declare_trick(p: Player, sub: int, virtual_payment: bool = false) -> bool:
-	if p.blocks_delayed_trick(sub): return false
+	if p.philipp_sealed or p.blocks_delayed_trick(sub): return false
 	if _game_over or not p.is_alive() or _is_kneeling(p) or not turn_manager.can_play_card() or (not virtual_payment and not _has_play_card(p, sub)):
 		return false
 	if sub in TARGET_TRICKS and get_trick_targets(p, sub).is_empty():
@@ -3360,6 +3365,7 @@ func _has_play_card(p: Player, sub: CardData.CardSubType) -> bool:
 
 # 统一主动出牌支付：普通声明仍从 hand 取同类型/任意牌；点击已确定牌时只接受并移除该原对象。
 func _take_play_card(p: Player, sub: CardData.CardSubType) -> CardBase:
+	if p.philipp_sealed: return null
 	if _pending_determined_card == null:
 		return HandPayment.take_card(p, sub)
 	var selected := _pending_determined_card
@@ -4114,6 +4120,7 @@ func _finish_damage_chain(chain: EffectChain):
 func play_card(sub: CardData.CardSubType):
 	if _game_over: return
 	var p = _play_actor()
+	if p.philipp_sealed: return
 
 	# 【下跪】：无法使用或打出任何牌
 	if _is_kneeling(p):
@@ -4724,7 +4731,7 @@ func _ask_basic_card_response(p: Player, expected: CardData.CardSubType, prompt:
 func _ask_basic_card_response_result(p: Player, expected: CardData.CardSubType, prompt: Callable, decision: Callable = Callable()) -> BasicResponseOutcome:
 	if _game_over or not _has_character_body(p) or not p.is_alive() or _is_kneeling(p):
 		return BasicResponseOutcome.INVALIDATED
-	if not HandPayment.has_response(p, expected):
+	if p.philipp_sealed or not HandPayment.has_response(p, expected):
 		return BasicResponseOutcome.DECLINED
 	var revision = turn_manager.get_context_revision()
 	var generation = _dying_lifecycle_generation
@@ -7478,7 +7485,7 @@ func _ask_nullification_round_result(desc: String, allowed: Callable = Callable(
 	for p in _nullification_response_order(scope):
 		if not valid.call():
 			return {"outcome": NullificationOutcome.INVALIDATED, "actor_name": ""}
-		if not p.is_alive():
+		if not p.is_alive() or p.philipp_sealed:
 			continue
 		# 【下跪】：无法使用或打出任何牌 → 不询问
 		if _is_kneeling(p):
@@ -9606,7 +9613,8 @@ func _play_skill_execution_busy(continuing_zhuangbi: int = -1) -> bool:
 	if not _paipian_pending.is_empty(): return true
 	if not _farming_peach_pending.is_empty(): return true
 	if not _card_loss_pending.is_empty() or not _wrestling_resolving.is_empty(): return true
-	if not _farming_upgrade_pending.is_empty() or not _philipp_han_payment.is_empty(): return true
+	if not _farming_upgrade_pending.is_empty() or not _philipp_han_payment.is_empty() \
+			or not _philipp_lantern_payment.is_empty(): return true
 	if not _jim_mountain_skill_pending.is_empty(): return true
 	if _egg_heal_pending or _roar_pending or not _summon_dragon_pending.is_empty(): return true
 	if _gay_execution_owner != -1 or _campus_execution_owner != -1 or _lanzhonghou_execution_owner != -1:
@@ -9635,7 +9643,7 @@ func _begin_play_skill_selection():
 func _can_use_play_skill(p: Player) -> bool:
 	return not _game_over and is_instance_valid(p) and _has_character_body(p) and p.is_alive() \
 		and turn_manager.can_play_card() and _play_actor() == p \
-		and not _is_kneeling(p)
+		and not _is_kneeling(p) and not p.philipp_sealed
 
 # Q8/Q14: optional skill payment and its rescue continuation share one lease.
 func _can_use_sally_turn_skill(owner: Player) -> bool:
@@ -9842,6 +9850,74 @@ func _perform_jiegui_discard(p: Player, ai_slot: String = "") -> int:
 			result = 1
 	if is_same(_jiegui_discard_pending, lease): _jiegui_discard_pending = {}
 	_restore_input_owner()
+	return result
+
+func _expire_philipp_seals(p: Player, at_end_of_start: bool) -> void:
+	for target in _philipp_seals.keys():
+		var record: Dictionary = _philipp_seals[target]
+		var source: Player = record.source
+		if turn_manager.turn_id <= record.turn: continue
+		var expire = not at_end_of_start and p == source and source.is_alive()
+		if at_end_of_start and source.is_dead():
+			for candidate in _spatial_from(source).slice(1):
+				if candidate.is_alive():
+					expire = candidate == p
+					break
+		if expire:
+			_philipp_seals.erase(target)
+			target.philipp_sealed = false
+			_public_result("%s 的【九莲宝灯】封锁解除" % target.player_name)
+
+func _philipp_lantern_targets(owner: Player) -> Array[Player]:
+	var targets: Array[Player] = []
+	for target in _spatial_from(owner):
+		if target.is_alive() and not _is_kneeling(target) \
+				and _mountain_effect_reaches(_retained_effect_anchor(owner), target):
+			targets.append(target)
+	return targets
+
+func _perform_philipp_lantern(owner: Player) -> int:
+	if not _can_use_play_skill(owner) or not owner.has_philipp_lantern() or _play_skill_execution_busy():
+		return 0
+	var targets = _philipp_lantern_targets(owner)
+	if targets.is_empty(): return 0
+	var labels = targets.map(func(target): return target.player_name)
+	var generation = _dying_lifecycle_generation
+	var revision = turn_manager.get_context_revision()
+	var reset = owner.general_reset_revision
+	var turn = turn_manager.turn_id
+	var lease = {"owner": owner}
+	_philipp_lantern_payment = lease
+	var current = func():
+		return not _game_over and generation == _dying_lifecycle_generation and revision == turn_manager.get_context_revision() \
+			and is_same(_philipp_lantern_payment, lease) and reset == owner.general_reset_revision
+	var valid = func():
+		return current.call() and owner.has_philipp_lantern() and _can_use_play_skill(owner) \
+			and targets == _philipp_lantern_targets(owner)
+	for child in _detail_popup_root.get_children(): child.queue_free()
+	_detail_popup_root.visible = false
+	_set_input_player(owner)
+	var choice = await _show_sao_reveal_picker(labels, valid, "【九莲宝灯】选择目标，确认后失去9点体力")
+	var result = 0
+	if not valid.call() or choice == CHOICE_INVALID:
+		result = CHOICE_INVALID
+	elif choice >= 0 and choice < targets.size():
+		var target = targets[choice]
+		owner.hp -= 9
+		_history_event("skill", "%s 发动【九莲宝灯】：支付9点体力" % owner.player_name, owner, [target])
+		_sync_all_ui()
+		var rescued = await _resolve_dying(owner, null, "philipp_lantern_cost")
+		if rescued == CHOICE_INVALID or not current.call():
+			result = CHOICE_INVALID
+		elif owner.is_alive() and _philipp_lantern_targets(owner).has(target):
+			_philipp_seals[target] = {"source": owner, "turn": turn}
+			target.philipp_sealed = true
+			_public_result("%s 对 %s 的【九莲宝灯】生效" % [owner.player_name, target.player_name])
+			result = 1
+	if is_same(_philipp_lantern_payment, lease): _philipp_lantern_payment = {}
+	_sync_all_ui()
+	_restore_input_owner()
+	if owner.is_dead(): _advance_completed_card_play.call_deferred(revision, generation)
 	return result
 
 func _collect_philipp_han(p: Player) -> void:
@@ -12938,7 +13014,7 @@ func _maybe_sacrifice_result(_source: Player, target: Player, amount: int, _elem
 	for p in _character_order_from(target):
 		if not valid.call():
 			return {"invalidated": true, "player": null}
-		if p == target or not p.is_alive() or excluded.has(p):
+		if p == target or not p.is_alive() or p.philipp_sealed or excluded.has(p):
 			continue
 		# 【下跪】：无法使用或打出任何牌 → 不能打出舍己为人
 		if _is_kneeling(p):
@@ -13618,6 +13694,9 @@ func reset_game_over_state():
 	_rescue_choice_pending.clear()
 	_farming_upgrade_pending = {}
 	_philipp_han_payment = {}
+	_philipp_lantern_payment = {}
+	for target in _philipp_seals: target.philipp_sealed = false
+	_philipp_seals.clear()
 	_farming_peach_pending = {}
 	_card_loss_pending.clear()
 	_wrestling_resolving.clear()
@@ -14013,7 +14092,7 @@ func _rescue_options(rescuer: Player, dying: Player) -> Array[int]:
 	var options: Array[int] = []
 	if _game_over or rescuer == null or dying == null or not _has_character_body(rescuer) or not _has_character_body(dying):
 		return options
-	if not dying.is_dying() or _is_kneeling(dying) or _is_kneeling(rescuer):
+	if not dying.is_dying() or rescuer.philipp_sealed or _is_kneeling(dying) or _is_kneeling(rescuer):
 		return options
 	# M2: rescue effects cannot cross mountain regions. This shared query
 	# also gates post-choice validation and the actual payment entry point.
@@ -14244,6 +14323,7 @@ func _on_play_btn_pressed():
 	if _game_over or turn_manager.current_phase != TurnManager.Phase.PLAY:
 		return
 	var p = _play_actor()
+	if p.philipp_sealed: return
 	if p.hand_size() <= 0 and p.determined_cards.is_empty() and not can_declare_basic(p, CardData.CardSubType.PEACH):
 		_update_debug("没有手牌了")
 		return
@@ -14508,6 +14588,9 @@ func _on_detail_popup_closed():
 # 详情弹窗技能点击：目前有【下跪】（布鲁斯·萨维奇）/【苕】（安普提·斯丢皮得）/【装逼】（史蒂芬·彼特先斯）/【校园霸主】（杰基·斯特朗）可交互
 func _on_detail_skill_clicked(skill_key: String, owner_player: Player):
 	if owner_player != _local_player(): return
+	if skill_key == "九莲宝灯":
+		await _perform_philipp_lantern(owner_player)
+		return
 	if skill_key == "下番":
 		await _open_philipp_han_play_choice(owner_player)
 		return
@@ -14732,7 +14815,7 @@ func _sync_all_ui():
 	var my_turn = (_is_human(_play_actor()))
 	if my_turn and turn_manager.current_phase == TurnManager.Phase.PLAY:
 		var play_actor = _play_actor()
-		_play_btn.disabled = ((play_actor.hand_size() <= 0 and play_actor.determined_cards.is_empty() and not can_declare_basic(play_actor, CardData.CardSubType.PEACH)) or _is_kneeling(play_actor))
+		_play_btn.disabled = ((play_actor.hand_size() <= 0 and play_actor.determined_cards.is_empty() and not can_declare_basic(play_actor, CardData.CardSubType.PEACH)) or _is_kneeling(play_actor) or play_actor.philipp_sealed)
 	else:
 		_play_btn.disabled = true
 	_egg_heal_btn.visible = _play_btn.visible and _can_play_egg(_play_actor()) \
