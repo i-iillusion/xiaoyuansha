@@ -387,6 +387,7 @@ var _medicine_pending: Dictionary = {}
 var _medicine_serial := 0
 const RESCUE_EGG := 1000001 # Skill response, deliberately outside CardSubType.
 const RESCUE_FIELD_PEACH := 1000002 # Explicit field cost, still a Peach for rules.
+const RESCUE_HAN := 1000003
 var _egg_heal_override: Callable = Callable()
 var _egg_heal_pending := false
 var _egg_rescue_turns: Dictionary = {}
@@ -9825,6 +9826,72 @@ func _activate_philipp_han(p: Player) -> int:
 	if is_same(_philipp_han_payment, lease): _philipp_han_payment = {}
 	return result
 
+func _choose_philipp_han_amount(p: Player, in_play: bool, minimum: int, allowed: Callable) -> int:
+	var maximum = p.philipp_han_marks
+	var selected = [minimum]
+	var answer = ChoicePromptAnswer.new()
+	var overlay = ColorRect.new()
+	overlay.color = Color(0, 0, 0, 0.55)
+	overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	overlay.z_index = 150
+	$UI.add_child(overlay)
+	var column = VBoxContainer.new()
+	column.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	column.alignment = BoxContainer.ALIGNMENT_CENTER
+	overlay.add_child(column)
+	var label = Label.new()
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	column.add_child(label)
+	var row = HBoxContainer.new()
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	column.add_child(row)
+	var buttons: Array[Button] = []
+	for title in ["减少", "增加", "确认弃番", "取消"]:
+		var button = Button.new()
+		button.text = title
+		button.custom_minimum_size = Vector2(120, 44)
+		row.add_child(button)
+		buttons.append(button)
+	var refresh = func():
+		label.text = "【下番】弃%d/%d个番，回复%d点体力" % [
+			selected[0], maximum, p.philipp_han_healing(selected[0], in_play)]
+		buttons[0].disabled = selected[0] <= minimum
+		buttons[1].disabled = selected[0] >= maximum
+	buttons[0].pressed.connect(func(): selected[0] = maxi(minimum, selected[0] - 1); refresh.call())
+	buttons[1].pressed.connect(func(): selected[0] = mini(maximum, selected[0] + 1); refresh.call())
+	buttons[2].pressed.connect(func(): answer.submit(selected[0]))
+	buttons[3].pressed.connect(answer.submit.bind(-1))
+	refresh.call()
+	_set_input_player(p)
+	return await _wait_choice_prompt(overlay, answer, allowed)
+
+func _open_philipp_han_play_choice(p: Player) -> void:
+	if not _can_use_play_skill(p) or not p.has_philipp_han() or _play_skill_execution_busy():
+		return
+	var labels: Array[String] = []
+	if p.hand_size() > 0: labels.append("弃一张手牌，登记1番")
+	if p.philipp_han_marks > 0: labels.append("弃番回复体力")
+	if labels.is_empty(): return
+	_detail_popup_root.visible = false
+	for child in _detail_popup_root.get_children(): child.queue_free()
+	var revision = turn_manager.get_context_revision()
+	var generation = _dying_lifecycle_generation
+	var reset = p.general_reset_revision
+	var current = func():
+		return revision == turn_manager.get_context_revision() and generation == _dying_lifecycle_generation \
+			and _can_use_play_skill(p) and p.has_philipp_han() and reset == p.general_reset_revision
+	_set_input_player(p)
+	var choice = await _show_choice_popup("【下番】选择操作", labels, current)
+	if choice < 0 or not current.call(): return
+	if labels[choice] == "弃一张手牌，登记1番":
+		await _activate_philipp_han(p)
+	else:
+		var marks = p.philipp_han_marks
+		if marks < 1: return
+		var valid = func(): return current.call() and marks == p.philipp_han_marks
+		var amount = await _choose_philipp_han_amount(p, true, 1, valid)
+		if amount > 0 and valid.call(): _spend_philipp_han_for_self(p, amount)
+
 func _spend_philipp_han_for_self(p: Player, amount: int) -> bool:
 	if not _can_use_play_skill(p) or not p.has_philipp_han() or _play_skill_execution_busy() \
 			or amount <= 0 or amount > p.philipp_han_marks:
@@ -13859,6 +13926,34 @@ func _pay_farming_peach(p: Player, recipient: Player, allowed: Callable) -> bool
 	return true
 
 # 合法性与持牌情况是所有人共用的规则；是否愿意救援是另一个决策层。
+func _can_offer_philipp_han_rescue(rescuer: Player) -> bool:
+	return rescuer.has_philipp_han() and rescuer.philipp_han_marks > 0 \
+		and rescuer != _phase_actor(turn_manager.current_player_idx)
+
+func _pay_philipp_han_rescue(rescuer: Player, dying: Player) -> bool:
+	var marks = rescuer.philipp_han_marks
+	var revision = turn_manager.get_context_revision()
+	var generation = _dying_lifecycle_generation
+	var reset = rescuer.general_reset_revision
+	var context = _dying_contexts.get(dying)
+	var current = func():
+		return revision == turn_manager.get_context_revision() and generation == _dying_lifecycle_generation \
+			and _dying_contexts.get(dying) == context \
+			and reset == rescuer.general_reset_revision and marks == rescuer.philipp_han_marks \
+			and _rescue_options(rescuer, dying).has(RESCUE_HAN)
+	var amount = mini(marks, 3 * (1 - dying.hp))
+	if _is_human(rescuer):
+		amount = await _choose_philipp_han_amount(rescuer, false, 1, current)
+	elif marks < 3: return false # AI declines a zero-recovery payment.
+	if amount <= 0 or amount > marks or not current.call(): return false
+	rescuer.philipp_han_marks -= amount
+	var before = dying.hp
+	dying.heal(rescuer.philipp_han_healing(amount, false))
+	_history_event("skill", "%s 发动【下番】：弃置%d个番，%s回复%d点体力" % [
+		rescuer.player_name, amount, dying.player_name, dying.hp - before], rescuer, [dying])
+	_sync_all_ui()
+	return true
+
 func _rescue_options(rescuer: Player, dying: Player) -> Array[int]:
 	var options: Array[int] = []
 	if _game_over or rescuer == null or dying == null or not _has_character_body(rescuer) or not _has_character_body(dying):
@@ -13885,6 +13980,7 @@ func _rescue_options(rescuer: Player, dying: Player) -> Array[int]:
 			options.append(sub)
 		if sub == CardData.CardSubType.PEACH and _can_pay_farming_peach(rescuer):
 			options.append(RESCUE_FIELD_PEACH)
+	if _can_offer_philipp_han_rescue(rescuer): options.append(RESCUE_HAN)
 	if rescuer == dying and _egg_rescue_turns.get(dying) == rescuer and rescuer.general_name == "克里斯·西弗" \
 		and fire_dragon_state.can_heal(rescuer, rescuer, turn_manager.current_phase):
 		options.append(RESCUE_EGG)
@@ -13895,6 +13991,7 @@ func _use_rescue_card(rescuer: Player, dying: Player, sub: int) -> bool:
 	if not _rescue_options(rescuer, dying).has(sub):
 		return false
 	if sub == RESCUE_EGG: return _spend_egg_to_heal(dying)
+	if sub == RESCUE_HAN: return await _pay_philipp_han_rescue(rescuer, dying)
 	if sub == RESCUE_FIELD_PEACH:
 		return await _pay_farming_peach(rescuer, dying, func(): return _rescue_options(rescuer, dying).has(RESCUE_FIELD_PEACH))
 	var card = HandPayment.take_card(rescuer, sub)
@@ -13945,7 +14042,7 @@ func _run_rescue_round(dying: Player) -> int:
 			if not valid.call():
 				_egg_rescue_turns.erase(dying)
 				return CHOICE_INVALID
-			if not used or dying.hp <= hp_before:
+			if not used or (dying.hp <= hp_before and sub != RESCUE_HAN):
 				break # 本人可连续出牌；拒绝/无牌/过期选择则轮到下一人。
 			# Q15/Q16: Peach has already healed; finish awakening/Corruption
 			# before the next Peach, responder or original dying parent.
@@ -13971,6 +14068,7 @@ func _ask_rescue_card(rescuer: Player, dying: Player) -> int:
 	var snapshot = HandSelection.new(rescuer)
 	var eggs = rescuer.fire_dragon_eggs
 	var fields = [rescuer.farm_empty_fields, rescuer.farm_good_fields, rescuer.awakening_revision]
+	var han = [rescuer.philipp_han_marks, rescuer.general_reset_revision]
 	var valid = func():
 		return not _game_over and generation == _dying_lifecycle_generation \
 			and _has_character_body(rescuer) and _has_character_body(dying) and not rescuer.is_dead() and not dying.is_dead() \
@@ -13978,6 +14076,7 @@ func _ask_rescue_card(rescuer: Player, dying: Player) -> int:
 			and _rescue_choice_pending.get(dying) == owner \
 			and rescuer.hand == snapshot.hand and rescuer.determined_cards == snapshot.determined \
 			and rescuer.fire_dragon_eggs == eggs \
+			and (not options.has(RESCUE_HAN) or han == [rescuer.philipp_han_marks, rescuer.general_reset_revision]) \
 			and (not options.has(RESCUE_FIELD_PEACH) or (fields == [rescuer.farm_empty_fields, rescuer.farm_good_fields, rescuer.awakening_revision] and _can_pay_farming_peach(rescuer)))
 	var selected = await _ask_rescue_card_pending(rescuer, dying, options, valid)
 	if not valid.call(): selected = CHOICE_INVALID
@@ -14029,7 +14128,7 @@ func _show_rescue_prompt(rescuer: Player, dying: Player, options: Array[int], al
 	overlay.add_child(vbox)
 
 	var label = Label.new()
-	label.text = "%s 处于濒死状态（体力 %d），是否使用牌救援？" % [dying.player_name, dying.hp]
+	label.text = "%s 处于濒死状态（体力 %d），是否救援？" % [dying.player_name, dying.hp]
 	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	label.add_theme_font_size_override("font_size", 22)
 	label.add_theme_color_override("font_color", Color(1.0, 0.6, 0.4))
@@ -14045,6 +14144,7 @@ func _show_rescue_prompt(rescuer: Player, dying: Player, options: Array[int], al
 	for sub in options:
 		var button = Button.new()
 		button.text = "弃蛋回复2体力" if sub == RESCUE_EGG else ("好田当桃（%d）" % rescuer.farm_good_fields if sub == RESCUE_FIELD_PEACH else "使用【%s】" % CardData.get_type_name(sub))
+		if sub == RESCUE_HAN: button.text = "下番（%d番）" % rescuer.philipp_han_marks
 		button.custom_minimum_size = Vector2(160, 44)
 		button.pressed.connect(answer.submit.bind(sub))
 		hbox.add_child(button)
@@ -14353,6 +14453,9 @@ func _on_detail_popup_closed():
 # 详情弹窗技能点击：目前有【下跪】（布鲁斯·萨维奇）/【苕】（安普提·斯丢皮得）/【装逼】（史蒂芬·彼特先斯）/【校园霸主】（杰基·斯特朗）可交互
 func _on_detail_skill_clicked(skill_key: String, owner_player: Player):
 	if owner_player != _local_player(): return
+	if skill_key == "下番":
+		await _open_philipp_han_play_choice(owner_player)
+		return
 	if skill_key in ["抽烟","肺部手术"]:
 		await _perform_sally_smoking(owner_player,skill_key == "肺部手术")
 		return

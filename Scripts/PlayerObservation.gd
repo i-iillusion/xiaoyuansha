@@ -44,6 +44,9 @@ static func capture(players: Array, actor: Player, phase: int, revision: int) ->
 			"identity": visible_identity(p, actor), "gender": p.gender,
 			"hand_count": p.hand_size(), "equipment": equipment,
 			"judgments": judgments, "chained": p.chained, "facedown": p.facedown})
+		if p.has_philipp_han():
+			visible.back()["han"] = p.philipp_han_marks
+			visible.back()["han_pending"] = p.philipp_han_pending_marks
 		if p.good_deed_marks > 0: visible.back()["good_deed_marks"] = p.good_deed_marks
 		if p.tuanfei_extra_draws > 0: visible.back()["tuanfei_extra_draws"] = p.tuanfei_extra_draws
 		var status = sally_status(p)

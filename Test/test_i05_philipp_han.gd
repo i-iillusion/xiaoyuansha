@@ -15,6 +15,9 @@ func run():
 	var fixture = load("res://Test/i05_sally_jiegui_cases.gd").new()
 	await check_start_and_healing(fixture)
 	await check_remote_payment(fixture)
+	await check_play_details(fixture)
+	await check_han_rescue(fixture)
+	await check_self_han_rescue(fixture)
 	print("RESULT: %d asserts, %d failures" % [checks, failures])
 	quit(1 if failures else 0)
 
@@ -113,6 +116,102 @@ func check_remote_payment(fixture):
 			and owner.determined_cards.has(card) == not paid and game._philipp_han_payment.is_empty()
 			and answer == [1 if paid else (0 if mode == "decline" else GameManager.CHOICE_INVALID)],
 			"I05g2 original and pending amount after remote choice: " + mode)
+		bridge.game = null
+		bridge.queue_free()
+		await fixture.dispose(self, game)
+
+func click(bridge: LanGameBridge, seat: int, title: String) -> bool:
+	var controls = load("res://Test/i05_sally_smoking_action_cases.gd").new()
+	var token = controls.token(bridge, seat, title)
+	return not token.is_empty() and bridge.submit(seat, token)
+
+func check_play_details(fixture):
+	var game = fixture.fixture(self, 1)
+	var owner: Player = game.players[1]
+	set_philipp(owner)
+	owner.max_hp = 8
+	owner.hp = 1
+	owner.philipp_han_marks = 3
+	owner.philipp_han_pending_marks = 2
+	var bridge = LanGameBridge.new()
+	root.add_child(bridge)
+	bridge.game = game
+	game._open_player_detail(owner)
+	await process_frame
+	var shown = bridge.snapshot(0).players[1]
+	check(shown.han == 3 and shown.han_pending == 2, "I05g2 public snapshot reports both Han counts")
+	var offer = bridge.snapshot(1).controls.filter(func(c): return c.text.begins_with("· 【下番】"))
+	check(offer.size() == 1 and bridge.submit(1, offer[0].id), "I05g2 owner detail starts the real Han menu")
+	await process_frame
+	check(click(bridge, 1, "弃番回复体力"), "I05g2 owner selects self recovery")
+	await process_frame
+	check(click(bridge, 1, "增加") and click(bridge, 1, "增加") and click(bridge, 1, "确认弃番"),
+		"I05g2 remote quantity controls select three Han")
+	await process_frame
+	check(owner.hp == 5 and owner.philipp_han_marks == 0 and owner.philipp_han_pending_marks == 2,
+		"I05g2 confirmed self recovery only consumes settled Han")
+	bridge.game = null
+	bridge.queue_free()
+	await fixture.dispose(self, game)
+
+func resolve_rescue(game, dying: Player, completed: Array):
+	completed.append(await game._run_rescue_round(dying))
+
+func check_han_rescue(fixture):
+	for mode in ["confirm", "cancel"]:
+		var game = fixture.fixture(self, 0)
+		var owner: Player = game.players[1]
+		var dying: Player = game.players[2]
+		set_philipp(owner)
+		owner.philipp_han_marks = 6
+		dying.hp = -1
+		game._rescue_choice_override = Callable()
+		var bridge = LanGameBridge.new()
+		root.add_child(bridge)
+		bridge.game = game
+		game.turn_manager.current_player_idx = 1
+		check(not game._rescue_options(owner, dying).has(GameManager.RESCUE_HAN),
+			"I05g2 Philipp cannot use the rescue effect during his own turn")
+		game.turn_manager.current_player_idx = 0
+		var completed: Array = []
+		resolve_rescue(game, dying, completed)
+		await process_frame
+		check(click(bridge, 1, "下番（6番）"), "I05g2 the real rescue window offers Han without a Peach")
+		await process_frame
+		if mode == "confirm":
+			var increased = true
+			for _step in 5: increased = click(bridge, 1, "增加") and increased
+			check(increased and click(bridge, 1, "确认弃番"), "I05g2 can aggregate six Han in one rescue payment")
+		else:
+			check(click(bridge, 1, "取消"), "I05g2 remote rescuer can cancel the quantity choice")
+		for _frame in 3: await process_frame
+		var paid = mode == "confirm"
+		check(completed == [0] and dying.hp == (1 if paid else -1) and owner.philipp_han_marks == (0 if paid else 6)
+			and game._pending_card_actions.is_empty(), "I05g2 paid Han revives from minus one without creating a card action")
+		bridge.game = null
+		bridge.queue_free()
+		await fixture.dispose(self, game)
+
+func check_self_han_rescue(fixture):
+	for marks in [1, 2, 3]:
+		var game = fixture.fixture(self, 0)
+		var owner: Player = game.players[1]
+		set_philipp(owner)
+		owner.philipp_han_marks = marks
+		owner.hp = 0
+		game._rescue_choice_override = Callable()
+		var bridge = LanGameBridge.new()
+		root.add_child(bridge)
+		bridge.game = game
+		var completed: Array = []
+		resolve_rescue(game, owner, completed)
+		await process_frame
+		check(click(bridge, 1, "下番（%d番）" % marks), "I05g-Q4 off-turn self rescue offers Han including %d" % marks)
+		for _step in range(1, marks): click(bridge, 1, "增加")
+		check(click(bridge, 1, "确认弃番"), "I05g-Q4 accepts voluntary spending with zero recovery")
+		for _frame in 3: await process_frame
+		check(completed == [0] and owner.hp == int(marks == 3) and owner.philipp_han_marks == 0,
+			"I05g-Q4 deducts the selected Han exactly once")
 		bridge.game = null
 		bridge.queue_free()
 		await fixture.dispose(self, game)

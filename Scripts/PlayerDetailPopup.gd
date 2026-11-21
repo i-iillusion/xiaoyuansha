@@ -91,6 +91,8 @@ func _populate():
 	var sep = HSeparator.new()
 	_skills_container.add_child(sep)
 	var skills = GeneralData.get_skills(_player.general_name)
+	if skills.is_empty() and _player.has_philipp_han():
+		skills = ["【下番】弃一张手牌，下次回合开始获得番。出牌阶段可弃番回复体力。"]
 	if skills.is_empty():
 		var skill_label = Label.new()
 		var status = GeneralData.get_implementation_status(_player.general_name)
@@ -129,6 +131,8 @@ func _populate():
 			elif _spy_skills_enabled and _viewer == _player and sk.begins_with("【间谍】"):
 				_add_skill_btn("间谍", sk + ("（已使用）" if _player.spy_used else ""))
 				_skills_container.get_child(_skills_container.get_child_count()-1).disabled = _player.spy_used
+			elif _viewer == _player and _player.has_philipp_han() and sk.begins_with("【下番】"):
+				_add_skill_btn("下番", sk)
 			elif _viewer == _player and _player.simba_good_deeds_enabled and sk.begins_with("【做好事】"):
 				_add_skill_btn("做好事", sk)
 			elif _viewer == _player and _player.has_jiegui() and sk.begins_with("【姐贵】"):
@@ -261,6 +265,10 @@ func _populate():
 
 	# 标记：贤者标记 + 判定区延时锦囊
 	_clear_container(_marks_container)
+	if _player.has_philipp_han():
+		var han = Label.new()
+		han.text = "番：%d（待到账%d）" % [_player.philipp_han_marks, _player.philipp_han_pending_marks]
+		_marks_container.add_child(han)
 	var has_marks := false
 	if _player.simba_tuanfei_enabled and _player.general_name == "辛巴·古德曼":
 		var fee = Label.new()
