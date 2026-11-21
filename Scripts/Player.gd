@@ -25,6 +25,18 @@ var general_name: String = "稻草人"
 
 # I05f-1: testable server capability until Heinrich opens in the roster.
 var heinrich_homophobia_enabled := false
+var philipp_han_enabled := false
+var philipp_han_marks := 0
+var philipp_han_pending_marks := 0
+var philipp_han_paid_turn := -1
+
+func has_philipp_han() -> bool:
+	return philipp_han_enabled and general_name == "菲利普·霓虹"
+
+func philipp_han_healing(marks: int, in_play: bool) -> int:
+	@warning_ignore("integer_division")
+	return marks * (4 if in_play else 1) / 3
+
 var heinrich_meme_enabled := false
 var heinrich_meme_counter := HeinrichMemeCounter.new()
 var heinrich_meme_uses := 0
@@ -149,7 +161,8 @@ const GENERAL_STATE_FIELDS = ["general_name", "gender", "awoken", "sally_first_d
 	"sally_surgery_due_round",
 	"awake_choice", "awaken_effects_applied", "kneeling", "kneel_used", "facedown", "shensu_penalty",
 	"shensu_used_this_turn", "prep_tokens", "fire_dragon_eggs", "jim_mountains_started", "jim_rebuild_pending",
-	"farm_empty_fields", "farm_good_fields", "farm_action_turn", "farm_hand_actions", "wrestle_round", "spy_used", "good_deed_marks", "tuanfei_extra_draws", "heinrich_meme_uses"]
+	"farm_empty_fields", "farm_good_fields", "farm_action_turn", "farm_hand_actions", "wrestle_round", "spy_used", "good_deed_marks", "tuanfei_extra_draws", "heinrich_meme_uses",
+	"philipp_han_marks", "philipp_han_pending_marks", "philipp_han_paid_turn"]
 # I05c-3a: limited-skill state belongs to the general, identities do not.
 var spy_used := false
 # I05b-2a: general-card resources, restored by Sage; not physical cards.

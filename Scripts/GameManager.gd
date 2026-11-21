@@ -63,6 +63,7 @@ var _tuanfei_round_generation := -1
 var _tuanfei_round_callback: Callable = Callable()
 var _david_rules_enabled := true
 var _farming_upgrade_pending: Dictionary = {}
+var _philipp_han_payment: Dictionary = {}
 var _farming_peach_pending: Dictionary = {}
 var _farming_peach_override: Callable = Callable()
 # I05b-4a: pre-loss boundary; no skill is authorized by the diagnostic hook.
@@ -1241,6 +1242,7 @@ func _do_start_pending(pid: int, generation: int):
 	# 每回合重置回合级标志（治疗权杖桃计数 / 酒层数——狂暴战斧装备者的酒跨回合保留）
 	_reset_turn_flags()
 	if not turn_manager.skip_full_turn:
+		_collect_philipp_han(p)
 		if await _maybe_initial_mountains(p, current) == CHOICE_INVALID: return
 		if await _maybe_rebuild_mountains(p, current) == CHOICE_INVALID: return
 	if not current.call(): return
@@ -9549,7 +9551,7 @@ func _play_skill_execution_busy(continuing_zhuangbi: int = -1) -> bool:
 	if not _paipian_pending.is_empty(): return true
 	if not _farming_peach_pending.is_empty(): return true
 	if not _card_loss_pending.is_empty() or not _wrestling_resolving.is_empty(): return true
-	if not _farming_upgrade_pending.is_empty(): return true
+	if not _farming_upgrade_pending.is_empty() or not _philipp_han_payment.is_empty(): return true
 	if not _jim_mountain_skill_pending.is_empty(): return true
 	if _egg_heal_pending or _roar_pending or not _summon_dragon_pending.is_empty(): return true
 	if _gay_execution_owner != -1 or _campus_execution_owner != -1 or _lanzhonghou_execution_owner != -1:
@@ -9786,6 +9788,53 @@ func _perform_jiegui_discard(p: Player, ai_slot: String = "") -> int:
 	if is_same(_jiegui_discard_pending, lease): _jiegui_discard_pending = {}
 	_restore_input_owner()
 	return result
+
+func _collect_philipp_han(p: Player) -> void:
+	if not p.has_philipp_han() or not p.is_alive() or p.philipp_han_pending_marks == 0:
+		return
+	if turn_manager.current_phase != TurnManager.Phase.START or turn_manager.skip_full_turn \
+			or _phase_actor(turn_manager.current_player_idx) != p or p.philipp_han_paid_turn >= turn_manager.turn_id:
+		return
+	var gained = p.philipp_han_pending_marks
+	p.philipp_han_marks += gained
+	p.philipp_han_pending_marks = 0
+	_public_result("%s 的【下番】：获得%d个番（现有%d个）" % [p.player_name, gained, p.philipp_han_marks])
+
+func _activate_philipp_han(p: Player) -> int:
+	if not _can_use_play_skill(p) or not p.has_philipp_han() or p.hand_size() == 0 or _play_skill_execution_busy():
+		return 0
+	var lease = {"owner": p}
+	_philipp_han_payment = lease
+	var generation = _dying_lifecycle_generation
+	var revision = turn_manager.get_context_revision()
+	var general = p.general_reset_revision
+	var current = func():
+		return generation == _dying_lifecycle_generation and revision == turn_manager.get_context_revision() \
+			and is_same(_philipp_han_payment, lease) and _can_use_play_skill(p) \
+			and p.has_philipp_han() and p.general_reset_revision == general
+	var paid = await _select_hand_discard_result(p, 1, false, current)
+	var result = 0
+	if paid == HandDiscardOutcome.PAID and current.call():
+		p.philipp_han_pending_marks += 1
+		p.philipp_han_paid_turn = turn_manager.turn_id
+		_public_result("%s 发动【下番】：弃置一张手牌，自己的下个回合开始时获得1个番" % p.player_name)
+		_sync_all_ui()
+		result = 1
+	elif paid != HandDiscardOutcome.DECLINED:
+		result = CHOICE_INVALID
+	if is_same(_philipp_han_payment, lease): _philipp_han_payment = {}
+	return result
+
+func _spend_philipp_han_for_self(p: Player, amount: int) -> bool:
+	if not _can_use_play_skill(p) or not p.has_philipp_han() or _play_skill_execution_busy() \
+			or amount <= 0 or amount > p.philipp_han_marks:
+		return false
+	p.philipp_han_marks -= amount
+	var before = p.hp
+	p.heal(p.philipp_han_healing(amount, true))
+	_public_result("%s 发动【下番】：弃置%d个番，回复%d点体力" % [p.player_name, amount, p.hp - before])
+	_sync_all_ui()
+	return true
 
 func _activate_farming_upgrade(p: Player) -> int:
 	if not _david_rules_enabled or not _can_use_play_skill(p) or not players.has(p) \
@@ -13446,6 +13495,7 @@ func reset_game_over_state():
 	_sage_save_pending.clear()
 	_rescue_choice_pending.clear()
 	_farming_upgrade_pending = {}
+	_philipp_han_payment = {}
 	_farming_peach_pending = {}
 	_card_loss_pending.clear()
 	_wrestling_resolving.clear()
