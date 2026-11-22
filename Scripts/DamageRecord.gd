@@ -13,6 +13,7 @@ var applied_amount: int = 0
 var from_strike: bool = false
 var is_chain: bool = false
 var committed: bool = false
+var converted_to_hp_loss := false
 var smoking_hp_protected := false
 var sacrifice_offered: bool = false
 # One optional Simba reaction for one committed damage instance, not per HP.
@@ -27,6 +28,9 @@ var target_modifiers_applied: bool = false
 var hp_before: int = 0
 var hp_after: int = 0
 var events: Array[String] = []
+
+func dealt_damage() -> bool:
+	return committed and not converted_to_hp_loss
 
 func final_damage() -> DamageRecord:
 	var current = self
@@ -57,6 +61,10 @@ func commit() -> bool:
 	committed = true
 	hp_before = target.hp
 	applied_amount = amount
+	if converted_to_hp_loss:
+		target.lose_hp(amount)
+		hp_after = target.hp
+		return true
 	# SA-Q10/Q11: count actual damage, including propagation/transfers; a
 	# prevented original never commits. Do this before any nested HP reactions.
 	if source != null: source.note_sally_damage_to(target)

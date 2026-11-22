@@ -6,6 +6,7 @@ class_name Player
 extends Node
 
 signal hp_changed(new_hp: int)
+signal hp_lost()
 signal hand_updated()
 
 @export var player_name: String = "玩家"
@@ -29,10 +30,13 @@ var philipp_lantern_enabled := false
 # External status survives a general-card reset. The room owns its expiry.
 var philipp_sealed := false
 
-# I05i private capability and general-card form. The server does not enable it in the public roster yet.
+# I05i capability and general-card form.
 var nathaniel_enabled := false
 var nathaniel_slim := false
 var nathaniel_extra_draw := false
+var nathaniel_wine_loss_turn := -1
+var nathaniel_wine_rescue_pending := false
+var nathaniel_auto_wine_bonus := 0
 
 func has_nathaniel_skills() -> bool:
 	return nathaniel_enabled and has_general_skill("纳撒尼尔·艾尔可霍") and not is_dead() and not unit_disappeared
@@ -171,7 +175,7 @@ func reclaim_good_deeds_from(target: Player, protect_target_hp: bool = false) ->
 			or target.is_dead() or target.unit_disappeared or target.good_deed_marks <= 0: return 0
 	var amount = target.good_deed_marks
 	target.good_deed_marks = 0
-	if not protect_target_hp: target.hp -= amount
+	if not protect_target_hp: target.lose_hp(amount)
 	# SI-Q5b: recover the owner before the caller resolves the target's dying.
 	heal(amount)
 	return amount
@@ -207,6 +211,7 @@ const GENERAL_STATE_FIELDS = ["general_name", "gender", "awoken", "sally_first_d
 	"shensu_used_this_turn", "prep_tokens", "fire_dragon_eggs", "jim_mountains_started", "jim_rebuild_pending",
 	"farm_empty_fields", "farm_good_fields", "farm_action_turn", "farm_hand_actions", "wrestle_round", "spy_used", "good_deed_marks", "tuanfei_extra_draws", "heinrich_meme_uses",
 	"philipp_han_marks", "philipp_han_pending_marks", "philipp_han_paid_turn", "philipp_english_round", "nathaniel_slim", "nathaniel_extra_draw",
+	"nathaniel_wine_loss_turn", "nathaniel_wine_rescue_pending", "nathaniel_auto_wine_bonus",
 	"basketball_marks", "playing_basketball", "tony_match_round"]
 # I05c-3a: limited-skill state belongs to the general, identities do not.
 var spy_used := false
@@ -348,8 +353,17 @@ var mount_plus: int = 0
 # 总玩家数（用于距离计算）
 var _total_players: int = 5
 
+func paid_wine_strength() -> int:
+	return 2 if has_nathaniel_skills() else 1
+
+func wine_attack_bonus() -> int:
+	if effective_weapon() == CardData.CardSubType.RAGING_AXE:
+		return wine_stacks + nathaniel_auto_wine_bonus
+	return maxi(wine_stacks, nathaniel_auto_wine_bonus)
+
 func consume_wine_bonus() -> int:
-	var bonus = wine_stacks
+	var bonus = wine_attack_bonus()
+	nathaniel_auto_wine_bonus = 0
 	wine_stacks = 0
 	raging_wine_stacks = 0
 	return bonus
@@ -364,6 +378,11 @@ func _set_hp(value: int):
 	if life_state != LifeState.DEAD:
 		life_state = LifeState.DYING if hp <= 0 else LifeState.ACTIVE
 	hp_changed.emit(hp)
+
+func lose_hp(amount: int) -> void:
+	if not is_dead() and amount > 0:
+		hp -= amount
+		hp_lost.emit()
 
 func take_damage(amount: int = 1):
 	if not is_dead() and amount > 0:

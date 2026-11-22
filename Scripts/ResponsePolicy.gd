@@ -6,7 +6,7 @@ static func choose(view: Dictionary, kind: String, options: Array) -> int:
 	if kind in ["simba_give", "simba_reclaim", "simba_emergency"]: return SimbaPolicy.choose(view, kind, options)
 	if options.is_empty():
 		return -1
-	if kind in ["basic", "awaken", "corruption_activate", "corruption_tie"]:
+	if kind in ["basic", "awaken", "corruption_activate", "corruption_tie", "nathaniel_yingzi"]:
 		return options[0]
 	if kind == "heinrich_meme":
 		return options[0] if _all_targets_hostile(view) else -1

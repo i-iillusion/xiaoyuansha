@@ -20,7 +20,7 @@ static func capture(registry: UnitRegistry, viewer: Player = null) -> Array:
 			"summoner": entry.summoner.seat_index, "controller": controller.seat_index if controller != null else -1,
 			"hp": body.hp, "max_hp": body.max_hp, "dying": body.is_dying(), "hand_count": body.hand_size(),
 			"equipment": body.equipment.duplicate(), "judgments": judgments, "own_cards": own_cards,
-			"facedown": body.facedown, "chained": body.chained, "wine": body.wine_stacks,
+			"facedown": body.facedown, "chained": body.chained, "wine": body.wine_attack_bonus(),
 			"gender": body.gender if entry.kind == UnitRegistry.Kind.FIRE_DRAGON else ""})
 		if body.good_deed_marks > 0: rows.back()["good_deed_marks"] = body.good_deed_marks
 		if body.basketball_marks > 0: rows.back()["basketball_marks"] = body.basketball_marks

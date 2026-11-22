@@ -198,6 +198,8 @@ func _state_changed(state: Dictionary) -> void:
 			text += "\n性别：" + PlayerObservation.gender_label(player.gender)
 		for status in PlayerObservation.sally_labels(player.get("sally", {})):
 			text += "\n" + status
+		for status in PlayerObservation.nathaniel_labels(player.get("nathaniel", {})):
+			text += "\n" + status
 		var judgments: Array[String] = []
 		for sub in player.judgments: judgments.append(CardData.get_type_name(int(sub)))
 		text += "\n判定：" + ("、".join(judgments) if not judgments.is_empty() else "无")

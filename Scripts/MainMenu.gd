@@ -138,6 +138,7 @@ func _show_general_select():
 	_add_general_btn("萨利·赛克斯")
 	_add_general_btn("海因里希·迷因")
 	_add_general_btn("菲利普·霓虹")
+	_add_general_btn("纳撒尼尔·艾尔可霍")
 	_add_general_btn("托尼·巴斯基得博")
 	_add_btn("← 返回", _show_test, "")
 

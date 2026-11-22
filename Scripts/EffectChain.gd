@@ -128,7 +128,7 @@ func _trigger(event_name: String, subject: Player, source: Player, data: Diction
 		subject = source_player
 	else:
 		source = source_player
-		if event_name in ["on_being_targeted", "before_take_damage", "damage_applied", "after_take_damage"]:
+		if event_name in ["on_being_targeted", "before_take_damage", "damage_applied", "health_loss_applied", "after_take_damage"]:
 			subject = target_player
 	var handled = false
 	if trigger_callback.is_valid():
@@ -259,7 +259,8 @@ func _apply_effect():
 				return
 			# 伤害已施加：通知 GameManager 立即同步 UI（血条/数字实时变化，不等后续延迟弹窗）
 			if trigger_callback.is_valid():
-				await _trigger("damage_applied", target_player, source_player, { "damage": effect_value })
+				var applied = "health_loss_applied" if damage.converted_to_hp_loss else "damage_applied"
+				await _trigger(applied, target_player, source_player, { "damage": effect_value })
 		EffectType.HEAL:
 			target_player.heal(effect_value)
 
@@ -268,7 +269,7 @@ func _apply_effect():
 # ============================
 func _phase_resolution():
 	current_phase = Phase.RESOLUTION
-	if terminal_complete: return
+	if terminal_complete or damage.converted_to_hp_loss: return
 
 	if not trigger_callback.is_valid():
 		return

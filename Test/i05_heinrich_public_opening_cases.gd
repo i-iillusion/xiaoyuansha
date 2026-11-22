@@ -3,7 +3,7 @@ extends RefCounted
 const HEINRICH = "海因里希·迷因"
 
 func run(t):
-	t.check(GeneralData.get_available_random_generals().count(HEINRICH) == 1 and LanSession.GENERALS.count(HEINRICH) == 1 and not GeneralData.METADATA_ONLY_GENERALS.has(HEINRICH) and LanSession.PROTOCOL == "campus-lan-21", "I05f-5 the random and lobby rosters expose one Heinrich on protocol 21")
+	t.check(GeneralData.get_available_random_generals().count(HEINRICH) == 1 and LanSession.GENERALS.count(HEINRICH) == 1 and not GeneralData.METADATA_ONLY_GENERALS.has(HEINRICH) and LanSession.PROTOCOL == "campus-lan-22", "I05f-5 the random and lobby rosters expose one Heinrich on protocol 22")
 	var saved = [GameManager.selected_players,GameManager.selected_mode,GameManager.selected_general,GameManager.random_general,GameManager.random_identity,MainMenu.random_mode]
 	MainMenu.random_mode = false
 	var menu = load("res://Scenes/MainMenu.tscn").instantiate()
