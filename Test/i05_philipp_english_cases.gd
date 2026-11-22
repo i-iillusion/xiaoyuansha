@@ -94,6 +94,7 @@ func run(t):
 		await fixture.dispose(t, game)
 
 	await check_extended_cards(t, fixture)
+	await check_ai_english(t, fixture)
 
 func judge(game, target, completed: Array):
 	completed.append(await game._run_judgment(target, false))
@@ -158,4 +159,34 @@ func check_extended_cards(t, fixture):
 					"I05g-Q9 only English on the completing counter ends the chain: " + mode)
 		bridge.game = null
 		bridge.queue_free()
+		await fixture.dispose(t, game)
+
+func check_ai_english(t, fixture):
+	for room_type in ["brawl", "hidden_enemy", "revealed_enemy"]:
+		var game = fixture.fixture(t, 1)
+		game.lan_enabled = false
+		var owner: Player = game.players[1]
+		var target: Player = game.players[0]
+		owner.general_name = "菲利普·霓虹"
+		owner.philipp_english_enabled = true
+		owner.identity = "主公"
+		target.identity = "反贼"
+		target.identity_revealed = room_type == "revealed_enemy"
+		if room_type != "brawl": game.game_mode = GameModes.CLASSIC
+		target.hp = 1
+		var dodge = CardBase.create(DODGE)
+		target.hand.append(dodge)
+		owner.hand.append(CardBase.create(STRIKE))
+		game._dodge_override = func(): return true
+		game._rescue_choice_override = func(_rescuer, _victim, _options): return -1
+		# The fixture is acting as seat 1; the ordinary executor consumes the paid Strike.
+		var choices = game._ai_play_candidates(game._ai_observation(owner))
+		var attacks = choices.filter(func(candidate): return candidate.sub == STRIKE and candidate.target == target.seat_index)
+		t.check(attacks.size() == 1, "I05g5 AI offers its legal attack: " + room_type)
+		if attacks.size() == 1:
+			await game._execute_ai_action(attacks[0])
+		var used = room_type != "hidden_enemy"
+		t.check((owner.philipp_english_round == game.turn_manager.rounds.round_id) == used
+			and target.is_dead() == used
+			and game._choice_prompt_stack.is_empty(), "I05g5 AI English uses only visible hostility: " + room_type)
 		await fixture.dispose(t, game)

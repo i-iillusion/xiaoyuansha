@@ -3524,9 +3524,9 @@ func _record_card_action(p: Player, card: CardBase, kind: CardActionEvent.Kind =
 
 # Phillip's confirmation and the remaining response rules belong to this
 # committed card, including every target of the same card.
-func _before_philipp_english(action: CardActionEvent, effective: int) -> int:
+func _before_philipp_english(action: CardActionEvent, effective: int, targets: Array = [], damage: int = 1) -> int:
 	var p = action.actor_body
-	if not p.has_philipp_english() or not _is_human(p) or not p.is_alive() or action.kind != CardActionEvent.Kind.USE:
+	if not p.has_philipp_english() or not p.is_alive() or action.kind != CardActionEvent.Kind.USE:
 		return 0
 	var ledger = turn_manager.rounds
 	if ledger == null or ledger.round_id <= 0 or p.philipp_english_round == ledger.round_id:
@@ -3543,8 +3543,16 @@ func _before_philipp_english(action: CardActionEvent, effective: int) -> int:
 			and p.philipp_english_round != played_round and _pending_card_actions.get(action.id, {}).get("event") == action
 	if not allowed.call(): return 0
 	var previous = _input_seat
-	_set_input_player(p)
-	var answer = await _show_choice_popup("【日式英语】是否禁止响应本张【%s】？" % CardData.get_type_name(effective), ["发动日式英语"], allowed)
+	var answer: int
+	if _is_human(p):
+		_set_input_player(p)
+		answer = await _show_choice_popup("【日式英语】是否禁止响应本张【%s】？" % CardData.get_type_name(effective), ["发动日式英语"], allowed)
+	else:
+		if targets.size() != 1 or effective not in [CardData.CardSubType.STRIKE, CardData.CardSubType.FIRE_STRIKE,
+				CardData.CardSubType.THUNDER_STRIKE, CardData.CardSubType.DUEL]:
+			return 0
+		var key = ActorIdentity.key_for(players, unit_registry, targets[0])
+		answer = await _choose_ai_response(p, "philipp_english", [0], {"targets": [key], "damage": damage})
 	if not current.call(): return CHOICE_INVALID
 	_input_seat = previous
 	if answer == 0 and allowed.call():
@@ -3729,7 +3737,7 @@ func execute_card_on_target(target: Player, sub: CardData.CardSubType):
 			# 已在计数、酒和青龙效果前支付物理手牌，保留原实例。
 			deck.discard(card)
 			var action = _record_card_action(p, card, CardActionEvent.Kind.USE, true, false, [target])
-			if await _before_philipp_english(action, action.sub_type) == CHOICE_INVALID \
+			if await _before_philipp_english(action, action.sub_type, [target], base_damage) == CHOICE_INVALID \
 					or await _before_heinrich_card_effect(action, action.sub_type) == CHOICE_INVALID \
 					or await _record_strike_played(p) == CHOICE_INVALID or _game_over \
 					or action_revision != turn_manager.get_context_revision() or action_generation != _dying_lifecycle_generation:
@@ -4029,7 +4037,7 @@ func execute_multi_strike(targets: Array[Player], sub: CardData.CardSubType):
 	base_damage += _rage_bonus(p)
 	deck.discard(card)
 	var action = _record_card_action(p, card, CardActionEvent.Kind.USE, true, false, targets)
-	if await _before_philipp_english(action, action.sub_type) == CHOICE_INVALID \
+	if await _before_philipp_english(action, action.sub_type, targets, base_damage) == CHOICE_INVALID \
 			or await _before_heinrich_card_effect(action, action.sub_type) == CHOICE_INVALID \
 			or await _record_strike_played(p) == CHOICE_INVALID or _game_over \
 			or action_revision != turn_manager.get_context_revision() or action_generation != _dying_lifecycle_generation:
@@ -5429,7 +5437,7 @@ func _resolve_borrowed_strike(first: Player, targets: Array, strike_sub: int, al
 	deck.discard(card)
 	var strike_action = _record_card_action(first, card, CardActionEvent.Kind.USE, true, false, seen)
 	var damage = 1 + first.consume_wine_bonus() + _rage_bonus(first)
-	if await _before_philipp_english(strike_action, strike_action.sub_type) == CHOICE_INVALID \
+	if await _before_philipp_english(strike_action, strike_action.sub_type, seen, damage) == CHOICE_INVALID \
 			or await _before_heinrich_card_effect(strike_action, strike_action.sub_type) == CHOICE_INVALID \
 			or await _record_strike_played(first) == CHOICE_INVALID or _game_over \
 			or generation != _dying_lifecycle_generation or revision != turn_manager.get_context_revision():
@@ -5475,7 +5483,7 @@ func _resolve_prep_effect(p: Player, original_targets: Array, sub: int, actions:
 		_abandon_card_actions(actions)
 		return
 	if not actions.is_empty():
-		if await _before_philipp_english(actions[0], sub) == CHOICE_INVALID \
+		if await _before_philipp_english(actions[0], sub, original_targets if replacements.is_empty() else []) == CHOICE_INVALID \
 				or await _before_heinrich_card_effect(actions[0], sub) == CHOICE_INVALID:
 			_abandon_card_actions(actions)
 			return
@@ -10891,7 +10899,7 @@ func _execute_shensu_strike(p: Player, target: Player) -> void:
 	if p.wine_stacks > 0:
 		base_damage += p.consume_wine_bonus()
 		_update_debug("%s 的【酒】加成：神速杀伤害 +%d" % [p.player_name, base_damage - 1])
-	if await _before_philipp_english(action, action.sub_type) == CHOICE_INVALID \
+	if await _before_philipp_english(action, action.sub_type, declared, base_damage) == CHOICE_INVALID \
 			or await _before_heinrich_card_effect(action, action.sub_type) == CHOICE_INVALID \
 			or await _record_strike_played(p) == CHOICE_INVALID or _game_over \
 			or generation != _dying_lifecycle_generation or revision != turn_manager.get_context_revision():
