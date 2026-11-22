@@ -8174,7 +8174,7 @@ func _on_chain_trigger(chain: EffectChain, event_name: String, subject: Player, 
 		record.smoking_hp_protected = _sally_hp_is_protected(subject)
 
 	if event_name == "health_loss_applied":
-		_public_result("%s ??????%d?????????" % [subject.player_name, record.applied_amount])
+		_public_result("%s 的【肉林】将伤害改为流失 %d 点体力" % [subject.player_name, record.applied_amount])
 		_sync_all_ui()
 		if subject.is_dying():
 			if await _resolve_dying(subject, null, "nathaniel_health_loss", chain) == CHOICE_INVALID:

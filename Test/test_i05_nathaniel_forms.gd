@@ -236,6 +236,9 @@ func check_meat_forest(fixture):
 				check(owner.hp == 4 and record.committed and not record.dealt_damage()
 					and record.converted_to_hp_loss and record.applied_amount == 1,
 					"I05i-Q3 Silver Lion caps the amount before it becomes HP loss")
+				var meat_log = "%s 的【肉林】将伤害改为流失 1 点体力" % owner.player_name
+				check(game.action_history.entries.any(func(entry): return entry.kind == "result" and entry.text == meat_log),
+					"I05i Meat Forest publishes the converted HP loss")
 				check(linked.hp == 4 and not owner.chained and not linked.chained and source.hand_limit_bonus == 1,
 					"I05i-Q3 one point propagates as actual damage and only that point triggers the source weapon")
 			"sacrifice":
