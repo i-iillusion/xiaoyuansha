@@ -2090,6 +2090,27 @@ func _ai_sally_action_current(owner: Player, action: Dictionary) -> bool:
 	expected.erase("phase")
 	return _ai_sally_actions(owner, _ai_observation(owner)).has(expected)
 
+func _ai_philipp_han_action(p: Player) -> Dictionary:
+	if _is_human(p) or not p.has_philipp_han() or not _can_use_play_skill(p) or _play_skill_execution_busy():
+		return {}
+	var missing_hp = p.max_hp - p.hp
+	if missing_hp > 0 and p.philipp_han_marks > 0:
+		var amount = mini(p.philipp_han_marks, ceili(missing_hp * 0.75))
+		return {"skill": "philipp_han_heal", "amount": amount, "priority": 104, "sub": -1,
+			"target": -1, "owner_epoch": p.general_reset_revision}
+	# Convert excess hand resources after higher-priority plays have finished.
+	if p.hand_size() > p.hand_limit():
+		return {"skill": "philipp_han_buy", "priority": -1, "sub": -1, "target": -1,
+			"owner_epoch": p.general_reset_revision}
+	return {}
+
+func _ai_philipp_han_action_current(p: Player, action: Dictionary) -> bool:
+	var expected = action.duplicate()
+	expected.erase("actor")
+	expected.erase("revision")
+	expected.erase("phase")
+	return _ai_philipp_han_action(p) == expected
+
 func _ai_play_candidates(observation: Dictionary) -> Array:
 	_ai_offered_actions.clear()
 	var seat: Variant = observation.actor
@@ -2105,6 +2126,8 @@ func _ai_play_candidates(observation: Dictionary) -> Array:
 	if _game_over or not p.is_alive() or _is_kneeling(p) or not turn_manager.can_play_card():
 		return []
 	var choices = _ai_sally_actions(p,observation)
+	var han = _ai_philipp_han_action(p)
+	if not han.is_empty(): choices.append(han)
 	if not _ai_simba_context.is_empty():
 		choices.append({"skill": "good_deed", "sub": -1, "target": -1, "priority": 96})
 	if p.general_name=="桑尼·斯派":
@@ -2190,6 +2213,11 @@ func _execute_ai_action(action: Dictionary):
 			or action.actor != turn_manager.get_play_actor_key() or action.revision != turn_manager.get_context_revision() \
 			or p.hand != _ai_hand_snapshot.hand or p.determined_cards != _ai_hand_snapshot.determined:
 		return
+	if action.get("skill", "") in ["philipp_han_buy", "philipp_han_heal"]:
+		if not _ai_philipp_han_action_current(p, action): return
+		if action.skill == "philipp_han_buy": await _activate_philipp_han(p)
+		else: _spend_philipp_han_for_self(p, action.amount)
+		return
 	if action.get("skill", "") == "good_deed":
 		if _ai_simba_action_current(p, action): await _perform_good_deed(p)
 		return
@@ -2258,6 +2286,8 @@ func _run_ai_play(actor: Player):
 			if _ai_terrain_snapshot != terrain_markers(): return false
 			if actor.hand != snapshot.hand or actor.determined_cards != snapshot.determined: return false
 			if action.get("skill","") in ["paipian","spy"]: return _ai_sunny_action_current(actor,action)
+			if action.get("skill", "") in ["philipp_han_buy", "philipp_han_heal"]:
+				return _ai_philipp_han_action_current(actor, action)
 			if action.get("skill", "") == "good_deed": return _ai_simba_action_current(actor, action)
 			if action.get("skill", "").begins_with("sally_"): return _ai_sally_action_current(actor, action)
 			if target == null: return true

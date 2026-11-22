@@ -18,6 +18,7 @@ func run():
 	await check_play_details(fixture)
 	await check_han_rescue(fixture)
 	await check_self_han_rescue(fixture)
+	await check_ai_han(fixture)
 	await load("res://Test/i05_philipp_english_cases.gd").new().run(self)
 	await load("res://Test/i05_philipp_lantern_cases.gd").new().run(self)
 	print("RESULT: %d asserts, %d failures" % [checks, failures])
@@ -217,3 +218,42 @@ func check_self_han_rescue(fixture):
 		bridge.game = null
 		bridge.queue_free()
 		await fixture.dispose(self, game)
+
+func check_ai_han(fixture):
+	var game = fixture.fixture(self, 1)
+	var owner: Player = game.players[1]
+	set_philipp(owner)
+	game.lan_enabled = false
+	game._hand_discard_override = Callable()
+	for _card in 5: owner.hand.append(null)
+	var actions = game._ai_play_candidates(game._ai_observation(owner))
+	var buys = actions.filter(func(candidate): return candidate.get("skill") == "philipp_han_buy")
+	check(buys.size() == 1 and actions.any(func(candidate): return candidate.priority > buys[0].priority),
+		"I05g5 AI prefers ordinary useful card plays to buying Han")
+	if buys.size() != 1:
+		await fixture.dispose(self, game)
+		return
+	await game._execute_ai_action(buys[0])
+	check(owner.hand_size() == 4 and owner.philipp_han_pending_marks == 1 and owner.philipp_han_marks == 0,
+		"I05g5 AI pays using the actual Han skill without a prompt or early mark")
+	actions = game._ai_play_candidates(game._ai_observation(owner))
+	check(not actions.any(func(candidate): return candidate.get("skill") == "philipp_han_buy"),
+		"I05g5 healthy AI stops buying once it reaches its hand limit")
+	owner.hp = 1
+	owner.philipp_han_marks = 4
+	actions = game._ai_play_candidates(game._ai_observation(owner))
+	var heals = actions.filter(func(candidate): return candidate.get("skill") == "philipp_han_heal")
+	check(heals.size() == 1 and heals[0].amount == 3, "I05g5 AI uses the fewest Han needed for full healing")
+	if heals.size() == 1:
+		owner.philipp_sealed = true
+		await game._execute_ai_action(heals[0])
+		check(owner.hp == 1 and owner.philipp_han_marks == 4, "I05g5 seal invalidates an offered AI skill")
+		owner.philipp_sealed = false
+		owner.general_reset_revision += 1
+		await game._execute_ai_action(heals[0])
+		check(owner.hp == 1 and owner.philipp_han_marks == 4, "I05g5 general restoration invalidates the old AI offer")
+		actions = game._ai_play_candidates(game._ai_observation(owner))
+		heals = actions.filter(func(candidate): return candidate.get("skill") == "philipp_han_heal")
+		if heals.size() == 1: await game._execute_ai_action(heals[0])
+		check(owner.hp == 4 and owner.philipp_han_marks == 1, "I05g5 AI heals through the shared mark-spending entry")
+	await fixture.dispose(self, game)
