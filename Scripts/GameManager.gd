@@ -1251,6 +1251,8 @@ func _do_start_pending(pid: int, generation: int):
 	_reset_turn_flags()
 	if not turn_manager.skip_full_turn:
 		_collect_philipp_han(p)
+		if await _run_nathaniel_start(p, current) == CHOICE_INVALID: return
+		if not current.call(): return
 		if await _maybe_initial_mountains(p, current) == CHOICE_INVALID: return
 		if await _maybe_rebuild_mountains(p, current) == CHOICE_INVALID: return
 	if not current.call(): return
@@ -1506,6 +1508,9 @@ func _draw_phase_cards(p: Player, apply_supply: bool = true) -> bool:
 	if p.has_general_skill("比尔·盖伊") and p.is_alive():
 		draw_count += 1
 		_public_result("%s 发动【英姿】：摸牌阶段多摸一张" % p.player_name)
+	if p.has_nathaniel_skills() and p.nathaniel_slim and p.nathaniel_extra_draw:
+		draw_count += 1
+		_public_result("%s 的【英姿】：摸牌阶段多摸一张" % p.player_name)
 	if _david_rules_enabled and p.has_general_skill("大卫·法米尔") and p.is_alive():
 		draw_count += p.farm_good_fields
 		if p.farm_good_fields > 0:
@@ -13231,12 +13236,48 @@ func _heal_with_staff(p: Player, recipient: Player = null) -> int:
 # 统一濒死入口：所有伤害/流失来源都先完成救援，再开放死亡前规则。
 # 同一窗口的重入直接返回，不能等待自身；这不是重复请求的完成等待接口。
 # before_death 的上下文为 DyingContext，原效果链在 context.effect_chain。
+func _nathaniel_unique_lowest(p: Player) -> bool:
+	for other in _character_targets(p):
+		if other != p and not other.is_dead() and not other.unit_disappeared and other.hp <= p.hp:
+			return false
+	return true
+
+func _run_nathaniel_start(p: Player, allowed: Callable) -> int:
+	if not p.has_nathaniel_skills() or not p.is_alive():
+		return 0
+	p.nathaniel_extra_draw = false
+	if not p.nathaniel_slim:
+		if _nathaniel_unique_lowest(p):
+			_lose_non_cost_hp(p, 1)
+			_public_result("%s 发动【减肥】" % p.player_name)
+			if p.is_dying():
+				var rescue = await _resolve_dying(p, null, "nathaniel_diet")
+				return CHOICE_INVALID if rescue == CHOICE_INVALID or not allowed.call() else 0
+		return await _resolve_nathaniel_form(p)
+	var revision = p.general_reset_revision
+	var current = func():
+		return allowed.call() and p.is_alive() and p.has_nathaniel_skills() and p.nathaniel_slim \
+			and p.general_reset_revision == revision
+	var selected := 0
+	if _is_human(p):
+		_set_input_player(p)
+		selected = await _show_choice_popup("【英姿】选择一项，超时默认多摸一张", ["多摸一张牌", "增加一点体力上限"], current)
+	if selected == CHOICE_INVALID or not current.call():
+		return CHOICE_INVALID
+	if selected != 1:
+		p.nathaniel_extra_draw = true
+		return 0
+	p.max_hp += 1
+	_public_result("%s 的【英姿】：体力上限增加1点" % p.player_name)
+	return await _resolve_nathaniel_form(p)
+
 # Return from the recovered form first, then evaluate the new form at the same boundary.
 func _resolve_nathaniel_form(p: Player) -> int:
 	if not p.has_nathaniel_skills():
 		return 0
 	if p.nathaniel_slim and p.max_hp >= 5:
 		p.nathaniel_slim = false
+		p.nathaniel_extra_draw = false
 		_public_result("%s 触发【增肥】，恢复【减肥】与【减肥成功】" % p.player_name)
 	if p.nathaniel_slim or p.hp > 2:
 		return 0
