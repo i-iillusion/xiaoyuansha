@@ -113,6 +113,8 @@ func check_start_rules(fixture):
 	await process_frame
 	var plus = controls.token(bridge, 0, "增加一点体力上限")
 	check(not plus.is_empty() and not bridge.submit(1, plus), "I05i3 Yingzi slot belongs to Nathaniel")
+	check(not controls.token(bridge, 0, "多摸一张牌").is_empty() and controls.token(bridge, 0, "取消").is_empty(),
+		"I05i-Q11 Yingzi offers both choices without cancellation")
 	var observer = bridge.snapshot(1)
 	check(observer.controls.is_empty() and observer.players[0].nathaniel == {"slim": true, "extra_draw": false},
 		"I05i spectators see the public form without receiving Yingzi controls")

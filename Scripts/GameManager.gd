@@ -13299,7 +13299,7 @@ func _run_nathaniel_start(p: Player, allowed: Callable) -> int:
 	var selected := 0
 	if _is_human(p):
 		_set_input_player(p)
-		selected = await _show_choice_popup("【英姿】选择一项，超时默认多摸一张", ["多摸一张牌", "增加一点体力上限"], current)
+		selected = await _show_choice_popup("【英姿】选择一项，超时默认多摸一张", ["多摸一张牌", "增加一点体力上限"], current, false)
 	else:
 		selected = await _choose_ai_response(p, "nathaniel_yingzi", [0, 1])
 	if selected == CHOICE_INVALID or not current.call():
