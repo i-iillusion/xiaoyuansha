@@ -30,7 +30,7 @@ var philipp_lantern_enabled := false
 # External status survives a general-card reset. The room owns its expiry.
 var philipp_sealed := false
 
-# I05i private capability and general-card form. The server does not enable it in the public roster yet.
+# I05i capability and general-card form.
 var nathaniel_enabled := false
 var nathaniel_slim := false
 var nathaniel_extra_draw := false

@@ -3,9 +3,9 @@ const SIMBA="辛巴·古德曼"
 
 func run(t):
 	var saved=[GameManager.selected_players,GameManager.selected_mode,GameManager.selected_general,GameManager.random_general,GameManager.random_identity,MainMenu.random_mode]
-	t.check(GeneralData.get_available_random_generals().size() == 17 and GeneralData.get_available_random_generals().count(SIMBA)==1 and LanSession.GENERALS.count(SIMBA)==1,"I05d public native/random/LAN pools expose seventeen unique generals and exactly one Simba")
+	t.check(GeneralData.get_available_random_generals().size() == 18 and GeneralData.get_available_random_generals().count(SIMBA)==1 and LanSession.GENERALS.count(SIMBA)==1,"I05d public native/random/LAN pools expose eighteen unique generals and exactly one Simba")
 	t.check(GeneralData.get_implementation_status(SIMBA)=="prototype" and not GeneralData.METADATA_ONLY_GENERALS.has(SIMBA) and GeneralData.get_max_hp(SIMBA)==5,"I05d public data replaces metadata with adopted five HP")
-	t.check(GeneralData.get_skills(SIMBA).size()==5 and GeneralData.get_handbook_section(SIMBA)=="6.13" and LanSession.PROTOCOL=="campus-lan-20","I05d public data retains all five skills and incompatible rule protocol")
+	t.check(GeneralData.get_skills(SIMBA).size()==5 and GeneralData.get_handbook_section(SIMBA)=="6.13" and LanSession.PROTOCOL=="campus-lan-21","I05d public data retains all five skills and incompatible rule protocol")
 	MainMenu.random_mode=false
 	var menu=load("res://Scenes/MainMenu.tscn").instantiate(); menu.set_script(load("res://Test/leo_menu_observer.gd")); t.root.add_child(menu)
 	await t.process_frame
@@ -18,7 +18,7 @@ func run(t):
 		if buttons.size()==1:
 			var scroll=menu.get_node("Center")
 			t.check(scroll is ScrollContainer and scroll.get_v_scroll_bar().max_value>scroll.size.y,"I05d long native general list has a real vertical scroll range")
-			scroll.scroll_vertical=1000000
+			scroll.ensure_control_visible(buttons[0])
 			for frame in 3: await t.process_frame
 			t.check(buttons[0].get_global_rect().intersects(scroll.get_global_rect()),"I05d public Simba can scroll into the actual native clickable viewport")
 			t.check("体力 5" in buttons[0].text and ["【班长】","【万磁】","【团费】","【做好事】","【急救】"].all(func(skill): return skill in buttons[0].text),"I05d native menu shows complete adopted five-skill description")

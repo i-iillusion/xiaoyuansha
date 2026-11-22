@@ -19,8 +19,8 @@ func run():
 	owner.max_hp = 8
 	owner.hp = 8
 	owner.capture_game_start_state()
-	check(not owner.has_nathaniel_skills() and not GeneralData.GENERALS.has(owner.general_name),
-		"I05i2 private capability is off in the actual roster")
+	check(not owner.has_nathaniel_skills(),
+		"I05i2 changing the displayed name alone does not grant the capability")
 	owner.nathaniel_enabled = true
 	owner.hp = 3
 	await game._resolve_nathaniel_form(owner)
@@ -56,6 +56,7 @@ func run():
 	await check_meat_forest(fixture)
 	await check_paid_wine(fixture)
 	await check_automatic_wine(fixture)
+	await load("res://Test/i05_nathaniel_public_opening_cases.gd").new().run(self)
 	print("RESULT: %d asserts, %d failures" % [checks, failures])
 	quit(1 if failures else 0)
 
