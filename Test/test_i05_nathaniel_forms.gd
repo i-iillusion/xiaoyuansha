@@ -51,6 +51,7 @@ func run():
 		and owner.max_hp == 8 and owner.hp == 8, "I05i2 Sage resets private form and retains external capability and seal")
 	await fixture.dispose(self, game)
 	await check_start_rules(fixture)
+	await check_positive_threshold(fixture)
 	print("RESULT: %d asserts, %d failures" % [checks, failures])
 	quit(1 if failures else 0)
 
@@ -83,6 +84,10 @@ func check_start_rules(fixture):
 		game.turn_manager.current_phase = TurnManager.Phase.START
 		await game._do_start(owner.seat_index)
 		check(owner.hp == before - int(pays), "I05i-Q1 START correctly compares living visible characters: " + mode)
+		if pays:
+			check(owner.nathaniel_slim and owner.max_hp == 2 and not owner.nathaniel_extra_draw
+				and owner.hand_size() == 4 and game._choice_prompt_stack.is_empty(),
+				"I05i-Q8 awakening START gives two cards and its ordinary DRAW gives two; no Yingzi")
 		await fixture.dispose(self, game)
 
 	var game = fixture.fixture(self)
@@ -134,3 +139,21 @@ func check_start_rules(fixture):
 	bridge.game = null
 	bridge.queue_free()
 	await fixture.dispose(self, game)
+
+func check_positive_threshold(fixture):
+	for cause in ["damage", "yudaxi"]:
+		var game = fixture.fixture(self)
+		var owner: Player = game.players[1]
+		owner.general_name = "纳撒尼尔·艾尔可霍"
+		owner.nathaniel_enabled = true
+		owner.max_hp = 8
+		owner.hp = 3 if cause == "damage" else 4
+		if cause == "damage":
+			await game._deal_damage(game.players[0], owner, 1, EffectChain.DamageType.PHYSICAL)
+		else:
+			owner.hp -= 2
+			await game._settle_yudaxi_target(owner)
+		check(owner.is_alive() and owner.hp == 2 and owner.max_hp == 2
+			and owner.nathaniel_slim and owner.hand_size() == 2 and game._dying_contexts.is_empty(),
+			"I05i awakening is immediate without entering dying: " + cause)
+		await fixture.dispose(self, game)

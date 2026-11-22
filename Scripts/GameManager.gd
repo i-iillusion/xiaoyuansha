@@ -8155,6 +8155,10 @@ func _on_chain_trigger(chain: EffectChain, event_name: String, subject: Player, 
 		if record.smoking_hp_protected:
 			_public_result("%s 的【抽烟】保护体力：伤害仍成立，体力不降低" % subject.player_name)
 		_sync_all_ui()
+		if subject.is_alive() and subject.has_nathaniel_skills():
+			if await _resolve_nathaniel_form(subject) == CHOICE_INVALID:
+				chain.continuation_invalid = true
+				return true
 		# SI-Q4: offer Emergency before ordinary rescue of the damage victim.
 		if await _try_simba_emergency(subject, chain) == CHOICE_INVALID:
 			chain.continuation_invalid = true
@@ -13253,6 +13257,7 @@ func _run_nathaniel_start(p: Player, allowed: Callable) -> int:
 			if p.is_dying():
 				var rescue = await _resolve_dying(p, null, "nathaniel_diet")
 				return CHOICE_INVALID if rescue == CHOICE_INVALID or not allowed.call() else 0
+		# NA-Q8: a form gained at this START cannot choose Yingzi until the next normal START.
 		return await _resolve_nathaniel_form(p)
 	var revision = p.general_reset_revision
 	var current = func():
@@ -13361,7 +13366,11 @@ func _settle_yudaxi_target(target: Player):
 	# 扣除体力没有伤害来源/击杀奖励，仍允许普通求救及既定保命技能。
 	_sync_all_ui()
 	var generation = _dying_lifecycle_generation
-	var result = await _resolve_dying(target, null, "yudaxi")
+	var result: Variant
+	if target.is_alive() and target.has_nathaniel_skills():
+		result = await _resolve_nathaniel_form(target)
+	else:
+		result = await _resolve_dying(target, null, "yudaxi")
 	if result == CHOICE_INVALID and generation == _dying_lifecycle_generation:
 		# 扣除已提交；子窗口失效停止同局父帧，不继续扣其他人或误回血。
 		for context in _dying_contexts.values(): context.invalidated = true
