@@ -18,6 +18,7 @@ func run():
 	await check_remote_gain_and_give(fixture)
 	await load("res://Test/i05_tony_strike_cases.gd").new().run(self, fixture)
 	await load("res://Test/i05_tony_match_cases.gd").new().run(self, fixture)
+	await load("res://Test/i05_tony_public_opening_cases.gd").new().run(self)
 	print("RESULT: %d asserts, %d failures" % [checks, failures])
 	quit(1 if failures else 0)
 
