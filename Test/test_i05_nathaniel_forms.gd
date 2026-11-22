@@ -52,6 +52,7 @@ func run():
 	await fixture.dispose(self, game)
 	await check_start_rules(fixture)
 	await check_positive_threshold(fixture)
+	await check_meat_forest(fixture)
 	print("RESULT: %d asserts, %d failures" % [checks, failures])
 	quit(1 if failures else 0)
 
@@ -156,4 +157,63 @@ func check_positive_threshold(fixture):
 		check(owner.is_alive() and owner.hp == 2 and owner.max_hp == 2
 			and owner.nathaniel_slim and owner.hand_size() == 2 and game._dying_contexts.is_empty(),
 			"I05i awakening is immediate without entering dying: " + cause)
+		await fixture.dispose(self, game)
+
+func check_meat_forest(fixture):
+	for mode in ["chain", "sacrifice", "death", "sealed"]:
+		var game = fixture.fixture(self)
+		var source: Player = game.players[0]
+		var owner: Player = game.players[1]
+		var linked: Player = game.players[2]
+		var protector: Player = game.players[3]
+		owner.general_name = "纳撒尼尔·艾尔可霍"
+		owner.nathaniel_enabled = true
+		owner.equip_card_to_slot("armor", CardBase.create(CardData.CardSubType.SILVER_LION))
+		source.equip_card_to_slot("weapon", CardBase.create(CardData.CardSubType.POFENG_SPEAR))
+		var offered: Array = []
+		if mode == "sacrifice":
+			protector.hand.append(CardBase.create(CardData.CardSubType.SACRIFICE))
+			game._sacrifice_actor_override = func(actor, victim, amount):
+				if actor == protector and victim == owner:
+					offered.append(amount)
+					return true
+				return false
+		elif mode == "chain":
+			owner.chained = true
+			linked.chained = true
+		elif mode == "death":
+			game.game_mode = GameModes.CLASSIC
+			source.identity = "主公"
+			owner.identity = "反贼"
+			linked.identity = "反贼"
+			protector.identity = "忠臣"
+			game.players[4].identity = "内奸"
+			owner.nathaniel_slim = true
+			owner.hp = 1
+			game._rescue_choice_override = func(_rescuer, _target, _options): return -1
+		else:
+			owner.philipp_sealed = true
+		var chain = game._new_damage_chain(source, owner, CardBase.create(CardData.CardSubType.FIRE_STRIKE),
+			2, EffectChain.DamageType.FIRE)
+		chain.skip_response = true
+		chain.skip_targeting = true
+		await chain.start()
+		await game._finish_damage_chain(chain)
+		var record: DamageRecord = chain.damage.final_damage()
+		match mode:
+			"chain":
+				check(owner.hp == 4 and record.committed and not record.dealt_damage()
+					and record.converted_to_hp_loss and record.applied_amount == 1,
+					"I05i-Q3 Silver Lion caps the amount before it becomes HP loss")
+				check(linked.hp == 4 and not owner.chained and not linked.chained and source.hand_limit_bonus == 1,
+					"I05i-Q3 one point propagates as actual damage and only that point triggers the source weapon")
+			"sacrifice":
+				check(offered == [2] and owner.hp == 5 and protector.hp == 3 and record.target == protector
+					and record.dealt_damage(), "I05i-Q3 Sacrifice receives the unmodified two points")
+			"death":
+				check(owner.is_dead() and source.hand_size() == 0 and source.hand_limit_bonus == 0
+					and record.converted_to_hp_loss, "I05i-Q3 converted lethal health loss grants no kill or weapon reward")
+			"sealed":
+				check(owner.hp == 3 and record.dealt_damage() and source.hand_limit_bonus == 2,
+					"I05i4 Lantern blocks Meat Forest and armor effects")
 		await fixture.dispose(self, game)

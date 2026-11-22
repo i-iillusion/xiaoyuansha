@@ -3915,12 +3915,12 @@ func _execute_single_strike(p: Player, target: Player, card: CardBase, sub: Card
 				await _finish_damage_chain(hit)
 				if hit.continuation_invalid:
 					return CHOICE_INVALID
-				return hit.damage.final_damage().committed
+				return hit.damage.final_damage().dealt_damage()
 		return false
 	await _finish_damage_chain(chain)
 	if chain.continuation_invalid:
 		return CHOICE_INVALID
-	return chain.damage.final_damage().committed
+	return chain.damage.final_damage().dealt_damage()
 
 func _prepare_strike_target(p: Player, target: Player, ignore_restrictions: bool, invalid_out: Array = [], awakening_target_bound: bool = false) -> bool:
 	# 【藤甲】：你不能成为【杀】的目标（目标选择已过滤，这里兜底防直调）
@@ -4158,6 +4158,7 @@ func _finish_damage_chain(chain: EffectChain):
 	if chain.continuation_invalid or revision != turn_manager.get_context_revision():
 		chain.continuation_invalid = true
 		return
+	if chain.damage.converted_to_hp_loss: return
 	if await _try_calamity_robe_transfer(actual) == CHOICE_INVALID:
 		chain.continuation_invalid = true
 		return
@@ -7962,6 +7963,32 @@ func _show_target_confirm(attacker_name: String, target_name: String, sub: CardD
 	no_btn.pressed.connect(func(): answer.submit(0), CONNECT_ONE_SHOT)
 	return await _wait_choice_prompt(overlay, answer, allowed, false)
 
+func _offer_damage_sacrifice(chain: EffectChain, subject: Player, source: Player, amount: int) -> bool:
+	var record = chain.damage
+	if amount > 0 and not record.sacrifice_offered:
+		record.sacrifice_offered = true
+		var revision = turn_manager.get_context_revision()
+		var valid = func():
+			return not _game_over and revision == turn_manager.get_context_revision() \
+				and subject.is_alive() and chain.target_player == subject
+		var reply = await _maybe_sacrifice_result(source, subject, amount, chain.damage_element, valid)
+		if reply.invalidated or not valid.call():
+			_abandon_card_actions([reply.get("card_action")])
+			chain.continuation_invalid = true
+			chain.is_cancelled = true
+			return true
+		var substitute: Player = reply.player
+		if substitute != null:
+			record.transfer_target = substitute
+			record.transfer_amount = amount
+			record.transfer_action = reply.get("card_action")
+			if substitute.is_dead():
+				_public_result("%s 使用【舍己为人】：防止 %s 的此次伤害；已死亡，不再承受转移伤害" % [substitute.player_name, subject.player_name])
+			else:
+				_public_result("%s 使用【舍己为人】：防止 %s 的此次伤害，随后承受独立新伤害" % [substitute.player_name, subject.player_name])
+			return true
+	return false
+
 func _on_chain_trigger(chain: EffectChain, event_name: String, subject: Player, source: Player, data: Dictionary) -> bool:
 	if event_name == "on_being_targeted":
 		_history_event("target", "%s 对 %s 使用【%s】" % [source.player_name if source != null else "无来源", subject.player_name,
@@ -8101,6 +8128,11 @@ func _on_chain_trigger(chain: EffectChain, event_name: String, subject: Player, 
 		# 选择期间来源可能最终死亡；后续目标侧效果只能读取当前来源。
 		record.refresh_source()
 		source = record.source
+		# NA-Q3: Sacrifice can take the full pending damage before Nathaniel's armor.
+		if subject.has_nathaniel_skills() and await _offer_damage_sacrifice(chain, subject, source, data["value"]):
+			return true
+		record.refresh_source()
+		source = record.source
 		var ignore_armor = record.from_strike and not record.is_chain and source != null \
 			and source.effective_weapon() == CardData.CardSubType.QINGGANG_SWORD
 		var armor = subject.effective_armor()
@@ -8126,29 +8158,21 @@ func _on_chain_trigger(chain: EffectChain, event_name: String, subject: Player, 
 			return true
 		record.refresh_source()
 		source = record.source
-		if data["value"] > 0 and not record.sacrifice_offered:
-			record.sacrifice_offered = true
-			var revision = turn_manager.get_context_revision()
-			var valid = func():
-				return not _game_over and revision == turn_manager.get_context_revision() \
-					and subject.is_alive() and chain.target_player == subject
-			var reply = await _maybe_sacrifice_result(source, subject, data["value"], chain.damage_element, valid)
-			if reply.invalidated or not valid.call():
-				_abandon_card_actions([reply.get("card_action")])
-				chain.continuation_invalid = true
-				chain.is_cancelled = true
-				return true
-			var substitute: Player = reply.player
-			if substitute != null:
-				record.transfer_target = substitute
-				record.transfer_amount = data["value"]
-				record.transfer_action = reply.get("card_action")
-				if substitute.is_dead():
-					_public_result("%s 使用【舍己为人】：防止 %s 的此次伤害；已死亡，不再承受转移伤害" % [substitute.player_name, subject.player_name])
-				else:
-					_public_result("%s 使用【舍己为人】：防止 %s 的此次伤害，随后承受独立新伤害" % [substitute.player_name, subject.player_name])
-				return true
+		if await _offer_damage_sacrifice(chain, subject, source, data["value"]):
+			return true
+		record.converted_to_hp_loss = subject.has_nathaniel_skills()
 		record.smoking_hp_protected = _sally_hp_is_protected(subject)
+
+	if event_name == "health_loss_applied":
+		_public_result("%s ??????%d?????????" % [subject.player_name, record.applied_amount])
+		_sync_all_ui()
+		if subject.is_dying():
+			if await _resolve_dying(subject, null, "nathaniel_health_loss", chain) == CHOICE_INVALID:
+				chain.continuation_invalid = true
+		elif await _resolve_nathaniel_form(subject) == CHOICE_INVALID:
+			chain.continuation_invalid = true
+		if _game_over: chain.terminal_complete = true
+		return chain.continuation_invalid
 
 	if event_name == "damage_applied":
 		_update_debug("%s 受到 %d 点伤害" % [subject.player_name, data["damage"]])
@@ -8398,7 +8422,7 @@ func _deal_damage_result(source: Player, target: Player, amount: int, element: E
 	if chain.continuation_invalid or revision != turn_manager.get_context_revision() or generation != _dying_lifecycle_generation:
 		result.invalidated = true
 		return result
-	if chain.damage.final_damage().committed:
+	if chain.damage.final_damage().dealt_damage():
 		if _game_over: return result # 正常终局不是技术失效，但外层不再继续目标。
 		if await _try_calamity_transfer(chain.source_player) == CHOICE_INVALID:
 			result.invalidated = true
