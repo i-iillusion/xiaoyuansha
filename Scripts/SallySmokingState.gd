@@ -57,7 +57,8 @@ static func start_turn(p: Player, turn: int, skipped: bool) -> bool:
 	if not enabled(p) or not p.is_alive() or turn < 0 or turn <= p.sally_smoke_last_start: return false
 	p.sally_smoke_last_start = turn
 	if skipped: return true
-	if p.sally_smoke_pending_boost:
+	# I05g-Q16: a sealed START does not end an already established protection.
+	if p.sally_smoke_pending_boost and not p.philipp_sealed:
 		p.sally_smoke_active = false
 		p.sally_smoke_pending_boost = false
 		p.sally_boost_turn = turn

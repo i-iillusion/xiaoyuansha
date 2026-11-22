@@ -3525,6 +3525,8 @@ func _record_card_action(p: Player, card: CardBase, kind: CardActionEvent.Kind =
 # Phillip's confirmation and the remaining response rules belong to this
 # committed card, including every target of the same card.
 func _before_philipp_english(action: CardActionEvent, effective: int, targets: Array = [], damage: int = 1) -> int:
+	if effective in CardSelector.EQUIP_WEAPON or effective in CardSelector.EQUIP_ARMOR:
+		return 0
 	var p = action.actor_body
 	if not p.has_philipp_english() or not p.is_alive() or action.kind != CardActionEvent.Kind.USE:
 		return 0

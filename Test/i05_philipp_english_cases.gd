@@ -95,6 +95,7 @@ func run(t):
 
 	await check_extended_cards(t, fixture)
 	await check_ai_english(t, fixture)
+	await check_equipment_exclusion(t, fixture)
 
 func judge(game, target, completed: Array):
 	completed.append(await game._run_judgment(target, false))
@@ -190,3 +191,16 @@ func check_ai_english(t, fixture):
 			and target.is_dead() == used
 			and game._choice_prompt_stack.is_empty(), "I05g5 AI English uses only visible hostility: " + room_type)
 		await fixture.dispose(t, game)
+
+func check_equipment_exclusion(t, fixture):
+	var game = fixture.fixture(t)
+	var owner: Player = game.players[0]
+	owner.general_name = "菲利普·霓虹"
+	owner.philipp_english_enabled = true
+	for sub in [CardData.CardSubType.LIANNU, CardData.CardSubType.SILVER_LION]:
+		var action = game._record_card_action(owner, CardBase.create(sub))
+		var result = await game._before_philipp_english(action, sub)
+		t.check(result == 0 and not action.philipp_unrespondable and owner.philipp_english_round != game.turn_manager.rounds.round_id,
+			"I05g-Q15 weapon and armor cannot offer or consume English")
+		game._complete_card_actions([action])
+	await fixture.dispose(t, game)

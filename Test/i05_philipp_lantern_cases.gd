@@ -82,6 +82,7 @@ func run(t):
 	await check_sealed_sage(t, fixture)
 	await check_retained_effects(t, fixture)
 	await check_general_skills(t, fixture)
+	await check_smoking_duration(t, fixture)
 
 func check_equipment(t, fixture):
 	var game = fixture.fixture(t)
@@ -197,4 +198,36 @@ func check_general_skills(t, fixture):
 		"I05g4c awakening immunity is suspended without clearing the choice")
 	owner.philipp_sealed = false
 	t.check(game._awake_blocks(owner, 1), "I05g4c awakening immunity resumes after release")
+	await fixture.dispose(t, game)
+
+func check_smoking_duration(t, fixture):
+	var game = fixture.fixture(t)
+	var sally: Player = game.players[0]
+	var source: Player = game.players[1]
+	sally.sally_smoking_enabled = true
+	SallySmokingState.establish_after_rescue(sally)
+	sally.philipp_sealed = true
+	var turns: TurnManager = game.turn_manager
+	game._philipp_seals[sally] = {"source": source, "turn": turns.turn_id}
+	turns.turn_id += 1
+	SallySmokingState.start_turn(sally, turns.turn_id, false)
+	t.check(not SallySmokingState.doubles_response(sally, turns.turn_id)
+		and SallySmokingState.protects_hp(sally, true) and not SallySmokingState.protects_hp(sally, false),
+		"I05g-Q16 sealed normal START keeps protection exclusively outside Sally's turn")
+	SallySmokingState.end_turn(sally, turns.turn_id, false)
+	t.check(sally.gender == "male" and sally.sally_smoke_pending_boost,
+		"I05g-Q16 sealed END does not end the pending smoking cycle")
+	turns.turn_id += 1
+	game._expire_philipp_seals(source, false)
+	t.check(not sally.philipp_sealed and SallySmokingState.protects_hp(sally, true),
+		"I05g-Q16 release itself does not end protection")
+	turns.turn_id += 1
+	SallySmokingState.start_turn(sally, turns.turn_id, true)
+	t.check(SallySmokingState.protects_hp(sally, true), "I05g-Q16 skipped turn after release does not consume protection")
+	turns.turn_id += 1
+	SallySmokingState.start_turn(sally, turns.turn_id, false)
+	t.check(not SallySmokingState.protects_hp(sally, true) and SallySmokingState.doubles_response(sally, turns.turn_id),
+		"I05g-Q16 the first actual unsealed START switches protection to double responses")
+	SallySmokingState.end_turn(sally, turns.turn_id, false)
+	t.check(sally.gender == "female", "I05g-Q16 actual boosted END restores gender")
 	await fixture.dispose(t, game)
