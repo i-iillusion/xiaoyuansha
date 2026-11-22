@@ -130,6 +130,16 @@ func _refresh_commands() -> void:
 	for p in game.players:
 		shape.append([p.hp, p.hand_size(), p.kneeling, p.kneel_used, p.is_dead(), p.farm_empty_fields, p.farm_good_fields, p.wrestle_round, p.spy_used, p.identity, p.identity_revealed, p.good_deed_marks, p.tuanfei_extra_draws])
 		shape.append([p.gender, PlayerObservation.sally_status(p), p.philipp_han_marks, p.philipp_han_pending_marks, p.philipp_sealed])
+	var owner = input_owner()
+	var philipp_actions: Array[String] = []
+	if owner >= 0 and root == null and not _targeting():
+		var actor: Player = game.players[owner]
+		if game._can_use_play_skill(actor) and not game._play_skill_execution_busy():
+			if actor.has_philipp_han() and (actor.hand_size() > 0 or actor.philipp_han_marks > 0):
+				philipp_actions.append("下番")
+			if actor.has_philipp_lantern() and not game._philipp_lantern_targets(actor).is_empty():
+				philipp_actions.append("九莲宝灯")
+	shape.append(philipp_actions)
 	var signature = var_to_str(shape)
 	if signature == _signature: return
 	_signature = signature
@@ -137,12 +147,14 @@ func _refresh_commands() -> void:
 	_commands.clear()
 	_controls.clear()
 	_labels = labels
-	var owner = input_owner()
 	if owner < 0: return
 	for button in buttons:
 		var token = _add_command(owner, "button", weakref(button))
 		_controls.append({"id": token, "text": button.text, "disabled": button.disabled or selector_busy,
 			"toggle": button.toggle_mode, "pressed": button.button_pressed, "hint": button.tooltip_text})
+	for skill in philipp_actions:
+		var token = _add_command(owner, "philipp_skill", skill)
+		_controls.append({"id": token, "text": skill, "disabled": false, "toggle": false, "pressed": false, "hint": ""})
 	if root == null or game._is_meiyong_targeting:
 		for p in game.players:
 			if _declaration_target_allowed(p): _add_command(owner, "target", p.seat_index)
@@ -236,6 +248,8 @@ func submit(seat: int, token: String) -> bool:
 			event.button_index = MOUSE_BUTTON_LEFT
 			game._on_player_panel_click(event, panel)
 			panel.free()
+		"philipp_skill":
+			game._on_detail_skill_clicked(command.value, game.players[seat])
 		"kneel":
 			game._on_kneel_skill_clicked(game.players[seat])
 	return true
