@@ -15,6 +15,7 @@ var children: Array[int] = []
 var child_logs: Array[String] = []
 var acknowledgments: Dictionary = {}
 var final_seat := -1
+var final_observer_seat := -1
 var smoke_seen := false
 var boost_seen := false
 var second_dodge_seen := false
@@ -121,6 +122,8 @@ func run():
 		session.notice.connect(func(message):
 			if message.begins_with("SALLY_DONE:"):
 				final_seat = int(message.trim_prefix("SALLY_DONE:"))
+				# Retain the observer alongside the completion snapshot before peers close.
+				final_observer_seat = int(session.latest.actor)
 				barrier.report.rpc_id(1,progress_digest(session.latest)))
 		session.lobby_changed.connect(func(state):
 			if state.is_empty() or state.playing: return
@@ -161,6 +164,7 @@ func run():
 				check(hero.hp == hero.max_hp-1 and target.hp == target.max_hp and wrong_peer_checked and not session.bridge.submit(target.seat_index,stale_token),"smoking fee, dodged Strike and stale response token agree at authority")
 				final_seat = target.seat_index
 				session._publish_states()
+				final_observer_seat = int(session.latest.actor)
 				session.set_process(false)
 				for peer in session.members:
 					if peer != 1: session._remote_notice.rpc_id(peer,"SALLY_DONE:"+str(final_seat))
@@ -168,7 +172,7 @@ func run():
 	if final_seat < 0: print("DIAGNOSTIC ",session.latest.get("actor")," ",session.latest.get("labels")," ",session.latest.get("controls")," strike step=",strike_step)
 	check(final_seat >= 0 and smoke_seen and boost_seen,"natural smoking and next-turn boost observed within original deadline")
 	if final_seat >= 0:
-		if session.latest.actor == final_seat:
+		if final_observer_seat == final_seat:
 			check(second_dodge_seen,"response owner observes the second-Dodge prompt")
 		if child:
 			while not barrier.released and Time.get_ticks_msec()<deadline: await create_timer(0.02).timeout
