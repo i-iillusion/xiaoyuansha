@@ -1889,7 +1889,7 @@ func can_declare_basic(p: Player, sub: int) -> bool:
 		CardData.CardSubType.PEACH:
 			return p.hp < p.max_hp
 		CardData.CardSubType.WINE:
-			return turn_manager.can_play_wine(p.has_nathaniel_skills() or p.effective_weapon() == CardData.CardSubType.RAGING_AXE, ActorIdentity.key_for(players, unit_registry, p))
+			return turn_manager.can_play_wine(p.effective_weapon() == CardData.CardSubType.RAGING_AXE, ActorIdentity.key_for(players, unit_registry, p))
 		CardData.CardSubType.STRIKE, CardData.CardSubType.FIRE_STRIKE, CardData.CardSubType.THUNDER_STRIKE:
 			return turn_manager.can_play_strike(p.strike_limit()) and not _get_strike_targets(p).is_empty()
 	return false
@@ -4236,7 +4236,7 @@ func play_card(sub: CardData.CardSubType):
 			_enter_iron_chain_mode()
 
 		CardData.CardSubType.WINE:
-			# 出牌阶段使用：buff 下一张杀（狂暴战斧可叠加：连续喝；普通玩家本回合只能喝一次）
+			# 手牌增伤酒每回合限一次，狂暴战斧解除次数限制并允许叠加。
 			if not can_declare_basic(p, CardData.CardSubType.WINE):
 				_update_debug("本回合已使用过【酒】")
 				return

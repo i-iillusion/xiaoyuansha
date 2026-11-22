@@ -241,11 +241,15 @@ func check_paid_wine(fixture):
 		await game.play_card(CardData.CardSubType.WINE)
 		var bonus = 4 if axe else 2
 		check(owner.wine_stacks == bonus and owner.raging_wine_stacks == (bonus if axe else 0)
-			and owner.hand_size() == 1,
-			"I05i-Q5 paid Wine adds two per card and only Raging Axe stacks")
+			and owner.hand_size() == (1 if axe else 2),
+			"I05i paid attack Wine is limited to one unless Raging Axe allows a second card")
 		await game.execute_card_on_target(target, CardData.CardSubType.STRIKE)
 		check(target.hp == 7 - bonus and owner.wine_stacks == 0 and owner.raging_wine_stacks == 0,
 			"I05i-Q5 the real Strike consumes all paid Wine bonuses")
+		if not axe:
+			await game.play_card(CardData.CardSubType.WINE)
+			check(owner.hand_size() == 1 and owner.wine_stacks == 0,
+				"I05i consuming the Strike bonus does not restore the turn's attack Wine allowance")
 		await fixture.dispose(self, game)
 	var game = fixture.fixture(self)
 	var owner: Player = game.players[0]
@@ -253,15 +257,18 @@ func check_paid_wine(fixture):
 	owner.nathaniel_enabled = true
 	owner.nathaniel_slim = true
 	owner.max_hp = 2
-	owner.hp = -1
 	var wine = CardBase.create(CardData.CardSubType.WINE)
-	owner.hand.append(wine)
+	var second_wine = CardBase.create(CardData.CardSubType.WINE)
+	owner.hand.assign([CardBase.create(CardData.CardSubType.WINE), wine, second_wine])
+	await game.play_card(CardData.CardSubType.WINE)
+	owner.hp = -3
 	game._rescue_choice_override = func(rescuer, _target, options):
 		return CardData.CardSubType.WINE if rescuer == owner and options.has(CardData.CardSubType.WINE) else -1
 	await game._resolve_dying(owner, null, "wine_test")
 	check(owner.is_alive() and owner.hp == 1 and owner.hand.is_empty()
-		and game.deck._discard.count(wine) == 1 and owner.wine_stacks == 0,
-		"I05i-Q5 one paid Wine heals two in a real dying response without creating a Strike bonus")
+		and game.deck._discard.count(wine) == 1 and game.deck._discard.count(second_wine) == 1
+		and owner.wine_stacks == 2 and game.turn_manager.wine_count_this_turn == 1,
+		"I05i two rescue Wines each heal two after spending the attack Wine allowance")
 	await fixture.dispose(self, game)
 
 func check_automatic_wine(fixture):
