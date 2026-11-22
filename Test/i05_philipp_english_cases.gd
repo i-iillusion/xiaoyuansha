@@ -92,3 +92,70 @@ func run(t):
 		bridge.game = null
 		bridge.queue_free()
 		await fixture.dispose(t, game)
+
+	await check_extended_cards(t, fixture)
+
+func judge(game, target, completed: Array):
+	completed.append(await game._run_judgment(target, false))
+
+func double_counter(game, completed: Array):
+	completed.append(await game._ask_nullification_chain_result("双无懈测试", Callable(),
+		game.players[0], game.players[3], {}, 2))
+
+func check_extended_cards(t, fixture):
+	for mode in ["borrowed", "delayed", "first_counter", "second_counter"]:
+		var game = fixture.fixture(t)
+		var seat = ["first_counter", "second_counter"].find(mode) + 1
+		var owner: Player = game.players[seat]
+		var first: Player = game.players[1]
+		var second: Player = game.players[2]
+		owner.general_name = "菲利普·霓虹"
+		owner.philipp_english_enabled = true
+		game._nullify_override = func(): return true
+		var trick = CardData.CardSubType.BORROWED_SWORD if mode == "borrowed" else CardData.CardSubType.INDULGENCE
+		var weapon = CardBase.create(CardData.CardSubType.LIANNU)
+		var paid = CardBase.create(trick)
+		var counter = CardBase.create(COUNTER)
+		if seat == 0:
+			owner.hand.append(paid)
+			second.hand.append(counter)
+		if mode == "borrowed":
+			first.equip_card_to_slot("weapon", weapon)
+			first.hand.append(CardBase.create(STRIKE))
+			game._borrowed_second_target_override = func(options): return options.find(second)
+			game._borrowed_strike_override = func(_first, _second, _options): return -1
+		elif seat > 0:
+			first.hand.append(CardBase.create(COUNTER))
+			second.hand.append(CardBase.create(COUNTER))
+			game.players[3].hand.append(counter)
+		var bridge = LanGameBridge.new()
+		t.root.add_child(bridge)
+		bridge.game = game
+		var completed: Array = []
+		if seat > 0: double_counter(game, completed)
+		else: action(game, first, trick, completed)
+		await t.process_frame
+		t.check(completed.is_empty() and activate(bridge, seat), "I05g3b confirms English: " + mode)
+		for _frame in 5: await t.process_frame
+		match mode:
+			"borrowed":
+				t.check(completed == [true] and first.hand.is_empty() and second.hp == 4
+					and second.hand == [counter] and first.get_equipment_card("weapon") == weapon,
+					"I05g-Q7 borrowed Strike is paid even when decline was submitted")
+			"delayed":
+				t.check(completed == [true] and first.judgment_cards == [paid] and paid.judgment_unrespondable,
+					"I05g-Q8 paid delayed card carries its own flag")
+				owner.philipp_english_enabled = false
+				completed.clear()
+				judge(game, first, completed)
+				for _frame in 5: await t.process_frame
+				t.check(completed == [true] and first.judgment_cards.is_empty() and second.hand == [counter],
+					"I05g-Q8 delayed judgment stays unrespondable after the capability is gone")
+			_:
+				t.check(completed == [GameManager.NullificationOutcome.NULLIFIED]
+					and first.hand.is_empty() and second.hand.is_empty()
+					and game.players[3].hand.has(counter) == (mode == "second_counter"),
+					"I05g-Q9 only English on the completing counter ends the chain: " + mode)
+		bridge.game = null
+		bridge.queue_free()
+		await fixture.dispose(t, game)

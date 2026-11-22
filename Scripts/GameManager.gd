@@ -1391,7 +1391,7 @@ func _run_judgment_cards(p: Player, granted: bool) -> bool:
 			# not the delayed card's original source. A mountain's initial
 			# response admits both sides; character judgments use its region.
 			var region: Player = null if _is_mountain_body(p) else p
-			nullified = await _ask_nullification_chain_result("%s的【%s】即将生效，是否打出一张【无懈可击】？" % [p.player_name, card.card_name], valid, p, region, _new_peter_trick_scope(null,[p]), card.judgment_nullification_count)
+			nullified = await _ask_nullification_chain_result("%s的【%s】即将生效，是否打出一张【无懈可击】？" % [p.player_name, card.card_name], valid, p, region, _new_peter_trick_scope(null,[p]), card.judgment_nullification_count, card.judgment_unrespondable)
 			if nullified == NullificationOutcome.INVALIDATED or not valid.call():
 				return false
 		p.judgment_cards.erase(card)
@@ -3781,10 +3781,12 @@ func execute_card_on_target(target: Player, sub: CardData.CardSubType):
 			if sub == CardData.CardSubType.INDULGENCE: turn_manager.use_card("indulgence")
 			elif sub == CardData.CardSubType.SUPPLY_SHORTAGE: turn_manager.use_card("supply_shortage")
 			var action = _record_card_action(p, card, CardActionEvent.Kind.USE, not virtual_use, virtual_use, [target])
-			if await _before_heinrich_card_effect(action, sub) == CHOICE_INVALID:
+			if await _before_philipp_english(action, sub) == CHOICE_INVALID \
+					or await _before_heinrich_card_effect(action, sub) == CHOICE_INVALID:
 				deck.discard(card)
 				_abandon_card_actions([action])
 				return
+			card.judgment_unrespondable = action.philipp_unrespondable
 			if not _has_character_body(target) or target.is_dead() or _has_delayed_card(target, sub):
 				deck.discard(card)
 				_complete_card_actions([action])
@@ -4334,10 +4336,12 @@ func play_card(sub: CardData.CardSubType):
 			card.source_seat = p.seat_index
 			card.judgment_nullification_count = nullification_count
 			var action = _record_card_action(p, card, CardActionEvent.Kind.USE, not virtual_use, virtual_use)
-			if await _before_heinrich_card_effect(action, sub) == CHOICE_INVALID:
+			if await _before_philipp_english(action, sub) == CHOICE_INVALID \
+					or await _before_heinrich_card_effect(action, sub) == CHOICE_INVALID:
 				deck.discard(card)
 				_abandon_card_actions([action])
 				return
+			card.judgment_unrespondable = action.philipp_unrespondable
 			if p.is_dead():
 				deck.discard(card)
 				_complete_card_actions([action])
@@ -5196,12 +5200,13 @@ func _choose_borrowed_second_target(user: Player, first: Player, allowed: Callab
 	return candidates[selected]
 
 # CARD-04/Q18：借刀要求的杀可选择普通/火/雷杀；不查或占普通主动杀次数。
-func _choose_borrowed_strike(first: Player, second: Player, allowed: Callable) -> int:
+func _choose_borrowed_strike(first: Player, second: Player, allowed: Callable, mandatory: bool = false) -> int:
 	var snapshot = HandSelection.new(first)
 	var valid = func():
 		return allowed.call() and first.hand == snapshot.hand and first.determined_cards == snapshot.determined \
 			and _get_strike_targets(first).has(second)
 	if not valid.call(): return CHOICE_INVALID
+	if first.philipp_sealed: return -1
 	var options: Array = []
 	for sub in [CardData.CardSubType.STRIKE, CardData.CardSubType.FIRE_STRIKE, CardData.CardSubType.THUNDER_STRIKE]:
 		if HandPayment.has_card(first, sub): options.append(sub)
@@ -5211,13 +5216,14 @@ func _choose_borrowed_strike(first: Player, second: Player, allowed: Callable) -
 	elif _is_human(first):
 		var labels: Array = []
 		for sub in options: labels.append("使用【%s】" % CardData.get_type_name(sub))
-		labels.append("不出杀，交出武器")
+		if not mandatory: labels.append("不出杀，交出武器")
 		_set_input_player(first)
-		var index = await _show_choice_popup("【借刀杀人】对 %s 使用杀，否则交出武器：" % second.player_name, labels, valid, false)
+		var title = "【借刀杀人】必须对 %s 使用杀：" if mandatory else "【借刀杀人】对 %s 使用杀，否则交出武器："
+		var index = await _show_choice_popup(title % second.player_name, labels, valid, false)
 		selected = options[index] if index >= 0 and index < options.size() else (CHOICE_INVALID if index == CHOICE_INVALID else -1)
 	else: selected = await _choose_ai_response(first, "borrowed_strike", options, {"target": second.seat_index})
 	if selected == CHOICE_INVALID or not valid.call(): return CHOICE_INVALID
-	if selected == -1: return -1
+	if selected == -1: return options[0] if mandatory else -1
 	return selected if options.has(selected) and HandPayment.has_card(first, selected) else CHOICE_INVALID
 
 # Q19/Q21：只选择本次杀的目标，不支付；固定目标不可取消。
@@ -5317,7 +5323,8 @@ func _resolve_paid_borrowed_sword(user: Player, first: Player, actions: Array[Ca
 		return
 	second_confirmed[0] = true
 	_history_event("target", "%s 指定 %s 对 %s 出杀" % [user.player_name, first.player_name, second.player_name], user, [first, second])
-	var nullified = await _ask_nullification_chain_result("%s的【借刀杀人】即将对 %s 生效，是否无懈？" % [user.player_name, first.player_name], valid, user, first, _new_peter_trick_scope(user,[first,second]))
+	var mandatory_strike = _is_philipp_unrespondable(actions)
+	var nullified = await _ask_nullification_chain_result("%s的【借刀杀人】即将对 %s 生效，是否无懈？" % [user.player_name, first.player_name], valid, user, first, _new_peter_trick_scope(user,[first,second]), 0, mandatory_strike)
 	if nullified == NullificationOutcome.INVALIDATED or not valid.call():
 		_abandon_card_actions(actions)
 		return
@@ -5326,7 +5333,7 @@ func _resolve_paid_borrowed_sword(user: Player, first: Player, actions: Array[Ca
 		_history_event("nullified", "借刀杀人被无懈抵消", user, [first])
 		_sync_all_ui()
 		return
-	var strike_sub = await _choose_borrowed_strike(first, second, valid)
+	var strike_sub = await _choose_borrowed_strike(first, second, valid, mandatory_strike)
 	if strike_sub == CHOICE_INVALID or not valid.call():
 		_abandon_card_actions(actions)
 		return
@@ -5438,7 +5445,7 @@ func _resolve_prep_effect(p: Player, original_targets: Array, sub: int, actions:
 		_abandon_card_actions(actions)
 		return
 	if not actions.is_empty():
-		if (sub != CardData.CardSubType.BORROWED_SWORD and await _before_philipp_english(actions[0], sub) == CHOICE_INVALID) \
+		if await _before_philipp_english(actions[0], sub) == CHOICE_INVALID \
 				or await _before_heinrich_card_effect(actions[0], sub) == CHOICE_INVALID:
 			_abandon_card_actions(actions)
 			return
@@ -7405,11 +7412,11 @@ func _ask_nullification_chain_result(desc: String, allowed: Callable = Callable(
 		if reply.outcome == NullificationOutcome.PASSED:
 			return _finish_nullification_chain(actions, pending)
 		var counter: CardActionEvent = reply.get("card_action")
-		if counter != null and paid_in_group + 1 == required:
+		if counter != null:
 			if await _before_philipp_english(counter, CardData.CardSubType.NULLIFICATION) == CHOICE_INVALID:
 				_abandon_card_actions(actions)
 				return NullificationOutcome.INVALIDATED
-			if counter.philipp_unrespondable:
+			if paid_in_group + 1 == required and counter.philipp_unrespondable:
 				return _finish_nullification_chain(actions, not pending)
 		paid_in_group += 1
 		if not scope.is_empty():
