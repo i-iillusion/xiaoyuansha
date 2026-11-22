@@ -23,6 +23,8 @@ static func capture(registry: UnitRegistry, viewer: Player = null) -> Array:
 			"facedown": body.facedown, "chained": body.chained, "wine": body.wine_stacks,
 			"gender": body.gender if entry.kind == UnitRegistry.Kind.FIRE_DRAGON else ""})
 		if body.good_deed_marks > 0: rows.back()["good_deed_marks"] = body.good_deed_marks
+		if body.basketball_marks > 0: rows.back()["basketball_marks"] = body.basketball_marks
+		if body.playing_basketball: rows.back()["playing_basketball"] = true
 	return rows
 
 static func valid(rows: Variant, count: int, viewer: int) -> bool:
@@ -31,8 +33,10 @@ static func valid(rows: Variant, count: int, viewer: int) -> bool:
 	var dragon_owners: Array = []
 	var mountains := 0
 	for row in rows:
-		if typeof(row) != TYPE_DICTIONARY or not row.has_all(FIELDS) or not row.keys().all(func(key): return key in FIELDS or key == "good_deed_marks"): return false
+		if typeof(row) != TYPE_DICTIONARY or not row.has_all(FIELDS) or not row.keys().all(func(key): return key in FIELDS or key in ["good_deed_marks", "basketball_marks", "playing_basketball"]): return false
 		if row.has("good_deed_marks") and (typeof(row.good_deed_marks) != TYPE_INT or row.good_deed_marks <= 0): return false
+		if row.has("basketball_marks") and (typeof(row.basketball_marks) != TYPE_INT or row.basketball_marks <= 0): return false
+		if row.has("playing_basketball") and (typeof(row.playing_basketball) != TYPE_BOOL or not row.playing_basketball): return false
 		if typeof(row.id) != TYPE_STRING or not row.id.begins_with("unit:") or ids.has(row.id): return false
 		ids.append(row.id)
 		if typeof(row.kind) != TYPE_INT or row.kind not in [UnitRegistry.Kind.FIRE_DRAGON, UnitRegistry.Kind.MOUNTAIN]: return false

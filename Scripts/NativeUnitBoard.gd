@@ -48,6 +48,8 @@ func refresh(game: GameManager):
 		var text = "%s（%d号附属）  %d/%d  手牌%d%s%s" % [row.name, row.summoner + 1, row.hp, row.max_hp, row.hand_count, " 翻面" if row.facedown else "", " 横置" if row.chained else ""]
 		if row.kind==UnitRegistry.Kind.MOUNTAIN: text += "\n位置："+TerrainObservation.location(row.id,game.terrain_markers(),rows)
 		if row.wine > 0: text += " 酒：%d" % row.wine
+		if int(row.get("basketball_marks", 0)) > 0: text += " 篮球：%d" % row.basketball_marks
+		if row.get("playing_basketball", false): text += " 打球中"
 		if row.kind != UnitRegistry.Kind.FIRE_DRAGON and not (game._selecting_strike_targets() and game._get_strike_targets(game._play_actor()).has(body)):
 			var label = _row(false)
 			label.text = text

@@ -96,6 +96,10 @@ func _populate():
 			skills.append("【下番】弃一张手牌，下次回合开始获得番。出牌阶段可弃番回复体力。")
 		if _player.has_philipp_lantern():
 			skills.append("【九莲宝灯】出牌阶段可支付9点体力封锁一名角色。")
+		if _player.has_tony_basketball():
+			skills.append("【篮球】出牌阶段，可弃一张手牌获得1个篮球标记，或将至少1个篮球标记交给一名其他角色并使其进入【打球】状态。")
+		if _player.has_tony_match():
+			skills.append("【篮球比赛】出牌阶段一轮限一次，除你外所有参赛角色均【打球】时，发动篮球比赛。")
 	if skills.is_empty():
 		var skill_label = Label.new()
 		var status = GeneralData.get_implementation_status(_player.general_name)
@@ -138,6 +142,10 @@ func _populate():
 				_add_skill_btn("九莲宝灯", sk)
 			elif _viewer == _player and _player.has_philipp_han() and sk.begins_with("【下番】"):
 				_add_skill_btn("下番", sk)
+			elif _viewer == _player and _player.has_tony_basketball() and sk.begins_with("【篮球】"):
+				_add_skill_btn("篮球", sk)
+			elif _viewer == _player and _player.has_tony_match() and sk.begins_with("【篮球比赛】"):
+				_add_skill_btn("篮球比赛", sk)
 			elif _viewer == _player and _player.simba_good_deeds_enabled and sk.begins_with("【做好事】"):
 				_add_skill_btn("做好事", sk)
 			elif _viewer == _player and _player.has_jiegui() and sk.begins_with("【姐贵】"):
@@ -262,6 +270,12 @@ func _populate():
 		_status_container.add_child(state_label)
 		has_status = true
 
+	if _player.playing_basketball:
+		var ball_status = Label.new()
+		ball_status.text = "🏀 打球状态"
+		_status_container.add_child(ball_status)
+		has_status = true
+
 	if not has_status:
 		var empty = Label.new()
 		empty.text = "（无）"
@@ -288,6 +302,11 @@ func _populate():
 		var deeds = Label.new()
 		deeds.text = "好事：%d" % _player.good_deed_marks
 		_marks_container.add_child(deeds)
+		has_marks = true
+	if _player.basketball_marks > 0:
+		var balls = Label.new()
+		balls.text = "篮球：%d" % _player.basketball_marks
+		_marks_container.add_child(balls)
 		has_marks = true
 	if _farming_skills_enabled and _player.general_name == "大卫·法米尔":
 		var fields = Label.new()

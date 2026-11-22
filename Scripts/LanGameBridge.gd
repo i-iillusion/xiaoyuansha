@@ -113,7 +113,7 @@ func _refresh_commands() -> void:
 	if root != null:
 		_walk(root, buttons, labels)
 	else:
-		for button in [game._play_btn, game._end_play_btn, game._egg_heal_btn, game._summon_dragon_btn, game._roar_btn, game._cancel_target_btn, game._confirm_target_btn]:
+		for button in [game._play_btn, game._end_play_btn, game._egg_heal_btn, game._summon_dragon_btn, game._roar_btn, game._basketball_strike_btn, game._cancel_target_btn, game._confirm_target_btn]:
 			if is_instance_valid(button) and button.is_visible_in_tree(): buttons.append(button)
 	# Timing text deliberately excluded: a ticking clock must not expire a click.
 	var shape: Array = [input_owner(), game.turn_manager.get_context_revision(),
@@ -129,9 +129,10 @@ func _refresh_commands() -> void:
 	shape.append(UnitObservation.capture(game.unit_registry, game.players[input_owner()] if input_owner() >= 0 else null))
 	for p in game.players:
 		shape.append([p.hp, p.hand_size(), p.kneeling, p.kneel_used, p.is_dead(), p.farm_empty_fields, p.farm_good_fields, p.wrestle_round, p.spy_used, p.identity, p.identity_revealed, p.good_deed_marks, p.tuanfei_extra_draws])
-		shape.append([p.gender, PlayerObservation.sally_status(p), p.philipp_han_marks, p.philipp_han_pending_marks, p.philipp_sealed])
+		shape.append([p.gender, PlayerObservation.sally_status(p), p.philipp_han_marks, p.philipp_han_pending_marks, p.philipp_sealed, p.basketball_marks, p.playing_basketball, p.tony_match_round])
 	var owner = input_owner()
 	var philipp_actions: Array[String] = []
+	var tony_actions: Array[String] = []
 	if owner >= 0 and root == null and not _targeting():
 		var actor: Player = game.players[owner]
 		if game._can_use_play_skill(actor) and not game._play_skill_execution_busy():
@@ -139,7 +140,12 @@ func _refresh_commands() -> void:
 				philipp_actions.append("下番")
 			if actor.has_philipp_lantern() and not game._philipp_lantern_targets(actor).is_empty():
 				philipp_actions.append("九莲宝灯")
+			if actor.has_tony_basketball() and (actor.hand_size() > 0 or (actor.basketball_marks > 0 and not game._tony_give_targets(actor).is_empty())):
+				tony_actions.append("篮球")
+			if game._can_use_basketball_match(actor):
+				tony_actions.append("篮球比赛")
 	shape.append(philipp_actions)
+	shape.append(tony_actions)
 	var signature = var_to_str(shape)
 	if signature == _signature: return
 	_signature = signature
@@ -154,6 +160,9 @@ func _refresh_commands() -> void:
 			"toggle": button.toggle_mode, "pressed": button.button_pressed, "hint": button.tooltip_text})
 	for skill in philipp_actions:
 		var token = _add_command(owner, "philipp_skill", skill)
+		_controls.append({"id": token, "text": skill, "disabled": false, "toggle": false, "pressed": false, "hint": ""})
+	for skill in tony_actions:
+		var token = _add_command(owner, "tony_skill", skill)
 		_controls.append({"id": token, "text": skill, "disabled": false, "toggle": false, "pressed": false, "hint": ""})
 	if root == null or game._is_meiyong_targeting:
 		for p in game.players:
@@ -248,7 +257,7 @@ func submit(seat: int, token: String) -> bool:
 			event.button_index = MOUSE_BUTTON_LEFT
 			game._on_player_panel_click(event, panel)
 			panel.free()
-		"philipp_skill":
+		"philipp_skill", "tony_skill":
 			game._on_detail_skill_clicked(command.value, game.players[seat])
 		"kneel":
 			game._on_kneel_skill_clicked(game.players[seat])

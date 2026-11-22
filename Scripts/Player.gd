@@ -57,6 +57,26 @@ var philipp_han_paid_turn := -1
 func has_philipp_han() -> bool:
 	return philipp_han_enabled and has_general_skill("菲利普·霓虹")
 
+# I05h: Tony server capabilities (not general-card state) and basketball marks/status.
+var tony_basketball_enabled := false
+var tony_match_enabled := false
+var basketball_marks := 0
+var playing_basketball := false
+var tony_match_round := -1
+
+func has_tony_basketball() -> bool:
+	return tony_basketball_enabled and has_general_skill("托尼·巴斯基得博") and not is_dead() and not unit_disappeared
+
+func has_tony_match() -> bool:
+	return tony_match_enabled and has_general_skill("托尼·巴斯基得博") and not is_dead() and not unit_disappeared
+
+func gain_basketball_marks(amount: int, enter_playing: bool = false) -> void:
+	if amount <= 0 or is_dead() or unit_disappeared:
+		return
+	basketball_marks += amount
+	if enter_playing or general_name == "托尼·巴斯基得博":
+		playing_basketball = true
+
 func philipp_han_healing(marks: int, in_play: bool) -> int:
 	@warning_ignore("integer_division")
 	return marks * (4 if in_play else 1) / 3
@@ -186,7 +206,8 @@ const GENERAL_STATE_FIELDS = ["general_name", "gender", "awoken", "sally_first_d
 	"awake_choice", "awaken_effects_applied", "kneeling", "kneel_used", "facedown", "shensu_penalty",
 	"shensu_used_this_turn", "prep_tokens", "fire_dragon_eggs", "jim_mountains_started", "jim_rebuild_pending",
 	"farm_empty_fields", "farm_good_fields", "farm_action_turn", "farm_hand_actions", "wrestle_round", "spy_used", "good_deed_marks", "tuanfei_extra_draws", "heinrich_meme_uses",
-	"philipp_han_marks", "philipp_han_pending_marks", "philipp_han_paid_turn", "philipp_english_round", "nathaniel_slim", "nathaniel_extra_draw"]
+	"philipp_han_marks", "philipp_han_pending_marks", "philipp_han_paid_turn", "philipp_english_round", "nathaniel_slim", "nathaniel_extra_draw",
+	"basketball_marks", "playing_basketball", "tony_match_round"]
 # I05c-3a: limited-skill state belongs to the general, identities do not.
 var spy_used := false
 # I05b-2a: general-card resources, restored by Sage; not physical cards.
