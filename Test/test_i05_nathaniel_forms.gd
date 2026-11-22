@@ -54,6 +54,7 @@ func run():
 	await check_positive_threshold(fixture)
 	await check_meat_forest(fixture)
 	await check_paid_wine(fixture)
+	await check_automatic_wine(fixture)
 	print("RESULT: %d asserts, %d failures" % [checks, failures])
 	quit(1 if failures else 0)
 
@@ -153,8 +154,11 @@ func check_positive_threshold(fixture):
 		if cause == "damage":
 			await game._deal_damage(game.players[0], owner, 1, EffectChain.DamageType.PHYSICAL)
 		else:
-			owner.hp -= 2
-			await game._settle_yudaxi_target(owner)
+			var leo: Player = game.players[0]
+			leo.hp = 0
+			var targets: Array[Player] = [owner]
+			await game.yudaxi.resolve(leo, func(_p): return targets, game._settle_yudaxi_target,
+				game._draw_yudaxi_reward, func(): return false, func(): pass, game._settle_yudaxi_target)
 		check(owner.is_alive() and owner.hp == 2 and owner.max_hp == 2
 			and owner.nathaniel_slim and owner.hand_size() == 2 and game._dying_contexts.is_empty(),
 			"I05i awakening is immediate without entering dying: " + cause)
@@ -190,6 +194,8 @@ func check_meat_forest(fixture):
 			protector.identity = "忠臣"
 			game.players[4].identity = "内奸"
 			owner.nathaniel_slim = true
+			# The lethal loss is this turn’s second loss, so Wine Pool was already spent.
+			owner.lose_hp(1)
 			owner.hp = 1
 			game._rescue_choice_override = func(_rescuer, _target, _options): return -1
 		else:
@@ -234,7 +240,8 @@ func check_paid_wine(fixture):
 		await game.play_card(CardData.CardSubType.WINE)
 		await game.play_card(CardData.CardSubType.WINE)
 		var bonus = 4 if axe else 2
-		check(owner.wine_stacks == bonus and owner.raging_wine_stacks == (bonus if axe else 0),
+		check(owner.wine_stacks == bonus and owner.raging_wine_stacks == (bonus if axe else 0)
+			and owner.hand_size() == 1,
 			"I05i-Q5 paid Wine adds two per card and only Raging Axe stacks")
 		await game.execute_card_on_target(target, CardData.CardSubType.STRIKE)
 		check(target.hp == 7 - bonus and owner.wine_stacks == 0 and owner.raging_wine_stacks == 0,
@@ -256,3 +263,59 @@ func check_paid_wine(fixture):
 		and game.deck._discard.count(wine) == 1 and owner.wine_stacks == 0,
 		"I05i-Q5 one paid Wine heals two in a real dying response without creating a Strike bonus")
 	await fixture.dispose(self, game)
+
+func check_automatic_wine(fixture):
+	for mode in ["borrowed", "dying", "axe", "normal", "fire_shield"]:
+		var game = fixture.fixture(self)
+		var actor: Player = game.players[0]
+		var owner: Player = game.players[1] if mode in ["borrowed", "fire_shield"] else actor
+		var target: Player = game.players[2]
+		owner.general_name = "纳撒尼尔·艾尔可霍"
+		owner.nathaniel_enabled = true
+		owner.max_hp = 8
+		owner.hp = 3 if mode == "dying" else 7
+		if mode in ["axe", "normal"]:
+			if mode == "axe":
+				owner.equip_card_to_slot("weapon", CardBase.create(CardData.CardSubType.RAGING_AXE))
+			owner.hand.append(CardBase.create(CardData.CardSubType.WINE))
+			await game.play_card(CardData.CardSubType.WINE)
+		var wine_uses: Array[CardActionEvent] = []
+		game.card_action_completed.connect(func(event):
+			if event.actor_body == owner and event.sub_type == CardData.CardSubType.WINE and event.is_virtual:
+				wine_uses.append(event))
+		if mode == "dying":
+			owner.lose_hp(4)
+			var prompted: Array = []
+			game._rescue_choice_override = func(_rescuer, _target, _options):
+				prompted.append(true)
+				return -1
+			await game._resolve_dying(owner, null, "automatic_wine_test")
+			check(owner.hp == 1 and owner.nathaniel_slim and owner.hand_size() == 2
+				and owner.wine_attack_bonus() == 0 and prompted.is_empty() and wine_uses.size() == 1,
+				"I05i-Q9 automatic Wine heals two before anyone pays a rescue card")
+			owner.lose_hp(1)
+			check(owner.is_dying() and not owner.nathaniel_wine_rescue_pending,
+				"I05i-Q9 a second loss in the same turn cannot rescue again")
+		else:
+			if mode == "fire_shield":
+				owner.equip_card_to_slot("armor", CardBase.create(CardData.CardSubType.LIEHUO_SHIELD))
+				game._liehuo_override = func(): return true
+				var result = await game._try_liehuo_nullify_result(owner, CardData.CardSubType.DISMANTLE)
+				check(result == GameManager.LiehuoOutcome.PREVENTED and owner.hp == 6,
+					"I05i-Q4 actual off-turn Fire Shield pays one and triggers Wine Pool")
+			else:
+				owner.lose_hp(1)
+			var bonus = 4 if mode == "axe" else 2
+			check(owner.wine_attack_bonus() == bonus and wine_uses.size() == 1, "I05i-Q10 first surviving loss yields one virtual Wine worth two: " + mode)
+			if mode == "borrowed":
+				owner.hand.append(CardBase.create(CardData.CardSubType.STRIKE))
+				var paid = await game._resolve_borrowed_strike(owner, [target], CardData.CardSubType.STRIKE, func(): return true)
+				check(paid != GameManager.CHOICE_INVALID and target.hp == 2 and owner.wine_attack_bonus() == 0,
+					"I05i-Q9 borrowed out-of-turn Strike consumes the two-point bonus")
+				owner.lose_hp(1)
+				check(owner.wine_attack_bonus() == 0, "I05i-Q9 a second loss cannot restore spent Wine")
+			else:
+				game._reset_turn_flags()
+				var retained = 2 if mode == "axe" else 0
+				check(owner.wine_attack_bonus() == retained, "I05i-Q9 automatic Wine expires independently of physical Axe layers")
+		await fixture.dispose(self, game)

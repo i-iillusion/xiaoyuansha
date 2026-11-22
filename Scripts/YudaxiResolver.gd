@@ -31,7 +31,7 @@ func _step(stopped: Callable, on_limit: Callable) -> bool:
 	return true
 
 func resolve(owner: Player, targets_for: Callable, settle_dying: Callable,
-		draw_cards: Callable, stopped: Callable, on_limit: Callable):
+		draw_cards: Callable, stopped: Callable, on_limit: Callable, settle_survivor: Callable = Callable()):
 	var generation = _generation
 	var stop = func(): return generation != _generation or stopped.call()
 	if _owners.has(owner):
@@ -50,7 +50,7 @@ func resolve(owner: Player, targets_for: Callable, settle_dying: Callable,
 				break
 			if not target.is_alive() or _owners.has(target):
 				continue
-			target.hp -= 2
+			target.lose_hp(2)
 			if target.is_dying():
 				await settle_dying.call(target)
 				if aborted or stop.call():
@@ -58,6 +58,10 @@ func resolve(owner: Player, targets_for: Callable, settle_dying: Callable,
 				# 只统计这次扣血目标最终死亡。子帧的其他死亡不透传给父帧。
 				if target.is_dead():
 					deaths += 1
+			elif settle_survivor.is_valid() and target.has_nathaniel_skills():
+				await settle_survivor.call(target)
+				if aborted or stop.call():
+					break
 		if generation != _generation: return # 旧await不能修改新局计数/结果/结算栈。
 		if _step(stop, on_limit) and deaths > 0 and not owner.is_dead():
 			owner.hp = deaths # 回复至 X，不叠加旧负体力，也不按普通回复封顶。

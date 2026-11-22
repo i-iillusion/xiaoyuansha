@@ -62,7 +62,7 @@ func commit() -> bool:
 	hp_before = target.hp
 	applied_amount = amount
 	if converted_to_hp_loss:
-		target.hp -= amount
+		target.lose_hp(amount)
 		hp_after = target.hp
 		return true
 	# SA-Q10/Q11: count actual damage, including propagation/transfers; a

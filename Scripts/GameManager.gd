@@ -965,7 +965,7 @@ func _update_player_panel(panel: Control, player: Player):
 	# 更新酒标记
 	var wine_indicator: Label = panel.get_meta("wine_indicator")
 	var is_current = (turn_manager.get_play_actor_idx() == player.seat_index)
-	wine_indicator.visible = is_current and player.wine_stacks > 0
+	wine_indicator.visible = is_current and player.wine_attack_bonus() > 0
 
 	# 更新连环标记
 	var chain_indicator: Label = panel.get_meta("chain_indicator")
@@ -1067,6 +1067,7 @@ func start_game():
 		players.append(p)
 		_history_hp[p] = p.hp
 		p.hp_changed.connect(_history_hp_changed.bind(p))
+		p.hp_lost.connect(_on_nathaniel_hp_lost.bind(p))
 		# 【觉醒】监听手牌变化（史蒂芬·彼特先斯：手牌为 0 时立即觉醒）
 		p.hand_updated.connect(_on_hand_updated.bind(p))
 
@@ -1281,6 +1282,7 @@ func _reset_turn_flags():
 	characters.append_array(unit_registry.turn_units())
 	for pl in characters:
 		pl.heal_staff_peach_used = false
+		pl.nathaniel_auto_wine_bonus = 0
 		pl.shensu_used_this_turn = false  # 【神速】选2 标记每回合重置
 		if pl.get_weapon() != CardData.CardSubType.RAGING_AXE:
 			pl.consume_wine_bonus()
@@ -1887,7 +1889,7 @@ func can_declare_basic(p: Player, sub: int) -> bool:
 		CardData.CardSubType.PEACH:
 			return p.hp < p.max_hp
 		CardData.CardSubType.WINE:
-			return turn_manager.can_play_wine(p.effective_weapon() == CardData.CardSubType.RAGING_AXE, ActorIdentity.key_for(players, unit_registry, p))
+			return turn_manager.can_play_wine(p.has_nathaniel_skills() or p.effective_weapon() == CardData.CardSubType.RAGING_AXE, ActorIdentity.key_for(players, unit_registry, p))
 		CardData.CardSubType.STRIKE, CardData.CardSubType.FIRE_STRIKE, CardData.CardSubType.THUNDER_STRIKE:
 			return turn_manager.can_play_strike(p.strike_limit()) and not _get_strike_targets(p).is_empty()
 	return false
@@ -2155,12 +2157,12 @@ func _ai_play_candidates(observation: Dictionary) -> Array:
 			choices.append({"sub": sub, "target": -1, "priority": 100})
 		elif sub == CardData.CardSubType.WINE:
 			# 保守意愿：有余牌且本阶段还能出杀时才喝一层，规则仍允许战斧继续叠酒。
-			if p.hand_size() >= 2 and p.wine_stacks == 0 and turn_manager.can_play_strike(p.strike_limit()) and not _get_strike_targets(p).is_empty():
+			if p.hand_size() >= 2 and p.wine_attack_bonus() == 0 and turn_manager.can_play_strike(p.strike_limit()) and not _get_strike_targets(p).is_empty():
 				choices.append({"sub": sub, "target": -1, "priority": 110})
 		else:
 			for target in _get_strike_targets(p):
 				if _ai_same_controller(p, target): continue
-				choices.append({"sub": sub, "target": TargetIdentity.key_for(players, unit_registry, target), "priority": 120 if p.wine_stacks > 0 else 80})
+				choices.append({"sub": sub, "target": TargetIdentity.key_for(players, unit_registry, target), "priority": 120 if p.wine_attack_bonus() > 0 else 80})
 	for sub in TARGET_TRICKS + GLOBAL_TRICKS:
 		if not can_declare_trick(p, sub):
 			continue
@@ -2487,6 +2489,8 @@ func _on_turn_ended(pid: int):
 	# 胜负已分：不再进入下一回合
 	if _game_over:
 		return
+	for p in players:
+		p.nathaniel_auto_wine_bonus = 0
 	turn_manager.next_turn()
 
 # ============================
@@ -4233,7 +4237,7 @@ func play_card(sub: CardData.CardSubType):
 
 		CardData.CardSubType.WINE:
 			# 出牌阶段使用：buff 下一张杀（狂暴战斧可叠加：连续喝；普通玩家本回合只能喝一次）
-			if not turn_manager.can_play_wine(p.effective_weapon() == CardData.CardSubType.RAGING_AXE, p.seat_index):
+			if not can_declare_basic(p, CardData.CardSubType.WINE):
 				_update_debug("本回合已使用过【酒】")
 				return
 			var used_wine = _take_play_card(p, sub)
@@ -4251,10 +4255,12 @@ func play_card(sub: CardData.CardSubType):
 				_complete_card_actions([action])
 				return
 			var bonus = p.paid_wine_strength()
-			p.wine_stacks += bonus
 			if p.effective_weapon() == CardData.CardSubType.RAGING_AXE:
+				p.wine_stacks += bonus
 				p.raging_wine_stacks += bonus
-			_update_debug("%s 使用了【酒】（下一张【杀】伤害+%d）" % [p.player_name, p.wine_stacks])
+			else:
+				p.wine_stacks = bonus
+			_update_debug("%s 使用了【酒】（下一张【杀】伤害+%d）" % [p.player_name, p.wine_attack_bonus()])
 			_complete_card_actions([action])
 			_sync_all_ui()
 			_reset_play_countdown_if_p0()
@@ -7778,10 +7784,10 @@ func _try_liehuo_nullify_result(p: Player, sub: CardData.CardSubType, allowed: C
 	# 原盾离区属于未能发动，不是取消整个拆/顺；保留C02既有行为。
 	if use != 1 or p.get_equipment_card("armor") != shield:
 		return LiehuoOutcome.NOT_USED
-	p.hp -= 1
+	p.lose_hp(1)
 	_public_result("%s 发动【烈火盾】：失去1点体力，【%s】对其无效（%d/%d）" % [p.player_name, CardData.get_type_name(sub), p.hp, p.max_hp])
 	_sync_all_ui()
-	if p.is_dying():
+	if p.is_dying() or p.has_nathaniel_skills():
 		if await _resolve_dying(p, null, "liehuo") == CHOICE_INVALID: return LiehuoOutcome.INVALIDATED
 	return LiehuoOutcome.PREVENTED
 
@@ -8091,10 +8097,12 @@ func _on_chain_trigger(chain: EffectChain, event_name: String, subject: Player, 
 				var extra = clampi(chosen, 0, 3)
 				if extra > 0:
 					var rage_before = _rage_bonus(subject)
-					subject.hp -= extra
+					subject.lose_hp(extra)
 					_update_debug("%s 流失 %d 点体力（发动【丈八蛇矛】，尚未造成伤害）" % [subject.player_name, extra])
-					if subject.is_dying():
-						await _resolve_dying(subject, null, "zhangba", chain)
+					if subject.is_dying() or subject.has_nathaniel_skills():
+						if await _resolve_dying(subject, null, "zhangba", chain) == CHOICE_INVALID:
+							chain.continuation_invalid = true
+							return true
 					# 已付费用不回滚；救援后来源死亡/武器离区不撤销已付加伤。
 					if not hit_valid.call():
 						chain.is_cancelled = true
@@ -8865,7 +8873,7 @@ func _pay_yes_ah_cost_result(p: Player, allow_final_death: bool = false) -> int:
 		return 0
 	var revision = turn_manager.get_context_revision()
 	var generation = _dying_lifecycle_generation
-	p.hp -= 1
+	p.lose_hp(1)
 	_public_result("%s 发动【是~啊~】：流失 1 点体力（%d/%d）" % [p.player_name, p.hp, p.max_hp])
 	if p.is_dying():
 		if await _resolve_dying(p, null, "yes_ah") == CHOICE_INVALID: return CHOICE_INVALID
@@ -9752,7 +9760,7 @@ func _lose_non_cost_hp(p: Player, amount: int):
 	if amount <= 0: return
 	if _sally_hp_is_protected(p):
 		_public_result("%s 的【抽烟】保护体力，未失去体力" % p.player_name)
-	else: p.hp -= amount
+	else: p.lose_hp(amount)
 
 func _perform_sally_smoking(owner: Player, operation: bool = false) -> int:
 	if not is_instance_valid(owner) or not _can_use_sally_turn_skill(owner) \
@@ -9807,7 +9815,7 @@ func _perform_sally_smoking(owner: Player, operation: bool = false) -> int:
 				result = SallySkillOutcome.APPLIED
 		else:
 			SallySmokingState.note_payment(owner)
-			owner.hp -= fee
+			owner.lose_hp(fee)
 			_history_event("skill","%s 发动【抽烟】：第%d次，支付%d体力" % [owner.player_name,owner.sally_smoke_uses,fee],owner)
 			_sync_all_ui()
 			var rescue = await _resolve_dying(owner,null,"sally_smoking_cost")
@@ -9989,7 +9997,7 @@ func _perform_philipp_lantern(owner: Player) -> int:
 		result = CHOICE_INVALID
 	elif choice >= 0 and choice < targets.size():
 		var target = targets[choice]
-		owner.hp -= 9
+		owner.lose_hp(9)
 		_history_event("skill", "%s 发动【九莲宝灯】：支付9点体力" % owner.player_name, owner, [target])
 		_sync_all_ui()
 		var rescued = await _resolve_dying(owner, null, "philipp_lantern_cost")
@@ -10345,7 +10353,7 @@ func _activate_jushan(p: Player) -> int:
 					else:
 						_lose_non_cost_hp(target,1) # No damage fact; active fees use their own direct HP payment.
 						_sync_all_ui()
-						if target.is_dying() and await _resolve_dying(target,null,"jushan") == CHOICE_INVALID:
+						if (target.is_dying() or target.has_nathaniel_skills()) and await _resolve_dying(target,null,"jushan") == CHOICE_INVALID:
 							result = CHOICE_INVALID; break
 					if not frame_valid.call(): result = CHOICE_INVALID; break
 					# Q28: committed Gather retains its original recipients even if
@@ -10936,7 +10944,7 @@ func _execute_shensu_strike(p: Player, target: Player) -> void:
 	var action = _record_card_action(p, card, CardActionEvent.Kind.USE, false, true)
 	var base_damage = 1
 	# 【酒】：视为杀吃酒加成并消耗酒层数
-	if p.wine_stacks > 0:
+	if p.wine_attack_bonus() > 0:
 		base_damage += p.consume_wine_bonus()
 		_update_debug("%s 的【酒】加成：神速杀伤害 +%d" % [p.player_name, base_damage - 1])
 	if await _before_philipp_english(action, action.sub_type, declared, base_damage) == CHOICE_INVALID \
@@ -11180,7 +11188,7 @@ func _try_simba_emergency(target: Player, chain: EffectChain) -> int:
 			choice = await _show_choice_popup("是否发动【急救】：失去1体力，令%s获得1额外体力和1好事？" % target.player_name, ["发动急救"], valid)
 		if not valid.call() or choice not in [-1, 0]: return CHOICE_INVALID
 		if choice == -1: continue
-		owner.hp -= 1
+		owner.lose_hp(1)
 		target.receive_good_deed()
 		_history_event("skill", "%s 发动【急救】：失去1体力，%s获得1额外体力和1好事" % [owner.player_name, target.player_name], owner, [target])
 		_sync_all_ui()
@@ -11255,7 +11263,7 @@ func _perform_good_deed(owner: Player) -> int:
 		var target = candidates[selected]
 		if not valid.call() or not _good_deed_target_allowed(owner, target, false): result = CHOICE_INVALID
 		else:
-			owner.hp -= 1
+			owner.lose_hp(1)
 			target.receive_good_deed()
 			_history_event("skill", "%s 发动【做好事】：失去1体力，%s获得1额外体力和1好事" % [owner.player_name, target.player_name], owner, [target])
 			_sync_all_ui()
@@ -13319,6 +13327,22 @@ func _resolve_nathaniel_form(p: Player) -> int:
 		return CHOICE_INVALID
 	return 0
 
+func _on_nathaniel_hp_lost(p: Player) -> void:
+	if _game_over or not p.has_nathaniel_skills() or p.nathaniel_wine_loss_turn == turn_manager.turn_id:
+		return
+	p.nathaniel_wine_loss_turn = turn_manager.turn_id
+	if p.is_dying():
+		p.nathaniel_wine_rescue_pending = true
+		return
+	p.nathaniel_auto_wine_bonus = 2
+	_complete_nathaniel_automatic_wine(p)
+	_public_result("%s 发动【酒池】：下一张【杀】获得酒的加伤" % p.player_name)
+
+func _complete_nathaniel_automatic_wine(p: Player) -> void:
+	var action = _record_card_action(p, CardBase.create(CardData.CardSubType.WINE),
+		CardActionEvent.Kind.USE, false, true, [p])
+	_complete_card_actions([action])
+
 func _resolve_dying(victim: Player, killer: Player, cause: String, chain: EffectChain = null):
 	if not _game_over and _is_mountain_body(victim) and victim.is_dying() and _has_damage_target_body(victim):
 		# Ordinary terrain has no Peach/RPS/general-card rescue window. Q16
@@ -13327,9 +13351,11 @@ func _resolve_dying(victim: Player, killer: Player, cause: String, chain: Effect
 		if result == CHOICE_INVALID and chain != null:
 			chain.continuation_invalid = true
 		return result
-	if _game_over or victim == null or not _has_character_body(victim) or not victim.is_dying():
+	if _game_over or victim == null or not _has_character_body(victim) or _dying_contexts.has(victim):
 		return
-	if _dying_contexts.has(victim):
+	if victim.is_alive() and victim.has_nathaniel_skills():
+		return await _resolve_nathaniel_form(victim)
+	if not victim.is_dying():
 		return
 	var context = DyingContext.new(victim, killer, cause, chain)
 	_dying_contexts[victim] = context
@@ -13340,6 +13366,12 @@ func _resolve_dying(victim: Player, killer: Player, cause: String, chain: Effect
 			and turn_manager.get_context_revision() == revision and _dying_contexts.get(victim) == context and not context.invalidated
 	if await _resolve_nathaniel_form(victim) == CHOICE_INVALID or not valid.call():
 		return _invalidate_dying_context(victim, context)
+	if victim.nathaniel_wine_rescue_pending:
+		victim.nathaniel_wine_rescue_pending = false
+		if victim.is_dying() and victim.has_nathaniel_skills():
+			victim.heal(2)
+			_complete_nathaniel_automatic_wine(victim)
+			_public_result("%s 发动【酒池】：濒死自救，回复2点体力" % victim.player_name)
 	var rescue = await _check_dying(victim)
 	if rescue == CHOICE_INVALID or not valid.call():
 		return _invalidate_dying_context(victim, context)
@@ -13348,7 +13380,7 @@ func _resolve_dying(victim: Player, killer: Player, cause: String, chain: Effect
 		# 锁定规则先于普通检查点；成功后仍保留三个牌区及身份状态。
 		if victim.general_name == "里奥·普利威尔":
 			await yudaxi.resolve(victim, _yudaxi_targets, _settle_yudaxi_target,
-				_draw_yudaxi_reward, func(): return not valid.call(), _on_yudaxi_limit)
+				_draw_yudaxi_reward, func(): return not valid.call(), _on_yudaxi_limit, _settle_yudaxi_target)
 			if not valid.call(): return _invalidate_dying_context(victim, context)
 		if not _game_over and victim.is_dying() and not yudaxi.is_active():
 			if not await rule_scheduler.checkpoint(context, "before_death"):
@@ -13529,7 +13561,7 @@ func _settle_zaoshan_cost(owner: Player) -> int:
 	# restores all general-card state, without rewinding the current phase.
 	owner.jim_rebuild_pending += 1
 	owner.max_hp -= 1
-	owner.hp -= 1
+	owner.lose_hp(1)
 	_history_event("skill", "%s 的【造山】：失去1点体力上限及1点体力" % owner.player_name, owner)
 	_sync_all_ui()
 	if owner.is_dying():
@@ -14720,7 +14752,7 @@ func _open_player_detail(player: Player):
 		child.queue_free()
 
 	_detail_popup_root.visible = true
-	var popup = PlayerDetailPopup.create(_detail_popup_root, player, player.wine_stacks, _local_player(), _mountain_rules_enabled and player == _local_player(), _david_rules_enabled, _paipian_rules_enabled, _spy_rules_enabled, _can_use_sally_turn_skill(player))
+	var popup = PlayerDetailPopup.create(_detail_popup_root, player, player.wine_attack_bonus(), _local_player(), _mountain_rules_enabled and player == _local_player(), _david_rules_enabled, _paipian_rules_enabled, _spy_rules_enabled, _can_use_sally_turn_skill(player))
 	popup.equip_clicked.connect(_on_detail_equip_clicked.bind(player))
 	popup.skill_clicked.connect(_on_detail_skill_clicked.bind(player))
 	popup.tree_exited.connect(_on_detail_popup_closed)

@@ -250,7 +250,7 @@ func _populate():
 
 	if _wine_stacks > 0:
 		var wine_status = Label.new()
-		wine_status.text = "🍺 酒 ×%d（下一张杀伤害+%d）" % [_wine_stacks, _wine_stacks]
+		wine_status.text = "🍺 酒（下一张杀伤害+%d）" % _wine_stacks
 		wine_status.add_theme_color_override("font_color", Color(1.0, 0.85, 0.4))
 		wine_status.add_theme_font_size_override("font_size", 14)
 		_status_container.add_child(wine_status)
