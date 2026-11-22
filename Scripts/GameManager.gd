@@ -9366,7 +9366,7 @@ func _show_choice_popup(title: String, buttons: Array, allowed: Callable = Calla
 	return await _wait_choice_prompt(overlay, answer, allowed, true, initial_step, remaining_out)
 
 # 明置具体装备选择弹窗（网格布局，装备多）：返回选中索引，取消返回 -1
-func _show_sao_reveal_picker(texts: Array, allowed: Callable = Callable(), title: String = "选择明置为哪件装备：", include_cancel: bool = true) -> int:
+func _show_sao_reveal_picker(texts: Array, allowed: Callable = Callable(), title: String = "选择明置为哪件装备：", include_cancel: bool = true, initial_step: float = STEP_SECONDS, remaining_out: Array = []) -> int:
 	if _game_over:
 		return CHOICE_INVALID
 	if texts.is_empty():
@@ -9415,7 +9415,7 @@ func _show_sao_reveal_picker(texts: Array, allowed: Callable = Callable(), title
 	if include_cancel: vbox.add_child(cancel_btn)
 	else: cancel_btn.free()
 
-	return await _wait_choice_prompt(overlay, answer, allowed)
+	return await _wait_choice_prompt(overlay, answer, allowed, true, initial_step, remaining_out)
 
 # ============================
 #  【装傻】濒死拼点（安普提·斯丢皮得，锁定技）
@@ -10209,10 +10209,13 @@ func _can_use_basketball_match(owner: Player) -> bool:
 		return false
 	return parts.all(func(body): return body.playing_basketball)
 
+func _basketball_match_body_eligible(body: Player) -> bool:
+	return is_instance_valid(body) and body.is_alive() and not _is_kneeling(body) and not body.philipp_sealed
+
 func _basketball_pass_targets(passer: Player, owner: Player, active_participants: Array) -> Array[Player]:
 	var result: Array[Player] = []
 	for candidate in active_participants:
-		if candidate != passer and candidate != owner and is_instance_valid(candidate) and candidate.is_alive() \
+		if candidate != passer and candidate != owner and _basketball_match_body_eligible(candidate) \
 				and passer.can_attack(candidate) and _can_target_body(passer, candidate):
 			result.append(candidate)
 	return result
@@ -10532,12 +10535,15 @@ func _perform_basketball_match(owner: Player) -> int:
 	_history_event("skill", "%s 发动【篮球比赛】" % owner.player_name, owner, participants)
 	var result = 1
 	# Step 1 (I05h-Q6b): Peter may opt out at the start of the match (retains original marks & playing state).
+	# The match always affects Tony (+2 marks) plus all eligible participants, so audience includes Tony (size >= 2).
+	var match_audience: Array[Player] = [owner]
+	match_audience.append_array(participants)
 	var active_participants: Array[Player] = []
 	for body in participants:
 		if not frame_valid.call():
 			result = CHOICE_INVALID
 			break
-		var immune = await _peter_ignore_effect(body, participants, "basketball_match", frame_valid, true)
+		var immune = await _peter_ignore_effect(body, match_audience, "basketball_match", frame_valid, true)
 		if immune == CHOICE_INVALID:
 			result = CHOICE_INVALID
 			break
@@ -10551,36 +10557,61 @@ func _perform_basketball_match(owner: Player) -> int:
 	# Step 2 (Revised skill + Q5b): Tony gains 2 marks; each active participant gains 1 mark.
 	owner.gain_basketball_marks(2, true)
 	for body in active_participants:
-		if is_instance_valid(body) and body.is_alive():
+		if _basketball_match_body_eligible(body):
 			body.gain_basketball_marks(1, true)
 	_sync_all_ui()
 	# Step 3 (Q5/Q5b): Tony may pass 0..all marks to one active participant.
 	if not active_participants.is_empty() and owner.is_alive() and owner.basketball_marks > 0:
 		var pass_target: Player = null
 		var pass_amount := 0
+		var owner_eligible_targets = func():
+			return active_participants.filter(func(body): return _basketball_match_body_eligible(body) and _can_target_body(owner, body))
 		if _is_human(owner):
-			var live_targets = active_participants.filter(func(body): return is_instance_valid(body) and body.is_alive())
-			if not live_targets.is_empty():
-				var labels = live_targets.map(func(body): return body.player_name)
-				var pick_valid = func(): return frame_valid.call() and owner.is_alive()
-				_set_input_player(owner)
-				var idx = await _show_sao_reveal_picker(labels, pick_valid, "【篮球比赛】选择交球目标（取消则不传，保留全部标记）")
-				if idx == CHOICE_INVALID or not pick_valid.call():
+			var owner_remaining: Array = [STEP_SECONDS]
+			while true:
+				if not frame_valid.call() or not owner.is_alive():
 					result = CHOICE_INVALID
-				elif idx >= 0 and idx < live_targets.size():
-					pass_target = live_targets[idx]
-					var max_marks = owner.basketball_marks
-					var amt_valid = func(): return frame_valid.call() and owner.is_alive() and is_instance_valid(pass_target) and pass_target.is_alive() and owner.basketball_marks == max_marks
-					var chosen_amt = await _choose_basketball_amount(owner, pass_target, 0, max_marks, "确认交球", amt_valid)
-					if chosen_amt == CHOICE_INVALID or not amt_valid.call():
-						result = CHOICE_INVALID
-						pass_target = null
-					elif chosen_amt > 0:
-						pass_amount = chosen_amt
-					else:
-						pass_target = null
+					break
+				var live_targets = owner_eligible_targets.call()
+				if live_targets.is_empty():
+					break
+				var labels = live_targets.map(func(body): return body.player_name)
+				var pick_valid = func(): return frame_valid.call() and owner.is_alive() and live_targets == owner_eligible_targets.call()
+				_set_input_player(owner)
+				var idx = await _show_sao_reveal_picker(labels, pick_valid, "【篮球比赛】选择交球目标（取消则不传，保留全部标记）", true, owner_remaining[0], owner_remaining)
+				if not frame_valid.call() or not owner.is_alive():
+					result = CHOICE_INVALID
+					break
+				var refreshed_targets = owner_eligible_targets.call()
+				if idx == CHOICE_INVALID:
+					if refreshed_targets != live_targets:
+						if owner_remaining[0] <= 0.0:
+							break
+						continue
+					result = CHOICE_INVALID
+					break
+				if idx < 0 or idx >= live_targets.size():
+					break
+				var chosen_target: Player = live_targets[idx]
+				if not refreshed_targets.has(chosen_target):
+					continue
+				var max_marks = owner.basketball_marks
+				var amt_valid = func(): return frame_valid.call() and owner.is_alive() and _basketball_match_body_eligible(chosen_target) and _can_target_body(owner, chosen_target) and owner.basketball_marks == max_marks
+				var chosen_amt = await _choose_basketball_amount(owner, chosen_target, 0, max_marks, "确认交球", amt_valid)
+				if not frame_valid.call() or not owner.is_alive() or owner.basketball_marks != max_marks:
+					result = CHOICE_INVALID
+					break
+				if chosen_amt == CHOICE_INVALID:
+					if not (_basketball_match_body_eligible(chosen_target) and _can_target_body(owner, chosen_target)):
+						continue
+					result = CHOICE_INVALID
+					break
+				if chosen_amt > 0 and _basketball_match_body_eligible(chosen_target) and _can_target_body(owner, chosen_target):
+					pass_target = chosen_target
+					pass_amount = chosen_amt
+				break
 		else:
-			var live_targets = active_participants.filter(func(body): return is_instance_valid(body) and body.is_alive())
+			var live_targets = owner_eligible_targets.call()
 			var keys = live_targets.map(func(body): return TargetIdentity.key_for(players, unit_registry, body))
 			var decision = TonyPolicy.choose_match_initial_pass(_ai_observation(owner), keys, owner.basketball_marks)
 			if decision.index >= 0 and decision.index < live_targets.size() and decision.amount > 0:
@@ -10590,7 +10621,7 @@ func _perform_basketball_match(owner: Player) -> int:
 			if is_same(_tony_skill_pending, lease): _tony_skill_pending = {}
 			_restore_input_owner()
 			return CHOICE_INVALID
-		if pass_target != null and pass_amount > 0 and owner.basketball_marks >= pass_amount and pass_target.is_alive():
+		if pass_target != null and pass_amount > 0 and owner.basketball_marks >= pass_amount and _basketball_match_body_eligible(pass_target) and _can_target_body(owner, pass_target):
 			owner.basketball_marks -= pass_amount
 			pass_target.basketball_marks += pass_amount
 			_public_result("%s 在【篮球比赛】中将 %d 个【篮球】交给 %s" % [owner.player_name, pass_amount, pass_target.player_name])
@@ -10598,44 +10629,76 @@ func _perform_basketball_match(owner: Player) -> int:
 	# Step 4 (Q5/Q5b): Starting from Tony's next seat, each active participant MUST pass ALL marks
 	# to a pure-distance<=1 active participant (excluding Tony); if none, stays on self; timeout passes randomly.
 	for passer in active_participants:
-		if not frame_valid.call():
-			result = CHOICE_INVALID
-			break
-		if not is_instance_valid(passer) or not passer.is_alive() or passer.basketball_marks <= 0:
-			continue
-		var legal = _basketball_pass_targets(passer, owner, active_participants)
-		if legal.is_empty():
-			_public_result("%s 攻击范围内没有可传球目标，%d 个【篮球】停留在自己头上" % [passer.player_name, passer.basketball_marks])
-			continue
-		var chosen_idx := -1
-		if _is_human(passer):
-			var labels = legal.map(func(body): return body.player_name)
-			var marks_snap = passer.basketball_marks
-			var pass_valid = func():
-				return frame_valid.call() and is_instance_valid(passer) and passer.is_alive() \
-					and passer.basketball_marks == marks_snap
-			_set_input_player(passer)
-			var reply = await _show_sao_reveal_picker(labels, pass_valid,
-				"【篮球比赛】%s 必须将全部 %d 个【篮球】传给攻击范围内的参赛角色" % [passer.player_name, marks_snap], false)
-			if reply == CHOICE_INVALID or not pass_valid.call():
+		var pass_remaining: Array = [STEP_SECONDS]
+		while true:
+			if not frame_valid.call():
 				result = CHOICE_INVALID
 				break
-			if reply == -1:
-				# Q5 timeout default: random legal target.
-				chosen_idx = randi() % legal.size()
-			elif reply >= 0 and reply < legal.size():
-				chosen_idx = reply
-		else:
-			var keys = legal.map(func(body): return TargetIdentity.key_for(players, unit_registry, body))
-			chosen_idx = TonyPolicy.choose_match_forced_pass(_ai_observation(passer), keys)
-		if chosen_idx >= 0 and chosen_idx < legal.size():
-			var recipient: Player = legal[chosen_idx]
-			if is_instance_valid(recipient) and recipient.is_alive() and passer.basketball_marks > 0:
+			if not _basketball_match_body_eligible(passer) or passer.basketball_marks <= 0:
+				break
+			var legal = _basketball_pass_targets(passer, owner, active_participants)
+			if legal.is_empty():
+				_public_result("%s 攻击范围内没有可传球目标，%d 个【篮球】停留在自己头上" % [passer.player_name, passer.basketball_marks])
+				break
+			var recipient: Player = null
+			if _is_human(passer):
+				var labels = legal.map(func(body): return body.player_name)
+				var marks_snap = passer.basketball_marks
+				var pass_valid = func():
+					return frame_valid.call() and _basketball_match_body_eligible(passer) \
+						and passer.basketball_marks == marks_snap \
+						and legal == _basketball_pass_targets(passer, owner, active_participants)
+				_set_input_player(passer)
+				var reply = await _show_sao_reveal_picker(labels, pass_valid,
+					"【篮球比赛】%s 必须将全部 %d 个【篮球】传给攻击范围内的参赛角色" % [passer.player_name, marks_snap],
+					false, pass_remaining[0], pass_remaining)
+				if not frame_valid.call():
+					result = CHOICE_INVALID
+					break
+				if not _basketball_match_body_eligible(passer) or passer.basketball_marks != marks_snap:
+					break
+				# Re-validate current legal pass targets for BOTH confirm and timeout (e.g. Bruce knelt mid-prompt).
+				var current_legal = _basketball_pass_targets(passer, owner, active_participants)
+				if reply == CHOICE_INVALID:
+					if current_legal != legal:
+						if pass_remaining[0] <= 0.0:
+							if current_legal.is_empty():
+								_public_result("%s 攻击范围内没有可传球目标，%d 个【篮球】停留在自己头上" % [passer.player_name, passer.basketball_marks])
+								break
+							recipient = current_legal[randi() % current_legal.size()]
+						else:
+							continue
+					else:
+						result = CHOICE_INVALID
+						break
+				elif reply == -1:
+					# Q5 timeout default: random target from RE-VALIDATED current_legal.
+					if current_legal.is_empty():
+						_public_result("%s 攻击范围内没有可传球目标，%d 个【篮球】停留在自己头上" % [passer.player_name, passer.basketball_marks])
+						break
+					recipient = current_legal[randi() % current_legal.size()]
+				elif reply >= 0 and reply < legal.size():
+					var picked: Player = legal[reply]
+					if not current_legal.has(picked):
+						continue
+					recipient = picked
+				else:
+					break
+			else:
+				var keys = legal.map(func(body): return TargetIdentity.key_for(players, unit_registry, body))
+				var chosen_idx = TonyPolicy.choose_match_forced_pass(_ai_observation(passer), keys)
+				var current_legal = _basketball_pass_targets(passer, owner, active_participants)
+				if chosen_idx >= 0 and chosen_idx < legal.size() and current_legal.has(legal[chosen_idx]):
+					recipient = legal[chosen_idx]
+			if recipient != null and _basketball_pass_targets(passer, owner, active_participants).has(recipient) and passer.basketball_marks > 0:
 				var moved = passer.basketball_marks
 				passer.basketball_marks = 0
 				recipient.basketball_marks += moved
 				_public_result("%s 将全部 %d 个【篮球】传给了 %s" % [passer.player_name, moved, recipient.player_name])
 				_sync_all_ui()
+			break
+		if result == CHOICE_INVALID:
+			break
 	if result == CHOICE_INVALID or not frame_valid.call():
 		if is_same(_tony_skill_pending, lease): _tony_skill_pending = {}
 		_restore_input_owner()

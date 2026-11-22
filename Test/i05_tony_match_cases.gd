@@ -5,6 +5,7 @@ func run(host, fixture):
 	await check_passing_distance_timeout_and_two_player(host, fixture)
 	await check_partial_pass_two_player_and_invalid_interrupt(host, fixture)
 	await check_peter_opt_out_and_snapshot_source_death(host, fixture)
+	await check_kneel_mid_pass_and_sole_peter_opt_out(host, fixture)
 	await check_ai_policy_and_hidden_identity_privacy(host, fixture)
 
 func _set_tony(owner: Player):
@@ -384,3 +385,219 @@ func check_ai_policy_and_hidden_identity_privacy(host, fixture):
 		await game._execute_ai_action(dragon_acts[0])
 		host.check(dragon.basketball_marks == 0, "I05h5 Fire Dragon AI executes basketball_strike cleanly")
 	await fixture.dispose(host, game)
+
+func _make_bruce_kneelable(bruce: Player):
+	bruce.general_name = "布鲁斯·萨维奇"
+	bruce.max_hp = 5
+	bruce.hp = 4
+	bruce.hand.clear()
+	bruce.determined_cards.clear()
+	bruce.kneeling = false
+	bruce.kneel_used = false
+	bruce.capture_game_start_state()
+	bruce.hp = 4
+
+func _trigger_bruce_kneel_via_bridge(host, bridge: LanGameBridge, controls, bruce_seat: int) -> bool:
+	var kneel_tok = str(bridge.snapshot(bruce_seat).get("kneel", ""))
+	if kneel_tok.is_empty() or not bridge.submit(bruce_seat, kneel_tok):
+		return false
+	await host.process_frame
+	var cfm = controls.token(bridge, bruce_seat, "发动")
+	if cfm.is_empty() or not bridge.submit(bruce_seat, cfm):
+		return false
+	for _f in 3: await host.process_frame
+	return true
+
+func check_kneel_mid_pass_and_sole_peter_opt_out(host, fixture):
+	var controls = load("res://Test/i05_sally_smoking_action_cases.gd").new()
+
+	# 1A. Forced pass prompt open for B with [Bruce, D]: Bruce activates Kneel via LanGameBridge ->
+	# Bruce is removed from refreshed target list, cannot receive marks on confirm, and D receives B's marks.
+	var game = fixture.fixture(host, 0)
+	var tony: Player = game.players[0]
+	var b: Player = game.players[1]
+	var bruce: Player = game.players[2]
+	var d: Player = game.players[3]
+	var e: Player = game.players[4]
+	_set_tony(tony)
+	_make_bruce_kneelable(bruce)
+	e.philipp_sealed = true
+	# Give B a -1 mount so B can reach BOTH Bruce (dist 1) and D (dist 2 -> 1).
+	b.equip_mount(CardData.CardSubType.MOUNT_MINUS)
+	for p in [b, bruce, d]:
+		p.playing_basketball = true
+	var bridge = LanGameBridge.new()
+	host.root.add_child(bridge)
+	bridge.game = game
+	var out: Array = []
+	_launch_match(game, tony, out)
+	await host.process_frame
+	# Tony declines initial pass (keeps 2 marks).
+	bridge.submit(0, controls.token(bridge, 0, "取消"))
+	await host.process_frame
+	# Now B's forced pass prompt is open with [Bruce, D].
+	var before_names = bridge.snapshot(1).controls.map(func(c): return c.text)
+	host.check(before_names.has(bruce.player_name) and before_names.has(d.player_name),
+		"I05h-R1 forced pass prompt initially offers both Bruce and D")
+	# Bruce activates Kneel via LanGameBridge while B's forced pass prompt is open!
+	host.check(await _trigger_bruce_kneel_via_bridge(host, bridge, controls, 2) and bruce.kneeling,
+		"I05h-R1 Bruce activates Kneel via LanGameBridge mid-prompt")
+	# B's prompt must have refreshed without Bruce!
+	var after_names = bridge.snapshot(1).controls.map(func(c): return c.text)
+	host.check(not after_names.has(bruce.player_name) and after_names.has(d.player_name),
+		"I05h-R1 kneeling Bruce is removed from refreshed forced pass target list")
+	var pick_d = controls.token(bridge, 1, d.player_name)
+	host.check(not pick_d.is_empty() and bridge.submit(1, pick_d), "I05h-R1 B confirms passing to remaining legal target D")
+	await host.process_frame
+	# Bruce is kneeling so Bruce does not pass; D has no non-kneeling pure-dist<=1 target -> stays on D!
+	for _f in 6: await host.process_frame
+	host.check(out == [1] and b.basketball_marks == 0 and bruce.hp == 3 and d.hp == 3,
+		"I05h-R1 Bruce receives 0 passed marks (takes only opening 1), D receives B's 1 + opening 1 = 2 damage")
+	bridge.queue_free()
+	await fixture.dispose(host, game)
+
+	# 1B. Forced pass prompt open for B where Bruce is the ONLY legal target:
+	# Bruce kneels mid-prompt via LanGameBridge -> stale prompt closes, Bruce gets 0 passed marks, B keeps own mark!
+	var g1b = fixture.fixture(host, 0)
+	var tony1b: Player = g1b.players[0]
+	var b1b: Player = g1b.players[1]
+	var bruce1b: Player = g1b.players[2]
+	var d1b: Player = g1b.players[3]
+	var e1b: Player = g1b.players[4]
+	_set_tony(tony1b)
+	_make_bruce_kneelable(bruce1b)
+	e1b.philipp_sealed = true
+	for p in [b1b, bruce1b, d1b]:
+		p.playing_basketball = true
+	var br1b = LanGameBridge.new()
+	host.root.add_child(br1b)
+	br1b.game = g1b
+	var out1b: Array = []
+	_launch_match(g1b, tony1b, out1b)
+	await host.process_frame
+	br1b.submit(0, controls.token(br1b, 0, "取消"))
+	await host.process_frame
+	var b1b_hp = b1b.hp
+	var d1b_hp = d1b.hp
+	host.check(await _trigger_bruce_kneel_via_bridge(host, br1b, controls, 2) and bruce1b.kneeling,
+		"I05h-R1 sole-target Bruce activates Kneel mid-prompt")
+	for _f in 6: await host.process_frame
+	host.check(out1b == [1] and b1b.hp == b1b_hp - 1 and bruce1b.hp == 3 and d1b.hp == d1b_hp - 1,
+		"I05h-R1 when sole target Bruce kneels mid-prompt, B's mark stays on B and Bruce never receives it")
+	br1b.queue_free()
+	await fixture.dispose(host, g1b)
+
+	# 1C. Forced pass timeout re-validation: Bruce becomes kneeling and countdown expires on the same frame!
+	var g1c = fixture.fixture(host, 0)
+	var tony1c: Player = g1c.players[0]
+	var b1c: Player = g1c.players[1]
+	var bruce1c: Player = g1c.players[2]
+	var d1c: Player = g1c.players[3]
+	var e1c: Player = g1c.players[4]
+	_set_tony(tony1c)
+	_make_bruce_kneelable(bruce1c)
+	e1c.philipp_sealed = true
+	b1c.equip_mount(CardData.CardSubType.MOUNT_MINUS)
+	for p in [b1c, bruce1c, d1c]:
+		p.playing_basketball = true
+	var br1c = LanGameBridge.new()
+	host.root.add_child(br1c)
+	br1c.game = g1c
+	var out1c: Array = []
+	_launch_match(g1c, tony1c, out1c)
+	await host.process_frame
+	br1c.submit(0, controls.token(br1c, 0, "取消"))
+	await host.process_frame
+	var b1c_hp = b1c.hp
+	var d1c_hp = d1c.hp
+	# Bruce kneels AND timeout fires immediately on the same tick!
+	bruce1c.kneeling = true
+	g1c._step_remaining = 0.0
+	if g1c._countdown_on_timeout.is_valid():
+		g1c._countdown_on_timeout.call()
+	for _f in 6: await host.process_frame
+	host.check(out1c == [1] and b1c.hp == b1c_hp and bruce1c.hp == 3 and d1c.hp == d1c_hp - 2,
+		"I05h-R1 timeout re-validates eligibility: kneeling Bruce never receives marks, timeout passes to D")
+	br1c.queue_free()
+	await fixture.dispose(host, g1c)
+
+	# 1D. Tony initial pass prompt open with [Bruce, D]: Bruce activates Kneel via LanGameBridge ->
+	# Tony's initial pass prompt refreshes without Bruce!
+	var g1d = fixture.fixture(host, 0)
+	var tony1d: Player = g1d.players[0]
+	var bruce1d: Player = g1d.players[1]
+	var d1d: Player = g1d.players[2]
+	_set_tony(tony1d)
+	_make_bruce_kneelable(bruce1d)
+	bruce1d.playing_basketball = true
+	d1d.playing_basketball = true
+	g1d.players[3].philipp_sealed = true
+	g1d.players[4].philipp_sealed = true
+	var br1d = LanGameBridge.new()
+	host.root.add_child(br1d)
+	br1d.game = g1d
+	var out1d: Array = []
+	_launch_match(g1d, tony1d, out1d)
+	await host.process_frame
+	var d1d_hp = d1d.hp
+	host.check(await _trigger_bruce_kneel_via_bridge(host, br1d, controls, 1) and bruce1d.kneeling,
+		"I05h-R1 Bruce activates Kneel during Tony's initial pass prompt")
+	var tony_after = br1d.snapshot(0).controls.map(func(c): return c.text)
+	host.check(not tony_after.has(bruce1d.player_name) and tony_after.has(d1d.player_name),
+		"I05h-R1 kneeling Bruce is removed from Tony's refreshed initial pass target list")
+	br1d.submit(0, controls.token(br1d, 0, d1d.player_name))
+	await host.process_frame
+	br1d.submit(0, controls.token(br1d, 0, "确认交球"))
+	for _f in 6: await host.process_frame
+	host.check(out1d == [1] and bruce1d.hp == 3 and d1d.hp == d1d_hp - 3,
+		"I05h-R1 Tony passes 2 marks to D only (3 dmg to D), kneeling Bruce receives 0 passed marks")
+	br1d.queue_free()
+	await fixture.dispose(host, g1d)
+
+	# 2. Sole-participant Peter opt-out (2-player game, NO _peter_ignore_override, real LanGameBridge prompt!).
+	var saved = [GameManager.selected_players, GameManager.selected_mode, GameManager.selected_general, GameManager.random_general, GameManager.random_identity]
+	GameManager.selected_players = 2
+	GameManager.selected_mode = GameModes.FREE_FOR_ALL
+	GameManager.selected_general = "稻草人"
+	GameManager.random_general = false
+	GameManager.random_identity = false
+	var g2 = load("res://Scenes/Game.tscn").instantiate()
+	g2.auto_start = false
+	host.root.add_child(g2)
+	g2.start_game()
+	g2._halt_countdown()
+	g2.lan_enabled = true
+	g2._sacrifice_actor_override = func(_p, _t, _a): return false
+	var tony2: Player = g2.players[0]
+	var peter2: Player = g2.players[1]
+	_set_tony(tony2)
+	peter2.general_name = "彼得·伊茨·朗·欧弗·约尔·欧耳·麦·彼茨尼兹"
+	peter2.max_hp = 3
+	peter2.hp = 3
+	peter2.capture_game_start_state()
+	peter2.gain_basketball_marks(2, true)
+	g2.turn_manager.current_player_idx = 0
+	g2.turn_manager.play_actor_idx = 0
+	g2.turn_manager.current_phase = TurnManager.Phase.PLAY
+	host.check(g2._basketball_match_participants(tony2) == [peter2] and g2._can_use_basketball_match(tony2),
+		"I05h-R2 Tony can start Basketball Match when Peter is the sole other participant")
+	var br2 = LanGameBridge.new()
+	host.root.add_child(br2)
+	br2.game = g2
+	var out2: Array = []
+	_launch_match(g2, tony2, out2)
+	await host.process_frame
+	var ignore_tok = controls.token(br2, 1, "免除此效果")
+	host.check(not ignore_tok.is_empty() and br2.submit(1, ignore_tok),
+		"I05h-R2 sole-participant Peter receives real GuanWoPiShi opt-out prompt and confirms exit (Q6b)")
+	for _f in 6: await host.process_frame
+	host.check(out2 == [1] and peter2.hp == 3 and peter2.basketball_marks == 2 and peter2.playing_basketball
+		and tony2.basketball_marks == 2 and tony2.playing_basketball
+		and tony2.tony_match_round == g2.turn_manager.rounds.round_id,
+		"I05h-R2 sole-participant Peter opt-out skips opening +1/passing/clearing/damage while Tony keeps +2 marks")
+	br2.queue_free()
+	g2._game_over = true
+	g2.queue_free()
+	for _f in 3: await host.process_frame
+	GameManager.selected_players = saved[0]; GameManager.selected_mode = saved[1]
+	GameManager.selected_general = saved[2]; GameManager.random_general = saved[3]; GameManager.random_identity = saved[4]
