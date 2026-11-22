@@ -29,14 +29,17 @@ var philipp_lantern_enabled := false
 # External status survives a general-card reset. The room owns its expiry.
 var philipp_sealed := false
 
+func has_general_skill(expected_general: String) -> bool:
+	return not philipp_sealed and general_name == expected_general
+
 func has_philipp_lantern() -> bool:
-	return philipp_lantern_enabled and general_name == "菲利普·霓虹" and not philipp_sealed
+	return philipp_lantern_enabled and has_general_skill("菲利普·霓虹")
 
 var philipp_english_enabled := false
 var philipp_english_round := -1
 
 func has_philipp_english() -> bool:
-	return philipp_english_enabled and general_name == "菲利普·霓虹" and not philipp_sealed
+	return philipp_english_enabled and has_general_skill("菲利普·霓虹")
 
 var philipp_han_enabled := false
 var philipp_han_marks := 0
@@ -44,7 +47,7 @@ var philipp_han_pending_marks := 0
 var philipp_han_paid_turn := -1
 
 func has_philipp_han() -> bool:
-	return philipp_han_enabled and general_name == "菲利普·霓虹" and not philipp_sealed
+	return philipp_han_enabled and has_general_skill("菲利普·霓虹")
 
 func philipp_han_healing(marks: int, in_play: bool) -> int:
 	@warning_ignore("integer_division")
@@ -56,10 +59,10 @@ var heinrich_meme_uses := 0
 var heinrich_meme_bonus_uses: Array[int] = []
 
 func has_heinrich_meme() -> bool:
-	return heinrich_meme_enabled and general_name == "海因里希·迷因"
+	return heinrich_meme_enabled and has_general_skill("海因里希·迷因")
 
 func has_heinrich_homophobia() -> bool:
-	return heinrich_homophobia_enabled and general_name == "海因里希·迷因"
+	return heinrich_homophobia_enabled and has_general_skill("海因里希·迷因")
 
 # I05e-2a: private server capability, not a restored general-card field.
 # Public opening and the actual Jiegui action/trigger are later gates.
@@ -84,10 +87,10 @@ var sally_first_dealt: Dictionary = {}
 var sally_first_taken := false
 
 func has_sally_lieqi() -> bool:
-	return sally_lieqi_enabled and general_name == "萨利·赛克斯" and not is_dead() and not unit_disappeared
+	return sally_lieqi_enabled and has_general_skill("萨利·赛克斯") and not is_dead() and not unit_disappeared
 
 func has_sally_woman() -> bool:
-	return sally_woman_enabled and general_name == "萨利·赛克斯" and not is_dead() and not unit_disappeared
+	return sally_woman_enabled and has_general_skill("萨利·赛克斯") and not is_dead() and not unit_disappeared
 
 func sally_source_bonus(target: Player) -> int:
 	var bonus = 0
@@ -105,7 +108,7 @@ func note_sally_damage_taken():
 	if has_sally_lieqi(): sally_first_taken = true
 
 func has_jiegui() -> bool:
-	return sally_jiegui_enabled and general_name == "萨利·赛克斯" \
+	return sally_jiegui_enabled and has_general_skill("萨利·赛克斯") \
 		and not is_dead() and not unit_disappeared
 
 # Effect qualification only: never synthesize an equipment instance, name claim,
@@ -146,7 +149,7 @@ func reclaim_good_deeds_from(target: Player, protect_target_hp: bool = false) ->
 	return amount
 
 func has_wanci() -> bool:
-	return simba_wanci_enabled and general_name == "辛巴·古德曼" and not is_dead()
+	return simba_wanci_enabled and has_general_skill("辛巴·古德曼") and not is_dead()
 
 func blocks_delayed_trick(sub: int) -> bool:
 	return has_wanci() and sub in [CardData.CardSubType.LIGHTNING, CardData.CardSubType.INDULGENCE,
@@ -395,16 +398,16 @@ func restore_game_start_state():
 # 当前手牌上限（弃牌阶段用）：体力及现行技能/装备加成。
 func hand_limit() -> int:
 	var bonus = 0 if philipp_sealed else hand_limit_bonus
-	if simba_lord_skill_enabled and general_name == "辛巴·古德曼" and has_lord_skill_authority():
+	if simba_lord_skill_enabled and has_general_skill("辛巴·古德曼") and has_lord_skill_authority():
 		bonus += 2
 	# 【圣光白衣】：你的手牌上限+2（锁定被动，装备即生效，失去/替换自动恢复）
 	if effective_armor() == CardData.CardSubType.SHENGGUANG_BAIYI:
 		bonus += 2
 	# 【下跪】状态（布鲁斯·萨维奇）：固定手牌上限 5（【无谋】失效）
-	if general_name == "布鲁斯·萨维奇" and kneeling:
+	if has_general_skill("布鲁斯·萨维奇") and kneeling:
 		return 5
 	# 【无谋】锁定技（布鲁斯·萨维奇）：体力值小于体力上限时，手牌上限为 0
-	if general_name == "布鲁斯·萨维奇" and hp < max_hp:
+	if has_general_skill("布鲁斯·萨维奇") and hp < max_hp:
 		return 0
 	return hp + bonus
 

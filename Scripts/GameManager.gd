@@ -1252,12 +1252,12 @@ func _do_start_pending(pid: int, generation: int):
 	if not current.call(): return
 	# 【神速】（比尔·盖伊）：回合开始阶段二选一（跳过判定+视为出杀 / 跳出牌弃牌+摸牌减益）
 	# （武将牌反面跳过整回合时不询问）
-	if p.general_name == "比尔·盖伊" and p.is_alive() and not turn_manager.skip_full_turn:
+	if p.has_general_skill("比尔·盖伊") and p.is_alive() and not turn_manager.skip_full_turn:
 		if await _maybe_shensu(p) == CHOICE_INVALID: return
 	if not current.call(): return
 	# 【烂忠厚】（麦克斯·欧尼斯特）：回合开始阶段可摸一张牌并选择跳过自己的一个阶段
 	# （武将牌反面跳过整回合时不询问）
-	if p.general_name == "麦克斯·欧尼斯特" and p.is_alive() and not turn_manager.skip_full_turn:
+	if p.has_general_skill("麦克斯·欧尼斯特") and p.is_alive() and not turn_manager.skip_full_turn:
 		var granted = await _maybe_meiyong(p)
 		if granted == CHOICE_INVALID: return
 		# 仅正常完成的赠送允许接受暂停START后的新上下文；失效不刷新授权。
@@ -1485,7 +1485,7 @@ func _do_draw(pid: int):
 # 获赠摸牌同样执行目标自己的锁定技/已有减益，但不消费源角色的兵粮状态。
 func _draw_phase_cards(p: Player, apply_supply: bool = true) -> bool:
 	if _game_over: return false
-	if p.general_name == "克里斯·西弗":
+	if p.has_general_skill("克里斯·西弗"):
 		var medicine = await _maybe_steal_medicine(p)
 		if medicine == CHOICE_INVALID: return false
 		if medicine == 1:
@@ -1495,14 +1495,14 @@ func _draw_phase_cards(p: Player, apply_supply: bool = true) -> bool:
 	var draw_count = fire_dragon_state.draw_count(dragon_id) if not dragon_id.is_empty() else 2
 	# 【丑态】仅改变摸牌阶段基数；兵粮等修改项继续在其后结算。
 	# 额外摸牌走_draw_blank_cards，不受这个阶段锁定技限制。
-	if p.general_name == "里奥·普利威尔" and p.is_alive():
+	if p.has_general_skill("里奥·普利威尔") and p.is_alive():
 		draw_count = 1
 		_public_result("%s 发动【丑态】：摸牌阶段基础摸一张" % p.player_name)
 	# 【英姿】（比尔·盖伊）锁定技：摸牌阶段多摸一张
-	if p.general_name == "比尔·盖伊" and p.is_alive():
+	if p.has_general_skill("比尔·盖伊") and p.is_alive():
 		draw_count += 1
 		_public_result("%s 发动【英姿】：摸牌阶段多摸一张" % p.player_name)
-	if _david_rules_enabled and p.general_name == "大卫·法米尔" and p.is_alive():
+	if _david_rules_enabled and p.has_general_skill("大卫·法米尔") and p.is_alive():
 		draw_count += p.farm_good_fields
 		if p.farm_good_fields > 0:
 			_public_result("%s 的【种田】：好田使摸牌阶段多摸%d张" % [p.player_name, p.farm_good_fields])
@@ -1547,7 +1547,7 @@ func _steal_medicine_pending(p: Player, lease: int) -> int:
 	var generation = _dying_lifecycle_generation
 	var valid = func():
 		return not _game_over and generation == _dying_lifecycle_generation and _has_character_body(p) and p.is_alive() \
-			and p.general_name == "克里斯·西弗" and not _is_kneeling(p) \
+			and p.has_general_skill("克里斯·西弗") and not _is_kneeling(p) \
 			and turn_manager.current_phase == TurnManager.Phase.DRAW \
 			and revision == turn_manager.get_context_revision() and _medicine_pending.get(p) == lease
 	if not valid.call(): return CHOICE_INVALID
@@ -1605,7 +1605,7 @@ func _steal_medicine_pending(p: Player, lease: int) -> int:
 		p.append_hand_card_silent(card)
 		_history_event("transfer", "%s 获得 %s 的1张手牌" % [p.player_name, target.player_name], p, [target], {"count": 1})
 		# Finish forced awakening before processing the next target/phase.
-		if target.general_name == "史蒂芬·彼特先斯" and target.hand_size() == 0 and not target.awoken:
+		if target.has_general_skill("史蒂芬·彼特先斯") and target.hand_size() == 0 and not target.awoken:
 			target.awoken = true
 			if await _do_awaken(target) == CHOICE_INVALID: return CHOICE_INVALID
 		if not valid.call(): return CHOICE_INVALID
@@ -1933,7 +1933,7 @@ func can_declare_trick(p: Player, sub: int, virtual_payment: bool = false) -> bo
 		return false
 	match sub:
 		CardData.CardSubType.DUEL:
-			return turn_manager.can_use("duel", 3 if p.general_name == "杰基·斯特朗" else 2)
+			return turn_manager.can_use("duel", 3 if p.has_general_skill("杰基·斯特朗") else 2)
 		CardData.CardSubType.SNATCH, CardData.CardSubType.DISMANTLE:
 			return turn_manager.can_use("steal")
 		CardData.CardSubType.BARBARIAN_INVASION, CardData.CardSubType.VOLLEY_OF_ARROWS:
@@ -1958,7 +1958,7 @@ func _ai_farming_upgrade_eligible(p: Player) -> bool:
 	# Conservative strategy: keep one good field, rather than converting every
 	# remaining hand. The shared skill entry still owns payment and legality.
 	return _david_rules_enabled and _can_use_play_skill(p) and players.has(p) \
-		and p.general_name == "大卫·法米尔" and p.farm_empty_fields > 0 \
+		and p.has_general_skill("大卫·法米尔") and p.farm_empty_fields > 0 \
 		and p.farm_good_fields == 0 and p.hand_size() >= 2 and not _play_skill_execution_busy()
 
 func _ai_sunny_targets(p: Player, skill: String) -> Array[Player]:
@@ -1974,7 +1974,7 @@ func _ai_sunny_targets(p: Player, skill: String) -> Array[Player]:
 		var first=options.pop_at(ai_driver.rng.randi_range(0,options.size()-1))
 		return [first,options[ai_driver.rng.randi_range(0,options.size()-1)]]
 	if skill != "paipian" or not _paipian_rules_enabled or not _can_use_play_skill(p) \
-			or p.general_name != "桑尼·斯派" or p.hand_size()<1: return options
+			or not p.has_general_skill("桑尼·斯派") or p.hand_size()<1: return options
 	for target in _character_targets(p):
 		if _paipian_target_valid(p,target): options.append(target)
 	options.sort_custom(func(a,b): return a.max_hp-a.hp > b.max_hp-b.hp)
@@ -2414,7 +2414,7 @@ func _clear_tuanfei_round(_number: int, ledger: RoundLedger, generation: int):
 
 func _tuanfei_enabled(p: Player) -> bool:
 	return is_instance_valid(p) and players.has(p) and not p.is_dead() \
-		and p.simba_tuanfei_enabled and p.general_name == "辛巴·古德曼" and not _is_kneeling(p)
+		and p.simba_tuanfei_enabled and p.has_general_skill("辛巴·古德曼") and not _is_kneeling(p)
 
 func _record_tuanfei_draw(drawer: Player, count: int, context: ExtraDrawBatch.Context):
 	if _game_over or count <= 0 or context != ExtraDrawBatch.Context.EXTRA or not _has_character_body(drawer) \
@@ -2495,7 +2495,7 @@ func _resolve_corruption_batch(batch: ExtraDrawBatch) -> int:
 	batch.reaction_started=true
 	var actor: Player
 	for p in players:
-		if p.general_name=="桑尼·斯派" and p.is_alive() and not _is_kneeling(p) and _corruption_target_allowed(p,batch):
+		if p.has_general_skill("桑尼·斯派") and p.is_alive() and not _is_kneeling(p) and _corruption_target_allowed(p,batch):
 			actor=p
 			break # Non-placeholder generals cannot be duplicated.
 	if actor==null: return 0
@@ -2506,7 +2506,7 @@ func _resolve_corruption_batch(batch: ExtraDrawBatch) -> int:
 	var space=terrain_markers()
 	var valid=func(): return _corruption_rules_enabled and not _game_over and generation==_dying_lifecycle_generation \
 		and revision==turn_manager.get_context_revision() and registry==unit_registry.generation() and space==terrain_markers() \
-		and actor.general_name=="桑尼·斯派" and actor.awakening_revision==general_revision and actor.is_alive() \
+		and actor.has_general_skill("桑尼·斯派") and actor.awakening_revision==general_revision and actor.is_alive() \
 		and not _is_kneeling(actor) and _corruption_target_allowed(actor,batch) and batch.valid()
 	var input_before=_input_seat
 	var result=await _run_corruption_batch(actor,batch,valid)
@@ -2603,21 +2603,21 @@ func _get_strike_targets(attacker: Player) -> Array[Player]:
 
 # 【裸奔】锁定技（凯文·罗本）：装备区没有任何装备时，不能成为【杀】的目标
 func _is_bare_running(p: Player) -> bool:
-	return p.general_name == "凯文·罗本" and p.equipment.is_empty()
+	return p.has_general_skill("凯文·罗本") and p.equipment.is_empty()
 
 # 【下跪】状态判定（布鲁斯·萨维奇限定技）
 func _is_kneeling(p: Player) -> bool:
-	return p.general_name == "布鲁斯·萨维奇" and p.kneeling
+	return p.has_general_skill("布鲁斯·萨维奇") and p.kneeling
 
 # 【暴怒】锁定技（布鲁斯·萨维奇）：已损失体力值 = 体力上限 - 当前体力
 func _rage_bonus(p: Player) -> int:
-	if p.general_name != "布鲁斯·萨维奇":
+	if not p.has_general_skill("布鲁斯·萨维奇"):
 		return 0
 	return maxi(p.max_hp - p.hp, 0)
 
 # 【下跪】发动条件：回合外 + 没有手牌 + 已经受伤（且未下跪、限定技未使用）
 func _kneel_conditions_met(p: Player) -> bool:
-	if p.general_name != "布鲁斯·萨维奇":
+	if not p.has_general_skill("布鲁斯·萨维奇"):
 		return false
 	if p.kneeling or p.kneel_used:
 		return false
@@ -2676,7 +2676,7 @@ func _spawn_mountain_sequence(owner: Player, sequence: Array, authorized: Callab
 	return created
 
 func _maybe_rebuild_mountains(owner: Player, allowed: Callable) -> int:
-	if not _mountain_rules_enabled or not players.has(owner) or owner.general_name != "吉姆·芒顿" or owner.jim_rebuild_pending <= 0: return 0
+	if not _mountain_rules_enabled or not players.has(owner) or not owner.has_general_skill("吉姆·芒顿") or owner.jim_rebuild_pending <= 0: return 0
 	if not _jim_rebuild_pending.is_empty(): return CHOICE_INVALID
 	# Q22: flipped/skipped turns retain the resource until a normal START.
 	# Standalone PLAY/JUDGE/DRAW never become a turn-start trigger.
@@ -2700,7 +2700,7 @@ func _maybe_rebuild_mountains(owner: Player, allowed: Callable) -> int:
 	var authorized = func():
 		return not _game_over and generation == _dying_lifecycle_generation and registry_generation == unit_registry.generation() \
 			and revision == turn_manager.get_context_revision() and is_same(_jim_rebuild_pending,lease) and allowed.call() \
-			and players.has(owner) and owner.is_alive() and owner.general_name == "吉姆·芒顿" \
+			and players.has(owner) and owner.is_alive() and owner.has_general_skill("吉姆·芒顿") \
 			and owner.awakening_revision == general and owner.jim_rebuild_pending == stock
 	var valid = func(): return authorized.call() and space == mountain_space.markers() and live == _mountain_live_seats()
 	var selected: int
@@ -2741,7 +2741,7 @@ func _initial_mountain_default(owner: Player, options: Array) -> int:
 		[owner.seat_index,circle[(index+1)%circle.size()].seat_index]])
 
 func _maybe_initial_mountains(owner: Player, allowed: Callable) -> int:
-	if not _mountain_rules_enabled or owner.general_name != "吉姆·芒顿" or owner.jim_mountains_started: return 0
+	if not _mountain_rules_enabled or not owner.has_general_skill("吉姆·芒顿") or owner.jim_mountains_started: return 0
 	if not _jim_opening_pending.is_empty(): return CHOICE_INVALID
 	if turn_manager.current_phase != TurnManager.Phase.START or turn_manager.skip_full_turn or _phase_actor(turn_manager.current_player_idx) != owner: return CHOICE_INVALID
 	if not allowed.call() or not players.has(owner) or not owner.is_alive() or not _ensure_mountain_space(): return CHOICE_INVALID
@@ -2761,7 +2761,7 @@ func _maybe_initial_mountains(owner: Player, allowed: Callable) -> int:
 	var authorized = func():
 		return not _game_over and generation == _dying_lifecycle_generation and registry_generation == unit_registry.generation() \
 			and revision == turn_manager.get_context_revision() and is_same(_jim_opening_pending,lease) \
-			and allowed.call() and players.has(owner) and owner.is_alive() and owner.general_name == "吉姆·芒顿" \
+			and allowed.call() and players.has(owner) and owner.is_alive() and owner.has_general_skill("吉姆·芒顿") \
 			and owner.awakening_revision == general_revision \
 			and not owner.jim_mountains_started
 	var valid = func(): return authorized.call() and space == mountain_space.markers() and live == _mountain_live_seats()
@@ -2968,7 +2968,7 @@ func _offer_spatial_timeweave(nominee: int, boundary: Variant, passage_valid: Ca
 	var result = {"seat":nominee,"accept":false,"defer":false}
 	var ledger = turn_manager.rounds
 	var candidates: Array = _timeweave_candidates_override.call() if _timeweave_candidates_override.is_valid() else \
-		players.filter(func(p): return p.general_name == "桑尼·泰姆" and GeneralData.get_implementation_status(p.general_name) == "prototype")
+		players.filter(func(p): return p.has_general_skill("桑尼·泰姆") and GeneralData.get_implementation_status(p.general_name) == "prototype")
 	for actor in candidates:
 		if not _has_character_body(actor) or not actor.is_alive() or not ledger.pending_seats().has(actor.seat_index): continue
 		if not _timeweave_boundary_reaches(actor,boundary): continue
@@ -3020,7 +3020,7 @@ func _choose_ordinary_actor_without_terrain(nominee: int) -> int:
 	else:
 		# I05 opens the complete general; metadata-only random assignments cannot
 		# silently acquire one of its unimplemented skills in I01.
-		candidates = players.filter(func(p): return p.general_name == "桑尼·泰姆" and GeneralData.get_implementation_status(p.general_name) == "prototype")
+		candidates = players.filter(func(p): return p.has_general_skill("桑尼·泰姆") and GeneralData.get_implementation_status(p.general_name) == "prototype")
 	for actor in candidates:
 		if not _has_character_body(actor) or not actor.is_alive() or not ledger.pending_seats().has(actor.seat_index): continue
 		if ledger.pending_seats().size() == 1: return actor.seat_index
@@ -3066,7 +3066,7 @@ func _get_all_alive_targets(attacker: Player) -> Array[Player]:
 # 【决斗】目标查询：距离 2 内（含马修正；无距离限制规则已作废，2026-08-24 朋友规则修订）
 # 【霸王】（杰基·斯特朗）：你的【决斗】无距离限制 → 返回全部存活目标
 func _get_duel_targets(attacker: Player) -> Array[Player]:
-	if attacker.general_name == "杰基·斯特朗":
+	if attacker.has_general_skill("杰基·斯特朗"):
 		return _get_all_alive_targets(attacker)
 	var targets: Array[Player] = []
 	for p in _character_targets(attacker):
@@ -3605,7 +3605,7 @@ func _before_heinrich_card_effect(action: CardActionEvent, effective: CardData.C
 func _apply_farming_card_action(p: Player, event: CardActionEvent) -> void:
 	# Q1: committed, before responses, rather than Leo's completion boundary.
 	# This hook is invoked once by _record_card_action, never by completion/replay.
-	if not _david_rules_enabled or p.general_name != "大卫·法米尔" or p.is_dead() or not _has_character_body(p): return
+	if not _david_rules_enabled or not p.has_general_skill("大卫·法米尔") or p.is_dead() or not _has_character_body(p): return
 	if event.actor_body != p or typeof(event.actor_key) != TYPE_INT or typeof(event.turn_owner_key) != TYPE_INT: return
 	if event.actor_key != p.seat_index or event.actor_key != event.turn_owner_key: return
 	if not event.from_hand or event.is_virtual: return
@@ -3663,7 +3663,7 @@ func _abandon_card_actions(events: Array):
 			_history_event("invalidated", "已支付的用牌结算中断（上下文失效）", null, [], {"action": event.id})
 
 func _apply_prep_card_action(p: Player, event: CardActionEvent):
-	if p.general_name != "里奥·普利威尔" or p.is_dead() or not _has_character_body(p): return
+	if not p.has_general_skill("里奥·普利威尔") or p.is_dead() or not _has_character_body(p): return
 	if typeof(event.actor_key) != TYPE_INT or typeof(event.turn_owner_key) != TYPE_INT: return
 	if event.actor_key != p.seat_index or event.actor_key != event.turn_owner_key: return
 	if not event.from_hand or event.is_virtual: return
@@ -4144,7 +4144,7 @@ func play_card(sub: CardData.CardSubType):
 			CardData.CardSubType.FIRE_STRIKE, CardData.CardSubType.THUNDER_STRIKE] and not can_declare_basic(p, sub):
 		_update_debug("当前不能使用【%s】：检查牌源、次数、体力及合法目标" % CardData.get_type_name(sub))
 		return
-	if (sub in TARGET_TRICKS or sub in GLOBAL_TRICKS or sub == CardData.CardSubType.LIGHTNING) and not can_declare_trick(p, sub, p.general_name == "安普提·斯丢皮得"):
+	if (sub in TARGET_TRICKS or sub in GLOBAL_TRICKS or sub == CardData.CardSubType.LIGHTNING) and not can_declare_trick(p, sub, p.has_general_skill("安普提·斯丢皮得")):
 		_update_debug("当前不能使用【%s】：检查牌源、次数与合法目标" % CardData.get_type_name(sub))
 		return
 	# 每张牌从干净状态开始（【是~啊~】激活标记：选锦囊时设置，消耗锦囊时消费；取消/中止路径由下次出牌重置）
@@ -4248,7 +4248,7 @@ func play_card(sub: CardData.CardSubType):
 
 		CardData.CardSubType.DUEL:
 			# 【霸王】（杰基·斯特朗）：每回合可以额外使用一张决斗（上限 2 → 3）
-			var duel_limit = 3 if p.general_name == "杰基·斯特朗" else 2
+			var duel_limit = 3 if p.has_general_skill("杰基·斯特朗") else 2
 			if not turn_manager.can_use("duel", duel_limit):
 				_update_debug("本回合已使用 %d 次【决斗】" % duel_limit)
 				return
@@ -5098,7 +5098,7 @@ func _resolve_paid_disarm(p: Player, actions: Array[CardActionEvent], revision: 
 # 固定单体接决斗/铁索/拆顺/借刀；群体分类另由声明范围判断。
 # 原实体/成立事件由调用者持有；此处只选择本次效果，不再付手牌。
 func _prep_single_duel_legal(attacker: Player, target: Player, quota_actor: Variant = -1) -> bool:
-	return turn_manager.can_use("duel", 3 if attacker.general_name == "杰基·斯特朗" else 2, quota_actor) \
+	return turn_manager.can_use("duel", 3 if attacker.has_general_skill("杰基·斯特朗") else 2, quota_actor) \
 		and get_trick_targets(attacker, CardData.CardSubType.DUEL).has(target)
 
 func _prep_fixed_candidates(attacker: Player, target: Player, current_sub: int, quota_actor: Variant = -1) -> Array:
@@ -5513,7 +5513,7 @@ func _maybe_prep_fixed_effect(attacker: Player, target: Player, original_sub: in
 		return CHOICE_INVALID
 	var leo: Player = null
 	for p in players:
-		if p.general_name == "里奥·普利威尔" and p.is_alive() and not _is_kneeling(p) and p.prep_tokens > 0:
+		if p.has_general_skill("里奥·普利威尔") and p.is_alive() and not _is_kneeling(p) and p.prep_tokens > 0:
 			leo = p
 			break
 	if leo == null:
@@ -5522,13 +5522,13 @@ func _maybe_prep_fixed_effect(attacker: Player, target: Player, original_sub: in
 		return generation == _dying_lifecycle_generation and allowed.call() \
 			and attacker.is_alive() and not _is_kneeling(attacker) \
 			and players.has(leo) and leo.is_alive() and not _is_kneeling(leo) \
-			and leo.general_name == "里奥·普利威尔" and leo.prep_tokens > 0
+			and leo.has_general_skill("里奥·普利威尔") and leo.prep_tokens > 0
 	var current_sub = original_sub
 	while true:
 		if generation != _dying_lifecycle_generation or not allowed.call():
 			return CHOICE_INVALID
 		if leo.prep_tokens <= 0 or not players.has(leo) or not leo.is_alive() \
-				or _is_kneeling(leo) or leo.general_name != "里奥·普利威尔":
+				or _is_kneeling(leo) or not leo.has_general_skill("里奥·普利威尔"):
 			return current_sub
 		var current_target = _prep_other_single(attacker, roster) if current_sub in GLOBAL_TRICKS else target
 		var candidates = _prep_effect_candidates(attacker, current_target, current_sub, group_origin and replacements.is_empty(), roster, quota_actor)
@@ -5669,7 +5669,7 @@ func _before_external_card_loss(source: Player, reason: String, losses: Array[Di
 
 func _wrestling_ready(owner: Player) -> bool:
 	return _david_rules_enabled and _wrestling_rules_enabled and _has_character_body(owner) \
-		and owner.is_alive() and owner.general_name == "大卫·法米尔" and not _is_kneeling(owner) \
+		and owner.is_alive() and owner.has_general_skill("大卫·法米尔") and not _is_kneeling(owner) \
 		and turn_manager.rounds != null and turn_manager.rounds.round_id > 0 \
 		and owner.wrestle_round != turn_manager.rounds.round_id
 
@@ -7039,7 +7039,7 @@ func _play_duel(attacker: Player, target: Player, ignore_distance: bool = false,
 	var response_revision = turn_manager.get_context_revision()
 	var boosted_duel = _sally_response_count(attacker) == 2
 	# 【决斗】距离限制 2（含马修正，兜底防直调）；【霸王】（杰基·斯特朗）你的决斗无距离限制
-	if not ignore_distance and attacker.general_name != "杰基·斯特朗" and attacker.attack_distance_to(target) > 2:
+	if not ignore_distance and not attacker.has_general_skill("杰基·斯特朗") and attacker.attack_distance_to(target) > 2:
 		_update_debug("%s 距离 %s 为 %d，超出决斗距离 2，无法发起【决斗】！" % [attacker.player_name, target.player_name, attacker.attack_distance_to(target)])
 		return
 	# 【战旗】：你不能成为【决斗】的目标（目标选择已拒绝，这里兜底防直调）
@@ -7065,9 +7065,9 @@ func _play_duel(attacker: Player, target: Player, ignore_distance: bool = false,
 
 	# 【霸王】（杰基·斯特朗）：与杰基进行决斗的其他角色总是先响应，且每次响应需依次打出两张【杀】
 	var jacqui: Player = null
-	if attacker.general_name == "杰基·斯特朗":
+	if attacker.has_general_skill("杰基·斯特朗"):
 		jacqui = attacker
-	elif target.general_name == "杰基·斯特朗":
+	elif target.has_general_skill("杰基·斯特朗"):
 		jacqui = target
 
 	var current: Player
@@ -7478,7 +7478,7 @@ func _nullification_response_order(scope: Dictionary) -> Array[Player]:
 func _farming_nullification_choices(p: Player) -> Array[String]:
 	var choices: Array[String] = []
 	if not _david_rules_enabled or not is_instance_valid(p) or not _has_character_body(p) \
-			or not p.is_alive() or _is_kneeling(p) or p.general_name != "大卫·法米尔": return choices
+			or not p.is_alive() or _is_kneeling(p) or not p.has_general_skill("大卫·法米尔"): return choices
 	if p.farm_empty_fields > 0: choices.append("field_empty")
 	if p.farm_good_fields > 0: choices.append("field_good")
 	return choices
@@ -8222,7 +8222,7 @@ func _try_kaiwen_ping(victim: Player, source: Player, amount: int, is_receive: b
 		return 0
 	if _is_mountain_body(kaiwen) or _is_mountain_body(opponent):
 		return 0 # I04-Q14: not eligible, not an invalidated paid action.
-	if kaiwen.general_name != "凯文·罗本":
+	if not kaiwen.has_general_skill("凯文·罗本"):
 		return 0
 	if not kaiwen.is_alive() or not opponent.is_alive():
 		return 0
@@ -8231,7 +8231,7 @@ func _try_kaiwen_ping(victim: Player, source: Player, amount: int, is_receive: b
 	var valid = func():
 		return not _game_over and generation == _dying_lifecycle_generation and revision == turn_manager.get_context_revision() \
 			and players.has(kaiwen) and _has_character_body(opponent) \
-			and kaiwen.is_alive() and opponent.is_alive() and kaiwen.general_name == "凯文·罗本"
+			and kaiwen.is_alive() and opponent.is_alive() and kaiwen.has_general_skill("凯文·罗本")
 	for i in amount:
 		if not valid.call():
 			return CHOICE_INVALID
@@ -8738,7 +8738,7 @@ func _ask_yes_ah(p: Player, card_name: String, has_hand: bool, preserve_invalid:
 	# 明确点击了已确定牌时必须使用该原牌，不能改以技能虚拟使用并把原牌留在手中。
 	if _pending_determined_card != null:
 		return "card"
-	if p.general_name != "安普提·斯丢皮得" or not p.is_alive():
+	if not p.has_general_skill("安普提·斯丢皮得") or not p.is_alive():
 		return "card" if has_hand else "cancel"
 	if _yes_ah_override.is_valid():
 		return _yes_ah_override.call()
@@ -8945,7 +8945,7 @@ func _do_sao_hide(p: Player, replace: bool) -> void:
 
 # 明置：选择具体装备（未被装备过的武器/防具；马全部可选）
 func _do_sao_reveal(p: Player) -> int:
-	if not p.has_hidden_equip():
+	if p.philipp_sealed or not p.has_hidden_equip():
 		return 0
 	var reveal_context = turn_manager.get_context_revision()
 	var generation = _dying_lifecycle_generation
@@ -8960,7 +8960,7 @@ func _do_sao_reveal(p: Player) -> int:
 		hidden_sources.append(p.get_hidden_equipment_card(slot))
 	var valid = func():
 		return not _game_over and generation == _dying_lifecycle_generation \
-			and reveal_context == turn_manager.get_context_revision() and _has_character_body(p) and p.is_alive() \
+			and reveal_context == turn_manager.get_context_revision() and _has_character_body(p) and p.is_alive() and not p.philipp_sealed \
 			and hidden_slots.all(func(slot): return p.get_hidden_equipment_card(slot) == hidden_sources[hidden_slots.find(slot)])
 	var reveal_slot = hidden_slots[0]
 	var selected_index: int = 0
@@ -9070,13 +9070,13 @@ func _try_sao_preempt(equipper: Player, sub: CardData.CardSubType, type_key: Str
 	if not action_valid.call():
 		return true
 	for owner in players:
-		if owner == equipper or owner.general_name != "安普提·斯丢皮得" or not owner.is_alive():
+		if owner == equipper or owner.general_name != "安普提·斯丢皮得" or not owner.is_alive() or owner.philipp_sealed:
 			continue
 		var original = owner.get_hidden_equipment_card(type_key)
 		if original == null or not _hidden_declaration_options(original).has(sub):
 			continue
 		var owner_valid = func():
-			return players.has(owner) and owner.is_alive() and owner.general_name == "安普提·斯丢皮得" \
+			return players.has(owner) and owner.is_alive() and not owner.philipp_sealed and owner.general_name == "安普提·斯丢皮得" \
 				and owner.get_hidden_equipment_card(type_key) == original \
 				and not equipment_pool.is_claimed(sub) and _hidden_declaration_options(original).has(sub)
 		var choice_valid = func(): return action_valid.call() and owner_valid.call()
@@ -9118,7 +9118,7 @@ func _maybe_ask_reveal() -> int:
 			if candidate.general_name == "安普提·斯丢皮得":
 				owner = candidate
 				break
-	if owner.general_name != "安普提·斯丢皮得" or not owner.is_alive():
+	if owner.general_name != "安普提·斯丢皮得" or not owner.is_alive() or owner.philipp_sealed:
 		return 0
 	if not owner.has_hidden_equip():
 		return 0
@@ -9133,7 +9133,7 @@ func _maybe_ask_reveal() -> int:
 	var valid = func():
 		return not _game_over and players.has(owner) and owner.is_alive() \
 			and lifecycle_generation == _dying_lifecycle_generation \
-			and owner.general_name == "安普提·斯丢皮得" and generation == _sao_opportunity_generation \
+			and not owner.philipp_sealed and owner.general_name == "安普提·斯丢皮得" and generation == _sao_opportunity_generation \
 			and revision == turn_manager.get_context_revision() \
 			and originals.keys().all(func(slot): return owner.get_hidden_equipment_card(slot) == originals[slot])
 	var accepted = 0
@@ -9384,7 +9384,7 @@ func _try_zhuangsha(dying: Player) -> int:
 
 # 觉醒技判定：是否禁用了对应效果（kind: 1=杀目标 2=决斗目标 3=南蛮万箭目标）
 func _awake_blocks(p: Player, kind: int) -> bool:
-	return p.general_name == "史蒂芬·彼特先斯" and p.awoken and p.awake_choice == kind
+	return p.has_general_skill("史蒂芬·彼特先斯") and p.awoken and p.awake_choice == kind
 
 # 觉醒触发检查：手牌为 0 且未觉醒 → 立即觉醒（觉醒技；由 _sync_all_ui 与 hand_updated 驱动）
 func _check_awaken_trigger():
@@ -9398,7 +9398,7 @@ var _awaken_in_progress: Dictionary = {}
 # Resolve mandatory awakening caused by a committed hand payment before its
 # response/equipment parent advances. UI/deferred checks are only a fallback.
 func _await_hand_awakening(p: Player) -> int:
-	if not is_instance_valid(p) or p.general_name != "史蒂芬·彼特先斯": return 0
+	if not is_instance_valid(p) or not p.has_general_skill("史蒂芬·彼特先斯"): return 0
 	if _game_over or not _has_character_body(p) or p.is_dead(): return CHOICE_INVALID
 	if not p.awoken:
 		if p.hand_size() > 0: return 0
@@ -9410,7 +9410,7 @@ func _await_hand_awakening(p: Player) -> int:
 	var context = turn_manager.get_context_revision()
 	var valid = func(): return not _game_over and lifecycle == _dying_lifecycle_generation \
 		and context == turn_manager.get_context_revision() and is_instance_valid(p) \
-		and _has_character_body(p) and not p.is_dead() and p.general_name == "史蒂芬·彼特先斯" \
+		and _has_character_body(p) and not p.is_dead() and p.has_general_skill("史蒂芬·彼特先斯") \
 		and generation == p.awakening_revision
 	if await _do_awaken(p, generation, lifecycle) == CHOICE_INVALID: return CHOICE_INVALID
 	# Public legacy callers of _do_awaken may return immediately for an active
@@ -9423,7 +9423,7 @@ func _await_hand_awakening(p: Player) -> int:
 
 
 func _check_player_awaken(p: Player):
-	if _game_over or not _has_character_body(p) or p.is_dead() or p.general_name != "史蒂芬·彼特先斯":
+	if _game_over or not _has_character_body(p) or p.is_dead() or not p.has_general_skill("史蒂芬·彼特先斯"):
 		return
 	if p.awoken:
 		if p.awake_choice != 0 or not p.awaken_effects_applied:
@@ -9528,7 +9528,7 @@ func _show_awaken_pick(allowed: Callable = Callable()) -> int:
 enum PaixiongOutcome { NOT_USED, PAID, PREVENTED, INVALIDATED }
 
 func _try_paixiong_block(victim: Player, source: Player) -> PaixiongOutcome:
-	if victim.general_name != "史蒂芬·彼特先斯" or not victim.is_alive():
+	if not victim.has_general_skill("史蒂芬·彼特先斯") or not victim.is_alive():
 		return PaixiongOutcome.NOT_USED
 	if source == null:
 		# 无伤害来源（闪电/火烧连营）：没有来源可弃牌 → 不能发动
@@ -9539,7 +9539,7 @@ func _try_paixiong_block(victim: Player, source: Player) -> PaixiongOutcome:
 	var action_revision = turn_manager.get_context_revision()
 	var valid = func():
 		return not _game_over and action_revision == turn_manager.get_context_revision() \
-			and _has_character_body(victim) and victim.is_alive() and victim.general_name == "史蒂芬·彼特先斯" \
+			and _has_character_body(victim) and victim.is_alive() and victim.has_general_skill("史蒂芬·彼特先斯") \
 			and _has_character_body(source) and source.is_alive()
 	var use = 0
 	if _paixiong_override.is_valid():
@@ -10425,14 +10425,14 @@ func _execute_zhuangbi_pending(targets: Array[Player], owner: int) -> void:
 		_update_debug("【装逼】本出牌阶段不能再次发动")
 		return
 	var p = _local_player()
-	if p.general_name != "史蒂芬·彼特先斯" or not p.is_alive():
+	if not p.has_general_skill("史蒂芬·彼特先斯") or not p.is_alive():
 		return
 	var revision = turn_manager.get_context_revision()
 	var selection = _play_skill_selection_generation
 	var action_valid = func():
 		return _zhuangbi_execution_owner == owner and _zhuangbi_execution_generation == owner \
 			and selection == _play_skill_selection_generation \
-			and _has_character_body(p) and p.general_name == "史蒂芬·彼特先斯" \
+			and _has_character_body(p) and p.has_general_skill("史蒂芬·彼特先斯") \
 			and _paid_skill_rps_valid(p, null, revision)
 	var target_valid = func(t):
 		return action_valid.call() and _has_character_body(t) and t != p and _paid_skill_rps_valid(p, t, revision)
@@ -10537,7 +10537,7 @@ func _execute_zhuangbi_pending(targets: Array[Player], owner: int) -> void:
 	# E03-R02-Q1已答：包括各半成功，均保留成功后再次发动的既有窗口。
 	var can_repeat = func():
 		return action_valid.call() and _has_character_body(p) \
-			and p.general_name == "史蒂芬·彼特先斯" and not _zhuangbi_blocked_this_phase
+			and p.has_general_skill("史蒂芬·彼特先斯") and not _zhuangbi_blocked_this_phase
 	if can_repeat.call():
 		var again = 0
 		if _zhuangbi_again_override.is_valid():
@@ -10645,7 +10645,7 @@ func _execute_campus_dominator(p: Player, target: Player) -> void:
 func _execute_campus_pending(p: Player, target: Player, owner: int) -> void:
 	if not _can_use_play_skill(p):
 		return
-	if p.general_name != "杰基·斯特朗" or not p.is_alive():
+	if not p.has_general_skill("杰基·斯特朗") or not p.is_alive():
 		return
 	var revision = turn_manager.get_context_revision()
 	var selection = _play_skill_selection_generation
@@ -10653,7 +10653,7 @@ func _execute_campus_pending(p: Player, target: Player, owner: int) -> void:
 		return _campus_execution_owner == owner and _campus_execution_generation == owner \
 			and selection == _play_skill_selection_generation \
 			and _has_character_body(p) and _has_character_body(target) and target != p \
-			and p.general_name == "杰基·斯特朗" and _paid_skill_rps_valid(p, target, revision)
+			and p.has_general_skill("杰基·斯特朗") and _paid_skill_rps_valid(p, target, revision)
 	if not valid.call():
 		return
 	if not target.is_alive() or target.hand_size() <= 0:
@@ -10708,7 +10708,7 @@ func _maybe_shensu(p: Player) -> int:
 func _maybe_shensu_pending(p: Player, owner: int) -> int:
 	var revision = turn_manager.get_context_revision()
 	var valid = func():
-		return not _game_over and _has_character_body(p) and p.is_alive() and p.general_name == "比尔·盖伊" \
+		return not _game_over and _has_character_body(p) and p.is_alive() and p.has_general_skill("比尔·盖伊") \
 			and _shensu_execution_owner == owner and _shensu_execution_generation == owner \
 			and revision == turn_manager.get_context_revision() and turn_manager.current_player_idx == p.seat_index \
 			and turn_manager.current_phase == TurnManager.Phase.START and not turn_manager.skip_full_turn
@@ -10848,7 +10848,7 @@ func _on_shensu_target_click(target: Player):
 
 # 神速杀：视为使用普通【杀】（无距离限制）；不耗手牌、不占杀次数；酒/武器/防具正常结算
 func _execute_shensu_strike(p: Player, target: Player) -> void:
-	if p.general_name != "比尔·盖伊" or not p.is_alive() or not target.is_alive():
+	if not p.has_general_skill("比尔·盖伊") or not p.is_alive() or not target.is_alive():
 		return
 	if _awake_blocks(target, 1): return
 	var declared: Array[Player] = [target]
@@ -11066,7 +11066,7 @@ func _execute_paipian(p: Player, targets: Array[Player]) -> int:
 # I05d-6: optional reaction to one committed damage instance, before rescue.
 func _simba_emergency_enabled(owner: Player) -> bool:
 	return is_instance_valid(owner) and _has_character_body(owner) and not owner.is_dead() \
-		and owner.simba_emergency_enabled and owner.general_name == "辛巴·古德曼" and not _is_kneeling(owner)
+		and owner.simba_emergency_enabled and owner.has_general_skill("辛巴·古德曼") and not _is_kneeling(owner)
 
 func _emergency_target_allowed(owner: Player, target: Player) -> bool:
 	return is_instance_valid(target) and _has_character_body(target) and not target.is_dead() \
@@ -11121,7 +11121,7 @@ func _try_simba_emergency(target: Player, chain: EffectChain) -> int:
 # use one original countdown throughout target selection and confirmation.
 func _simba_deeds_enabled(p: Player) -> bool:
 	return is_instance_valid(p) and _has_character_body(p) and not p.is_dead() \
-		and p.simba_good_deeds_enabled and p.general_name == "辛巴·古德曼" and not _is_kneeling(p)
+		and p.simba_good_deeds_enabled and p.has_general_skill("辛巴·古德曼") and not _is_kneeling(p)
 
 func _good_deed_target_allowed(owner: Player, target: Player, reclaim: bool) -> bool:
 	if target == null or not _has_character_body(target) or target.is_dead() or _is_kneeling(target): return false
@@ -11305,7 +11305,7 @@ func _execute_gay(p: Player, target: Player) -> void:
 func _execute_gay_pending(p: Player, target: Player, owner: int) -> void:
 	if not _can_use_play_skill(p):
 		return
-	if p.general_name != "比尔·盖伊" or not p.is_alive() or not target.is_alive():
+	if not p.has_general_skill("比尔·盖伊") or not p.is_alive() or not target.is_alive():
 		return
 	if _gay_used:
 		return
@@ -11315,7 +11315,7 @@ func _execute_gay_pending(p: Player, target: Player, owner: int) -> void:
 		return _gay_execution_owner == owner and _gay_execution_generation == owner \
 			and selection == _play_skill_selection_generation \
 			and _can_use_play_skill(p) and revision == turn_manager.get_context_revision() \
-			and p.general_name == "比尔·盖伊" and _has_character_body(target) and target != p \
+			and p.has_general_skill("比尔·盖伊") and _has_character_body(target) and target != p \
 			and target.is_alive() and target.gender == p.gender and target.hp < target.max_hp \
 			and _gay_target_valid(p, target) and (not check_unused or not _gay_used)
 	if not valid.call():
@@ -11939,7 +11939,7 @@ func _maybe_meiyong(p: Player) -> int:
 func _maybe_meiyong_pending(p: Player, owner: int) -> int:
 	var revision = turn_manager.get_context_revision()
 	var valid = func():
-		return not _game_over and _has_character_body(p) and p.is_alive() and p.general_name == "麦克斯·欧尼斯特" \
+		return not _game_over and _has_character_body(p) and p.is_alive() and p.has_general_skill("麦克斯·欧尼斯特") \
 			and _meiyong_execution_owner == owner and _meiyong_execution_generation == owner \
 			and revision == turn_manager.get_context_revision() and turn_manager.current_player_idx == p.seat_index \
 			and turn_manager.current_phase == TurnManager.Phase.START and not turn_manager.skip_full_turn
@@ -13303,14 +13303,14 @@ func _check_dying(dying: Player) -> int:
 	if not valid.call(): return CHOICE_INVALID
 
 	# 桃/酒自救后仍处于濒死 → 阵亡效果·【装傻】（安普提·斯丢皮得，锁定技）：与所有存活玩家拼点，赢至少一半（向上取整）回复至 1 点体力
-	if dying.is_dying() and dying.general_name == "安普提·斯丢皮得":
+	if dying.is_dying() and dying.has_general_skill("安普提·斯丢皮得"):
 		if await _try_zhuangsha(dying) == CHOICE_INVALID: return CHOICE_INVALID
 		if not valid.call(): return CHOICE_INVALID
 		if dying.is_alive():
 			_sync_all_ui()
 
 	# 桃/酒自救/装傻后仍处于濒死 → 阵亡效果·【贤者的加护】（激活后）：即将死亡时可弃置所有牌，复原武将牌至游戏开始时的状态，摸四张牌
-	if dying.is_dying() and dying.get_armor() == CardData.CardSubType.SAGE_PROTECTION and dying.sage_activated:
+	if dying.is_dying() and dying.effective_armor() == CardData.CardSubType.SAGE_PROTECTION and dying.sage_activated:
 		var use_save = await _ask_sage_save(dying)
 		if use_save == CHOICE_INVALID or not valid.call(): return CHOICE_INVALID
 		if use_save == 1:
@@ -13760,7 +13760,7 @@ func _ask_sage_save(dying: Player) -> int:
 	var valid = func():
 		return not _game_over and generation == _dying_lifecycle_generation and _has_character_body(dying) \
 			and dying.is_dying() and dying.sage_activated and original != null \
-			and dying.get_armor() == CardData.CardSubType.SAGE_PROTECTION and dying.get_equipment_card("armor") == original \
+			and dying.effective_armor() == CardData.CardSubType.SAGE_PROTECTION and dying.get_equipment_card("armor") == original \
 			and turn_manager.get_context_revision() == revision and _dying_contexts.get(dying) == context \
 			and _sage_save_pending.get(dying) == owner
 	var result = await _ask_sage_save_pending(dying, valid)
@@ -13886,7 +13886,7 @@ func _peter_ignore_effect(target: Player, audience: Array[Player], effect: Strin
 # flag. Callers supply the legal set for this one effect/response category.
 func _peter_owner_allowed(owner: Player) -> bool:
 	return _peter_rules_enabled and is_instance_valid(owner) and players.has(owner) and owner.is_alive() \
-		and owner.general_name == "彼得·伊茨·朗·欧弗·约尔·欧耳·麦·彼茨尼兹"
+		and owner.has_general_skill("彼得·伊茨·朗·欧弗·约尔·欧耳·麦·彼茨尼兹")
 
 func _peter_selection_allowed(owner: Player, target: Player) -> bool:
 	return _has_character_body(target) and target.is_alive() and not _is_kneeling(target) \
@@ -13988,7 +13988,7 @@ func _choose_peter_peach_restriction(context: DyingContext, allowed: Callable) -
 	if not _peter_rules_enabled or context == null or context.cause != "damage" or context.effect_chain == null: return 0
 	var source = context.killer
 	if not is_instance_valid(source) or not players.has(source) or not source.is_alive() \
-		or source.general_name != "彼得·伊茨·朗·欧弗·约尔·欧耳·麦·彼茨尼兹" \
+		or not source.has_general_skill("彼得·伊茨·朗·欧弗·约尔·欧耳·麦·彼茨尼兹") \
 		or context.effect_chain.source_player != source: return 0
 	var victim = context.victim
 	var general_revision = source.awakening_revision
@@ -13999,7 +13999,7 @@ func _choose_peter_peach_restriction(context: DyingContext, allowed: Callable) -
 			and context.stage == DyingContext.Stage.RESCUE and victim.is_dying() \
 			and space == terrain_markers() and registry_generation == unit_registry.generation() \
 			and _has_character_body(source) and source.is_alive() and source.awakening_revision == general_revision \
-			and source.general_name == "彼得·伊茨·朗·欧弗·约尔·欧耳·麦·彼茨尼兹"
+			and source.has_general_skill("彼得·伊茨·朗·欧弗·约尔·欧耳·麦·彼茨尼兹")
 	var choice: int = 0
 	if _peter_peach_override.is_valid():
 		choice = await _peter_peach_override.call(source,victim,valid)
@@ -14018,7 +14018,7 @@ func _choose_peter_peach_restriction(context: DyingContext, allowed: Callable) -
 func _can_pay_farming_peach(p: Player) -> bool:
 	# Self-rescue is allowed while DYING; never reuse Nullification's ACTIVE gate.
 	return _david_rules_enabled and is_instance_valid(p) and _has_character_body(p) \
-		and not p.is_dead() and not _is_kneeling(p) and p.general_name == "大卫·法米尔" and p.farm_good_fields > 0
+		and not p.is_dead() and not _is_kneeling(p) and p.has_general_skill("大卫·法米尔") and p.farm_good_fields > 0
 
 func _choose_farming_peach_payment(p: Player) -> String:
 	if _play_skill_execution_busy(): return "invalidated"
@@ -14123,7 +14123,7 @@ func _rescue_options(rescuer: Player, dying: Player) -> Array[int]:
 		if sub == CardData.CardSubType.PEACH and _can_pay_farming_peach(rescuer):
 			options.append(RESCUE_FIELD_PEACH)
 	if _can_offer_philipp_han_rescue(rescuer): options.append(RESCUE_HAN)
-	if rescuer == dying and _egg_rescue_turns.get(dying) == rescuer and rescuer.general_name == "克里斯·西弗" \
+	if rescuer == dying and _egg_rescue_turns.get(dying) == rescuer and rescuer.has_general_skill("克里斯·西弗") \
 		and fire_dragon_state.can_heal(rescuer, rescuer, turn_manager.current_phase):
 		options.append(RESCUE_EGG)
 	return options
@@ -14510,7 +14510,7 @@ func _on_target_click(target: Player):
 	# 【决斗】距离限制 2（含马修正）：与杀的距离规则一致，只是上限为 2
 	var duel_in_range = _targeting_card_sub == CardData.CardSubType.DUEL and attacker.attack_distance_to(target) <= 2
 	# 【霸王】（杰基·斯特朗）：你的【决斗】无距离限制
-	var jacqui_duel_free = _targeting_card_sub == CardData.CardSubType.DUEL and attacker.general_name == "杰基·斯特朗"
+	var jacqui_duel_free = _targeting_card_sub == CardData.CardSubType.DUEL and attacker.has_general_skill("杰基·斯特朗")
 	if not no_distance_sub_types.has(_targeting_card_sub) and not qiling_bow and not duel_in_range and not jacqui_duel_free and not attacker.can_attack(target):
 		var dist = attacker.attack_distance_to(target)
 		if _targeting_card_sub == CardData.CardSubType.DUEL:
@@ -14674,7 +14674,7 @@ func _execute_kneel_pending(p: Player, owner: int) -> void:
 	var valid = func():
 		return _kneel_execution_owner == owner and _kneel_execution_generation == owner \
 			and not _game_over and _has_character_body(p) and players[p.seat_index] == p and not p.is_dead() \
-			and p.general_name == "布鲁斯·萨维奇" and revision == turn_manager.get_context_revision() \
+			and p.has_general_skill("布鲁斯·萨维奇") and revision == turn_manager.get_context_revision() \
 			and p.kneeling == original_kneeling and p.kneel_used == original_used \
 			and (original_kneeling or _kneel_conditions_met(p))
 
