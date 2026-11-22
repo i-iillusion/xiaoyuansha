@@ -130,6 +130,7 @@ func _refresh_commands() -> void:
 	for p in game.players:
 		shape.append([p.hp, p.hand_size(), p.kneeling, p.kneel_used, p.is_dead(), p.farm_empty_fields, p.farm_good_fields, p.wrestle_round, p.spy_used, p.identity, p.identity_revealed, p.good_deed_marks, p.tuanfei_extra_draws])
 		shape.append([p.gender, PlayerObservation.sally_status(p), p.philipp_han_marks, p.philipp_han_pending_marks, p.philipp_sealed])
+		shape.append([p.max_hp, PlayerObservation.nathaniel_status(p), p.wine_attack_bonus()])
 	var owner = input_owner()
 	var philipp_actions: Array[String] = []
 	if owner >= 0 and root == null and not _targeting():

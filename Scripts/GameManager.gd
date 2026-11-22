@@ -1875,7 +1875,7 @@ func _choose_ai_response(p: Player, kind: String, options: Array, context: Dicti
 	var selected = await _ai_response_override.call(view, kind, options.duplicate()) if _ai_response_override.is_valid() else ResponsePolicy.choose(view, kind, options)
 	# Preserve technical failure for the new nested draw reaction; -1 alone
 	# means a voluntary decline. Existing response kinds keep their contract.
-	if selected==CHOICE_INVALID and kind in ["corruption_activate","corruption_tie", "simba_give", "simba_reclaim", "simba_emergency"]: return CHOICE_INVALID
+	if selected==CHOICE_INVALID and kind in ["corruption_activate","corruption_tie", "simba_give", "simba_reclaim", "simba_emergency", "nathaniel_yingzi"]: return CHOICE_INVALID
 	return selected if options.has(selected) else -1
 
 # 规则查询同时供普通出牌和AI使用；策略不会另造次数、距离或支付规则。
@@ -13300,6 +13300,8 @@ func _run_nathaniel_start(p: Player, allowed: Callable) -> int:
 	if _is_human(p):
 		_set_input_player(p)
 		selected = await _show_choice_popup("【英姿】选择一项，超时默认多摸一张", ["多摸一张牌", "增加一点体力上限"], current)
+	else:
+		selected = await _choose_ai_response(p, "nathaniel_yingzi", [0, 1])
 	if selected == CHOICE_INVALID or not current.call():
 		return CHOICE_INVALID
 	if selected != 1:

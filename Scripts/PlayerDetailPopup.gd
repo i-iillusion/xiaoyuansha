@@ -256,7 +256,9 @@ func _populate():
 		_status_container.add_child(wine_status)
 		has_status = true
 
-	for text in PlayerObservation.sally_labels(PlayerObservation.sally_status(_player)):
+	var status_labels = PlayerObservation.sally_labels(PlayerObservation.sally_status(_player))
+	status_labels.append_array(PlayerObservation.nathaniel_labels(PlayerObservation.nathaniel_status(_player)))
+	for text in status_labels:
 		var state_label = Label.new()
 		state_label.text = text
 		_status_container.add_child(state_label)

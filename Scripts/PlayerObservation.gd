@@ -30,6 +30,17 @@ static func sally_labels(status: Dictionary) -> Array[String]:
 	if status.get("surgery_active", false): labels.append("肺部手术已生效")
 	return labels
 
+static func nathaniel_status(player: Player) -> Dictionary:
+	if not player.nathaniel_enabled or player.general_name != "纳撒尼尔·艾尔可霍":
+		return {}
+	return {"slim": player.nathaniel_slim, "extra_draw": player.nathaniel_extra_draw}
+
+static func nathaniel_labels(status: Dictionary) -> Array[String]:
+	if status.is_empty(): return []
+	var labels: Array[String] = ["已减肥" if status.slim else "减肥前"]
+	if status.extra_draw: labels.append("英姿：摸牌阶段多摸一张")
+	return labels
+
 static func capture(players: Array, actor: Player, phase: int, revision: int) -> Dictionary:
 	var visible: Array = []
 	for p in players:
@@ -52,6 +63,8 @@ static func capture(players: Array, actor: Player, phase: int, revision: int) ->
 		if p.tuanfei_extra_draws > 0: visible.back()["tuanfei_extra_draws"] = p.tuanfei_extra_draws
 		var status = sally_status(p)
 		if not status.is_empty(): visible.back()["sally"] = status
+		var form = nathaniel_status(p)
+		if not form.is_empty(): visible.back()["nathaniel"] = form
 	var own_cards: Array = []
 	for zone in ["hand", "determined_cards"]:
 		var cards: Array = actor.get(zone)

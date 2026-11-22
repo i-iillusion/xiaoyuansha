@@ -51,6 +51,7 @@ func run():
 		and owner.max_hp == 8 and owner.hp == 8, "I05i2 Sage resets private form and retains external capability and seal")
 	await fixture.dispose(self, game)
 	await check_start_rules(fixture)
+	await check_ai_yingzi(fixture)
 	await check_positive_threshold(fixture)
 	await check_meat_forest(fixture)
 	await check_paid_wine(fixture)
@@ -112,10 +113,15 @@ func check_start_rules(fixture):
 	await process_frame
 	var plus = controls.token(bridge, 0, "增加一点体力上限")
 	check(not plus.is_empty() and not bridge.submit(1, plus), "I05i3 Yingzi slot belongs to Nathaniel")
+	var observer = bridge.snapshot(1)
+	check(observer.controls.is_empty() and observer.players[0].nathaniel == {"slim": true, "extra_draw": false},
+		"I05i spectators see the public form without receiving Yingzi controls")
 	game._countdown_on_timeout.call()
 	for _frame in 3: await process_frame
 	check(result == [true] and owner.nathaniel_extra_draw and owner.hand_size() == 3,
 		"I05i-Q6 real START timeout defaults to three cards for the draw phase")
+	check(bridge.snapshot(1).players[0].nathaniel.extra_draw and not bridge.submit(0, plus),
+		"I05i observers receive the draw choice and expired controls cannot be reused")
 
 	game.turn_manager.current_player_idx = 1
 	game.turn_manager.play_actor_idx = 1
@@ -141,6 +147,21 @@ func check_start_rules(fixture):
 		"I05i-Q7 choosing max HP at next START clears the prior extra draw")
 	bridge.game = null
 	bridge.queue_free()
+	await fixture.dispose(self, game)
+
+func check_ai_yingzi(fixture):
+	var game = fixture.fixture(self, 1)
+	var owner: Player = game.players[1]
+	owner.general_name = "纳撒尼尔·艾尔可霍"
+	owner.nathaniel_enabled = true
+	owner.nathaniel_slim = true
+	owner.hp = 2
+	owner.max_hp = 2
+	game.lan_enabled = false
+	game.turn_manager.current_phase = TurnManager.Phase.START
+	await game._do_start(1)
+	check(owner.nathaniel_extra_draw and owner.hand_size() == 3 and owner.max_hp == 2,
+		"I05i AI selects the default Yingzi draw through a normal START")
 	await fixture.dispose(self, game)
 
 func check_positive_threshold(fixture):
