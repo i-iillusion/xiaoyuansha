@@ -1,0 +1,54 @@
+extends SceneTree
+
+var checks := 0
+var failures := 0
+
+func _initialize():
+	run.call_deferred()
+
+func check(ok: bool, label: String):
+	checks += 1
+	if not ok: failures += 1
+	print(("PASS: " if ok else "FAIL: ") + label)
+
+func run():
+	var fixture = load("res://Test/i05_sally_jiegui_cases.gd").new()
+	var game = fixture.fixture(self)
+	var owner: Player = game.players[0]
+	owner.general_name = "纳撒尼尔·艾尔可霍"
+	owner.max_hp = 8
+	owner.hp = 8
+	owner.capture_game_start_state()
+	check(not owner.has_nathaniel_skills() and not GeneralData.GENERALS.has(owner.general_name),
+		"I05i2 private capability is off in the actual roster")
+	owner.nathaniel_enabled = true
+	owner.hp = 3
+	await game._resolve_nathaniel_form(owner)
+	check(not owner.nathaniel_slim and owner.hand_size() == 0, "I05i2 3 HP remains in initial form")
+	owner.hp = -1
+	var rescue_snapshots: Array = []
+	game._rescue_choice_override = func(rescuer, dying, options):
+		if rescuer == owner and dying == owner:
+			rescue_snapshots.append([owner.hp, owner.max_hp, owner.hand_size(), owner.nathaniel_slim])
+			if options.has(CardData.CardSubType.PEACH): return CardData.CardSubType.PEACH
+		return -1
+	await game._resolve_dying(owner, null, "nathaniel_test")
+	check(rescue_snapshots == [[-1, 2, 2, true], [0, 2, 1, true]] and owner.hp == 1 and owner.is_alive(),
+		"I05i-Q2 real pre-rescue awakening produces both Peaches before the rescue choices")
+	check(owner.hand_size() == 0 and game._dying_contexts.is_empty(), "I05i2 committed rescue drains the original context")
+	owner.max_hp = 5
+	await game._resolve_nathaniel_form(owner)
+	check(owner.nathaniel_slim and owner.max_hp == 2 and owner.hp == 1 and owner.hand_size() == 2,
+		"I05i-Q6 max HP 5 immediately switches back and reawakens without raising actual HP")
+	await game._resolve_nathaniel_form(owner)
+	check(owner.hand_size() == 2, "I05i2 repeated evaluation cannot award the same draw twice")
+	owner.philipp_sealed = true
+	owner.max_hp = 5
+	await game._resolve_nathaniel_form(owner)
+	check(owner.max_hp == 5 and owner.hand_size() == 2, "I05i2 sealed player cannot change form")
+	owner.restore_game_start_state()
+	check(not owner.nathaniel_slim and owner.nathaniel_enabled and owner.philipp_sealed
+		and owner.max_hp == 8 and owner.hp == 8, "I05i2 Sage resets private form and retains external capability and seal")
+	await fixture.dispose(self, game)
+	print("RESULT: %d asserts, %d failures" % [checks, failures])
+	quit(1 if failures else 0)

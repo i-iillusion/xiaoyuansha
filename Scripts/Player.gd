@@ -29,6 +29,13 @@ var philipp_lantern_enabled := false
 # External status survives a general-card reset. The room owns its expiry.
 var philipp_sealed := false
 
+# I05i private capability and general-card form. The server does not enable it in the public roster yet.
+var nathaniel_enabled := false
+var nathaniel_slim := false
+
+func has_nathaniel_skills() -> bool:
+	return nathaniel_enabled and has_general_skill("纳撒尼尔·艾尔可霍") and not is_dead() and not unit_disappeared
+
 func has_general_skill(expected_general: String) -> bool:
 	return not philipp_sealed and general_name == expected_general
 
@@ -178,7 +185,7 @@ const GENERAL_STATE_FIELDS = ["general_name", "gender", "awoken", "sally_first_d
 	"awake_choice", "awaken_effects_applied", "kneeling", "kneel_used", "facedown", "shensu_penalty",
 	"shensu_used_this_turn", "prep_tokens", "fire_dragon_eggs", "jim_mountains_started", "jim_rebuild_pending",
 	"farm_empty_fields", "farm_good_fields", "farm_action_turn", "farm_hand_actions", "wrestle_round", "spy_used", "good_deed_marks", "tuanfei_extra_draws", "heinrich_meme_uses",
-	"philipp_han_marks", "philipp_han_pending_marks", "philipp_han_paid_turn", "philipp_english_round"]
+	"philipp_han_marks", "philipp_han_pending_marks", "philipp_han_paid_turn", "philipp_english_round", "nathaniel_slim"]
 # I05c-3a: limited-skill state belongs to the general, identities do not.
 var spy_used := false
 # I05b-2a: general-card resources, restored by Sage; not physical cards.

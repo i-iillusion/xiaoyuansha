@@ -13231,6 +13231,23 @@ func _heal_with_staff(p: Player, recipient: Player = null) -> int:
 # 统一濒死入口：所有伤害/流失来源都先完成救援，再开放死亡前规则。
 # 同一窗口的重入直接返回，不能等待自身；这不是重复请求的完成等待接口。
 # before_death 的上下文为 DyingContext，原效果链在 context.effect_chain。
+# Return from the recovered form first, then evaluate the new form at the same boundary.
+func _resolve_nathaniel_form(p: Player) -> int:
+	if not p.has_nathaniel_skills():
+		return 0
+	if p.nathaniel_slim and p.max_hp >= 5:
+		p.nathaniel_slim = false
+		_public_result("%s 触发【增肥】，恢复【减肥】与【减肥成功】" % p.player_name)
+	if p.nathaniel_slim or p.hp > 2:
+		return 0
+	p.nathaniel_slim = true
+	p.max_hp = 2
+	_public_result("%s 触发【减肥成功】，体力上限降至2并摸2张牌" % p.player_name)
+	var draw = _draw_blank_cards(p, 2, ExtraDrawBatch.Context.EXTRA, false, p.is_dying())
+	if await _resolve_corruption_batch(draw) == CHOICE_INVALID:
+		return CHOICE_INVALID
+	return 0
+
 func _resolve_dying(victim: Player, killer: Player, cause: String, chain: EffectChain = null):
 	if not _game_over and _is_mountain_body(victim) and victim.is_dying() and _has_damage_target_body(victim):
 		# Ordinary terrain has no Peach/RPS/general-card rescue window. Q16
@@ -13250,6 +13267,8 @@ func _resolve_dying(victim: Player, killer: Player, cause: String, chain: Effect
 	var valid = func():
 		return not _game_over and generation == _dying_lifecycle_generation and _has_character_body(victim) \
 			and turn_manager.get_context_revision() == revision and _dying_contexts.get(victim) == context and not context.invalidated
+	if await _resolve_nathaniel_form(victim) == CHOICE_INVALID or not valid.call():
+		return _invalidate_dying_context(victim, context)
 	var rescue = await _check_dying(victim)
 	if rescue == CHOICE_INVALID or not valid.call():
 		return _invalidate_dying_context(victim, context)
