@@ -4250,10 +4250,11 @@ func play_card(sub: CardData.CardSubType):
 			if p.is_dead():
 				_complete_card_actions([action])
 				return
-			p.wine_stacks += 1
+			var bonus = p.paid_wine_strength()
+			p.wine_stacks += bonus
 			if p.effective_weapon() == CardData.CardSubType.RAGING_AXE:
-				p.raging_wine_stacks += 1
-			_update_debug("%s 使用了【酒】（当前 %d 层，下一张【杀】伤害+%d）" % [p.player_name, p.wine_stacks, p.wine_stacks])
+				p.raging_wine_stacks += bonus
+			_update_debug("%s 使用了【酒】（下一张【杀】伤害+%d）" % [p.player_name, p.wine_stacks])
 			_complete_card_actions([action])
 			_sync_all_ui()
 			_reset_play_countdown_if_p0()
@@ -14289,7 +14290,9 @@ func _use_rescue_card(rescuer: Player, dying: Player, sub: int) -> bool:
 	if sub == CardData.CardSubType.PEACH:
 		healed = _heal_with_staff(rescuer, dying)
 	else:
-		dying.heal(1)
+		var before = dying.hp
+		dying.heal(rescuer.paid_wine_strength())
+		healed = dying.hp - before
 	_update_debug("%s 对 %s 使用【%s】，回复 %d 点体力（%d/%d）" % [rescuer.player_name, dying.player_name, CardData.get_type_name(sub), healed, dying.hp, dying.max_hp])
 	_complete_card_actions([action])
 	_sync_all_ui()

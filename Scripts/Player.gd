@@ -327,6 +327,9 @@ var mount_plus: int = 0
 # 总玩家数（用于距离计算）
 var _total_players: int = 5
 
+func paid_wine_strength() -> int:
+	return 2 if has_nathaniel_skills() else 1
+
 func consume_wine_bonus() -> int:
 	var bonus = wine_stacks
 	wine_stacks = 0

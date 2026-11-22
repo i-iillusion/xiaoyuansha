@@ -53,6 +53,7 @@ func run():
 	await check_start_rules(fixture)
 	await check_positive_threshold(fixture)
 	await check_meat_forest(fixture)
+	await check_paid_wine(fixture)
 	print("RESULT: %d asserts, %d failures" % [checks, failures])
 	quit(1 if failures else 0)
 
@@ -217,3 +218,41 @@ func check_meat_forest(fixture):
 				check(owner.hp == 3 and record.dealt_damage() and source.hand_limit_bonus == 2,
 					"I05i4 Lantern blocks Meat Forest and armor effects")
 		await fixture.dispose(self, game)
+
+func check_paid_wine(fixture):
+	for axe in [false, true]:
+		var game = fixture.fixture(self)
+		var owner: Player = game.players[0]
+		var target: Player = game.players[1]
+		owner.general_name = "纳撒尼尔·艾尔可霍"
+		owner.nathaniel_enabled = true
+		target.max_hp = 8
+		target.hp = 8
+		if axe: owner.equip_card_to_slot("weapon", CardBase.create(CardData.CardSubType.RAGING_AXE))
+		owner.hand.assign([CardBase.create(CardData.CardSubType.WINE), CardBase.create(CardData.CardSubType.WINE),
+			CardBase.create(CardData.CardSubType.STRIKE)])
+		await game.play_card(CardData.CardSubType.WINE)
+		await game.play_card(CardData.CardSubType.WINE)
+		var bonus = 4 if axe else 2
+		check(owner.wine_stacks == bonus and owner.raging_wine_stacks == (bonus if axe else 0),
+			"I05i-Q5 paid Wine adds two per card and only Raging Axe stacks")
+		await game.execute_card_on_target(target, CardData.CardSubType.STRIKE)
+		check(target.hp == 7 - bonus and owner.wine_stacks == 0 and owner.raging_wine_stacks == 0,
+			"I05i-Q5 the real Strike consumes all paid Wine bonuses")
+		await fixture.dispose(self, game)
+	var game = fixture.fixture(self)
+	var owner: Player = game.players[0]
+	owner.general_name = "纳撒尼尔·艾尔可霍"
+	owner.nathaniel_enabled = true
+	owner.nathaniel_slim = true
+	owner.max_hp = 2
+	owner.hp = -1
+	var wine = CardBase.create(CardData.CardSubType.WINE)
+	owner.hand.append(wine)
+	game._rescue_choice_override = func(rescuer, _target, options):
+		return CardData.CardSubType.WINE if rescuer == owner and options.has(CardData.CardSubType.WINE) else -1
+	await game._resolve_dying(owner, null, "wine_test")
+	check(owner.is_alive() and owner.hp == 1 and owner.hand.is_empty()
+		and game.deck._discard.count(wine) == 1 and owner.wine_stacks == 0,
+		"I05i-Q5 one paid Wine heals two in a real dying response without creating a Strike bonus")
+	await fixture.dispose(self, game)
