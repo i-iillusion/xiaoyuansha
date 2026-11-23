@@ -56,7 +56,7 @@ func refresh_source():
 		source = null
 
 func amount_with_jack_revenge(value: int) -> int:
-	if value > 0 and not is_chain and not is_transferred and not converted_to_hp_loss \
+	if value > 0 and not is_chain and not is_transferred \
 			and is_instance_valid(source) and source.has_jack_angle_skills() \
 			and source.jack_revenge_source_id == target.get_instance_id():
 		return value * 2
@@ -68,17 +68,16 @@ func commit() -> bool:
 		return false
 	committed = true
 	hp_before = target.hp
-	applied_amount = amount
-	if converted_to_hp_loss:
-		target.lose_hp(amount)
-		hp_after = target.hp
-		return true
-	# JA-Q4/Q5: apply the final multiplier and spend it only on committed damage.
+	# JA-Q4–Q6: spend Revenge when its result commits, including conversion by Meat Forest.
 	applied_amount = amount_with_jack_revenge(amount)
 	if applied_amount > amount:
 		source.jack_revenge_source_id = 0
 		source.jack_prestige += 1
 		events.append("jack_revenge")
+	if converted_to_hp_loss:
+		target.lose_hp(applied_amount)
+		hp_after = target.hp
+		return true
 	# SA-Q10/Q11: count actual damage, including propagation/transfers; a
 	# prevented original never commits. Do this before any nested HP reactions.
 	if source != null: source.note_sally_damage_to(target)

@@ -8037,6 +8037,8 @@ func _on_chain_trigger(chain: EffectChain, event_name: String, subject: Player, 
 	if event_name == "damage_applied":
 		_history_event("damage", "%s 对 %s 造成%d点%s伤害" % [source.player_name if source != null else "无来源", subject.player_name,
 			chain.damage.applied_amount, ["普通", "火焰", "雷电"][chain.damage.element]], source, [subject], {"amount": chain.damage.applied_amount, "element": chain.damage.element})
+	if event_name in ["damage_applied", "health_loss_applied"] and source != null and "jack_revenge" in chain.damage.events:
+		_public_result("%s 发动【复仇】，获得 1 个威望" % source.player_name)
 	if _game_over:
 		chain.terminal_complete = true
 		return true
@@ -8219,8 +8221,6 @@ func _on_chain_trigger(chain: EffectChain, event_name: String, subject: Player, 
 
 	if event_name == "damage_applied":
 		_update_debug("%s 受到 %d 点伤害" % [subject.player_name, data["damage"]])
-		if source != null and "jack_revenge" in record.events:
-			_public_result("%s 发动【复仇】，获得 1 个威望" % source.player_name)
 		if record.smoking_hp_protected:
 			_public_result("%s 的【抽烟】保护体力：伤害仍成立，体力不降低" % subject.player_name)
 		_sync_all_ui()

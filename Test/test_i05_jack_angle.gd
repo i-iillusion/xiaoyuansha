@@ -55,7 +55,7 @@ func run():
 	quit(1 if failures else 0)
 
 func check_revenge(fixture):
-	for variant in ["sacrifice", "zhangba", "lion", "fate"]:
+	for variant in ["sacrifice", "zhangba", "lion", "fate", "meat_forest"]:
 		var game = fixture.fixture(self)
 		var jack: Player = game.players[0]
 		var attacker: Player = game.players[1]
@@ -83,6 +83,11 @@ func check_revenge(fixture):
 			attacker.hp = 2
 			attacker.equip_card_to_slot("weapon", CardBase.create(CardData.CardSubType.FATE_BLADE))
 			game._fate_blade_override = func(): return true
+		if variant == "meat_forest":
+			attacker.general_name = "纳撒尼尔·艾尔可霍"
+			attacker.nathaniel_enabled = true
+			attacker.max_hp = 8
+			attacker.hp = 8
 		var elemental = variant == "lion"
 		var strike = CardBase.create(CardData.CardSubType.FIRE_STRIKE if elemental else CardData.CardSubType.STRIKE)
 		var chain: EffectChain = game._new_damage_chain(jack, attacker, strike, 2 if elemental else 1,
@@ -116,4 +121,12 @@ func check_revenge(fixture):
 				check(attacker.hp == 2 and attacker.get_equipment_card("weapon") == null \
 					and jack.jack_revenge_source_id == attacker.get_instance_id() and jack.jack_prestige == 0,
 					"I05j Fate Blade can prevent lethal doubled damage without consuming Revenge")
+			"meat_forest":
+				check(attacker.hp == 6 and chain.damage.converted_to_hp_loss and chain.damage.applied_amount == 2
+					and not chain.damage.dealt_damage(), "I05j-Q6 Meat Forest converts the full doubled amount to HP loss")
+				check(jack.jack_revenge_source_id == 0 and jack.jack_prestige == 1
+					and attacker.wine_attack_bonus() == 2, "I05j-Q6 Revenge succeeds and Wine Pool still responds to the HP loss")
+				await game._deal_damage_result(jack, attacker, 1, PHYSICAL)
+				check(attacker.hp == 5 and jack.jack_prestige == 1,
+					"I05j-Q6 a second hit cannot collect the already consumed Revenge")
 		await fixture.dispose(self, game)
