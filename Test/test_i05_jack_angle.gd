@@ -55,6 +55,8 @@ func run():
 	await check_speak_up_settlement(fixture)
 	await check_gang_prompt_suspension(fixture)
 	await check_gang_payment(fixture)
+	await check_nested_gang(fixture)
+	await check_gang_yudaxi_priority(fixture)
 	print("RESULT: %d asserts, %d failures" % [checks, failures])
 	quit(1 if failures else 0)
 
@@ -327,3 +329,79 @@ func check_gang_payment(fixture):
 		bridge.game = null
 		bridge.queue_free()
 		await fixture.dispose(self, game)
+
+func check_nested_gang(fixture):
+	var game = fixture.fixture(self)
+	var jack: Player = game.players[0]
+	jack.general_name = "杰克·安格"
+	jack.jack_angle_enabled = true
+	jack.jack_prestige = 8
+	var bridge = LanGameBridge.new()
+	root.add_child(bridge)
+	bridge.game = game
+	var controls = load("res://Test/i05_sally_smoking_action_cases.gd").new()
+	var dodge: Array = []
+	game._set_input_player(game.players[2])
+	start_gang_dodge(game, dodge)
+	game._step_remaining = 11.0
+	var first = await game._begin_jack_gang(jack)
+	game._set_input_player(jack)
+	var selector: Array = []
+	start_gang_inner(game, selector)
+	game._step_remaining = 7.0
+	var second = await game._begin_jack_gang(jack)
+	check(not first.is_empty() and not second.is_empty() and game._jack_gang_frames.size() == 2
+		and jack.jack_prestige == 0 and jack.hand_size() == 2, "I05j-Q15 both Gang invocations independently pay and draw")
+	game._finish_jack_gang(first)
+	check(game._jack_gang_frames.size() == 2 and not game._countdown_active,
+		"I05j-Q15 the outer Gang cannot finish before the inner Gang")
+	game._finish_jack_gang(second)
+	var inner_token = controls.token(bridge, 0, "完成插入窗口")
+	check(game._step_remaining == 7.0 and dodge.is_empty() and bridge.submit(0, inner_token) and selector == [0],
+		"I05j-Q15 the inner Gang first restores the outer Gang selector and its own clock")
+	game._finish_jack_gang(first)
+	var dodge_token = controls.token(bridge, 2, "出【闪】")
+	check(game._jack_gang_frames.is_empty() and game._step_remaining == 11.0
+		and bridge.submit(2, dodge_token) and dodge == [1], "I05j-Q15 the outer Gang finally restores the original Dodge")
+	bridge.game = null
+	bridge.queue_free()
+	await fixture.dispose(self, game)
+
+func start_yudaxi_rescue(game, rescuer: Player, dying: Player, results: Array) -> void:
+	game._set_input_player(rescuer)
+	var options: Array[int] = [CardData.CardSubType.PEACH]
+	results.append(await game._show_rescue_prompt(rescuer, dying, options))
+
+func check_gang_yudaxi_priority(fixture):
+	var game = fixture.fixture(self)
+	var jack: Player = game.players[0]
+	var owner: Player = game.players[1]
+	var victim: Player = game.players[2]
+	var rescuer: Player = game.players[3]
+	jack.general_name = "杰克·安格"
+	jack.jack_angle_enabled = true
+	jack.jack_prestige = 4
+	rescuer.hand.assign([CardBase.create(CardData.CardSubType.PEACH)])
+	victim.hp = 2
+	var targets: Array[Player] = [victim]
+	var settle = func(dying: Player):
+		var answers: Array = []
+		start_yudaxi_rescue(game, rescuer, dying, answers)
+		var window = game._choice_prompt_stack.back()
+		var blocked = await game._begin_jack_gang(jack)
+		check(game.yudaxi.is_active() and blocked.is_empty() and jack.jack_prestige == 4
+			and jack.hand.is_empty() and answers.is_empty() and not window.answer.paused,
+			"I05j-Q14 active Yudaxi rescue rejects Gang without paying or suspending")
+		window.answer.submit(CardData.CardSubType.PEACH)
+		await game._use_rescue_card(rescuer, dying, answers[0])
+	await game.yudaxi.resolve(owner, func(_p): return targets, settle,
+		func(_p, _n): pass, func(): return false, func(): pass)
+	var results: Array = []
+	game._set_input_player(rescuer)
+	start_gang_dodge(game, results)
+	var frame = await game._begin_jack_gang(jack)
+	check(not game.yudaxi.is_active() and not frame.is_empty() and jack.jack_prestige == 0,
+		"I05j-Q14 Gang is available again after Yudaxi finishes")
+	game._finish_jack_gang(frame)
+	game._choice_prompt_stack.back().answer.submit(0)
+	await fixture.dispose(self, game)
