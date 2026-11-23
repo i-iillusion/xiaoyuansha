@@ -1072,6 +1072,9 @@ func start_game():
 		var is_tony = p.general_name == "托尼·巴斯基得博"
 		p.tony_basketball_enabled = is_tony
 		p.tony_match_enabled = is_tony
+		var is_christine = p.general_name == "克莉丝汀·艾"
+		p.christine_yourong_enabled = is_christine
+		p.christine_ei_enabled = is_christine
 		p.max_hp = GeneralData.get_max_hp(p.general_name, player_count)
 		# Classic >=5 baseline: identity bonus is separate from
 		# the general snapshot, and must be set before Player._ready initializes HP.

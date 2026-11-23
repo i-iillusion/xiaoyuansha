@@ -18,6 +18,7 @@ func run():
 	await check_ei_1hp_rescue_death_and_sage(fixture)
 	await check_ei_scope_heinrich_tony_and_mountains(fixture)
 	await check_ei_remote_lan_multiple_and_ai_privacy(fixture)
+	await load("res://Test/i05_christine_public_opening_cases.gd").new().run(self)
 	print("RESULT: %d asserts, %d failures" % [checks, failures])
 	quit(1 if failures else 0)
 

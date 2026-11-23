@@ -3,14 +3,14 @@ extends RefCounted
 const TONY = "托尼·巴斯基得博"
 
 func run(t):
-	t.check(GeneralData.get_available_random_generals().size() == 19
+	t.check(GeneralData.get_available_random_generals().size() == 20
 		and GeneralData.get_available_random_generals().count(TONY) == 1
 		and LanSession.GENERALS.count(TONY) == 1
 		and not GeneralData.METADATA_ONLY_GENERALS.has(TONY)
 		and GeneralData.get_implementation_status(TONY) == "prototype"
 		and GeneralData.get_max_hp(TONY) == 4
 		and GeneralData.get_handbook_section(TONY) == "6.24"
-		and LanSession.PROTOCOL == "campus-lan-22",
+		and LanSession.PROTOCOL == "campus-lan-23",
 		"I05h-6 random and lobby rosters expose one Tony on protocol 22")
 	var saved = [GameManager.selected_players, GameManager.selected_mode, GameManager.selected_general, GameManager.random_general, GameManager.random_identity, MainMenu.random_mode]
 	MainMenu.random_mode = false
