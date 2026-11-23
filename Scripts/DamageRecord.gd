@@ -69,6 +69,9 @@ func commit() -> bool:
 	# prevented original never commits. Do this before any nested HP reactions.
 	if source != null: source.note_sally_damage_to(target)
 	target.note_sally_damage_taken()
+	# JA-Q2: only committed damage with a valid source replaces Revenge.
+	if source != null and target.has_jack_angle_skills():
+		target.jack_revenge_source_id = source.get_instance_id()
 	if smoking_hp_protected:
 		events.append("smoking_hp_protected")
 	else:

@@ -38,6 +38,14 @@ var nathaniel_wine_loss_turn := -1
 var nathaniel_wine_rescue_pending := false
 var nathaniel_auto_wine_bonus := 0
 
+# I05j capability and general-card state. Enables only in the private fixture until opening.
+var jack_angle_enabled := false
+var jack_prestige := 0
+var jack_revenge_source_id := 0
+
+func has_jack_angle_skills() -> bool:
+	return jack_angle_enabled and has_general_skill("杰克·安格") and not is_dead() and not unit_disappeared
+
 func has_nathaniel_skills() -> bool:
 	return nathaniel_enabled and has_general_skill("纳撒尼尔·艾尔可霍") and not is_dead() and not unit_disappeared
 
@@ -212,6 +220,7 @@ const GENERAL_STATE_FIELDS = ["general_name", "gender", "awoken", "sally_first_d
 	"farm_empty_fields", "farm_good_fields", "farm_action_turn", "farm_hand_actions", "wrestle_round", "spy_used", "good_deed_marks", "tuanfei_extra_draws", "heinrich_meme_uses",
 	"philipp_han_marks", "philipp_han_pending_marks", "philipp_han_paid_turn", "philipp_english_round", "nathaniel_slim", "nathaniel_extra_draw",
 	"nathaniel_wine_loss_turn", "nathaniel_wine_rescue_pending", "nathaniel_auto_wine_bonus",
+	"jack_prestige", "jack_revenge_source_id",
 	"basketball_marks", "playing_basketball", "tony_match_round"]
 # I05c-3a: limited-skill state belongs to the general, identities do not.
 var spy_used := false

@@ -1,6 +1,12 @@
 # 校园杀开发 QA
 
 
+## 2026-11-23 / QA-T422 杰克·安格裁决与复仇来源
+
+JA-Q1 出头的杀不占普通出杀次数。JA-Q2 无来源伤害保留最近的有来源伤害者。JA-Q3 杠可立即插入等待闪的窗口，结算后恢复仍有效的原窗口。
+
+I05j-2a 在 Player.GENERAL_STATE_FIELDS 登记威望与复仇来源，在 DamageRecord.commit 记录有来源、已发生的真实伤害。冻结快照 20261123-104012-6975c39d 导入通过。杰克专项7条、通用伤害5993条、纳撒尼尔69条通过，保留原60秒门槛。本批仅本地 dev，杰克保持私有。下一项 I05j-2b 从 GameManager._on_chain_trigger 的 before_deal_damage 接复仇；JA-Q4 舍己转移后的消费与威望、JA-Q5 与丈八的先后已提交具体用例。
+
 ## 2026-11-22 / QA-T421 推送纳撒尼尔并准备杰克·安格
 
 已将 origin/dev 从 45fe997 快进至 e3a5818。GitHub Actions 五个作业全部通过，包含核心原七组、正式联机和全部可玩人数模式。[对应的 GitHub Actions](https://github.com/i-iillusion/xiaoyuansha/actions/runs/45039844474)。另在本地 5efde87 修正肉林公开日志的乱码，纳撒尼尔专项69条通过。
