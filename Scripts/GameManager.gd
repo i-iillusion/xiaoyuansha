@@ -5332,7 +5332,7 @@ func _choose_borrowed_strike(first: Player, second: Player, allowed: Callable, m
 
 # Q19/Q21：只选择本次杀的目标，不支付；固定目标不可取消。
 func _choose_borrowed_strike_targets(first: Player, second: Player, sub: int, allowed: Callable,
-		ignore_distance: bool = false, skill_name: String = "借刀") -> Variant:
+		ignore_distance: bool = false, skill_name: String = "借刀", keep_extras_on_timeout: bool = true) -> Variant:
 	if first == null or second == null or not _has_character_body(first): return CHOICE_INVALID
 	var revision = turn_manager.get_context_revision()
 	var generation = _dying_lifecycle_generation
@@ -5352,7 +5352,7 @@ func _choose_borrowed_strike_targets(first: Player, second: Player, sub: int, al
 		selected = await _borrowed_extra_targets_override.call(first, second, candidates.duplicate())
 	elif _is_human(first):
 		_set_input_player(first)
-		selected = await _show_borrowed_extra_targets(second, candidates, valid, skill_name)
+		selected = await _show_borrowed_extra_targets(second, candidates, valid, skill_name, keep_extras_on_timeout)
 	# AI暂沿保守策略只杀指定目标，不限制真人合法追加能力。
 	if not valid.call() or not selected is Array or not selected.has(second): return CHOICE_INVALID
 	var seen: Array = []
@@ -5365,7 +5365,8 @@ func _choose_borrowed_strike_targets(first: Player, second: Player, sub: int, al
 		if target != second: result.append(target)
 	return result
 
-func _show_borrowed_extra_targets(second: Player, candidates: Array, allowed: Callable, skill_name: String = "借刀") -> Variant:
+func _show_borrowed_extra_targets(second: Player, candidates: Array, allowed: Callable,
+		skill_name: String = "借刀", keep_extras_on_timeout: bool = true) -> Variant:
 	var answer = ChoicePromptAnswer.new()
 	var selected: Array = [second]
 	var overlay = ColorRect.new()
@@ -5379,7 +5380,8 @@ func _show_borrowed_extra_targets(second: Player, candidates: Array, allowed: Ca
 	box.alignment = BoxContainer.ALIGNMENT_CENTER
 	overlay.add_child(box)
 	var label = Label.new()
-	label.text = "【%s·方天】固定目标：%s；可勾选追加目标，超时按当前选择出杀" % [skill_name, second.player_name]
+	var timeout_hint = "超时按当前选择出杀" if keep_extras_on_timeout else "超时只对固定目标出杀"
+	label.text = "【%s·方天】固定目标：%s；可勾选追加目标，%s" % [skill_name, second.player_name, timeout_hint]
 	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	box.add_child(label)
 	for target in candidates:
@@ -5397,7 +5399,7 @@ func _show_borrowed_extra_targets(second: Player, candidates: Array, allowed: Ca
 	confirm.pressed.connect(answer.submit.bind(0), CONNECT_ONE_SHOT)
 	box.add_child(confirm)
 	var choice = await _wait_choice_prompt(overlay, answer, allowed)
-	if choice == CHOICE_INVALID: return CHOICE_INVALID
+	if choice == -1 and not keep_extras_on_timeout: return [second]
 	return selected.duplicate() if choice in [0, -1] else CHOICE_INVALID
 
 # 已支付借刀效果；Q20第二目标确认后，原使用者最终死亡不截断结算。
@@ -8337,7 +8339,7 @@ func _try_jack_speak_up(record: DamageRecord) -> int:
 		var choice = await _show_choice_popup("【出头】是否对 %s 使用杀？" % source.player_name, labels, valid)
 		if choice == CHOICE_INVALID or not valid.call(): return CHOICE_INVALID
 		if choice == -1: continue
-		var targets = await _choose_borrowed_strike_targets(jack, source, options[choice], valid, true, "出头")
+		var targets = await _choose_borrowed_strike_targets(jack, source, options[choice], valid, true, "出头", false)
 		if not targets is Array or not valid.call(): return CHOICE_INVALID
 		var outcome = await _resolve_borrowed_strike(jack, targets, options[choice], valid, true)
 		if outcome == CHOICE_INVALID: return CHOICE_INVALID

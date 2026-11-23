@@ -170,7 +170,7 @@ func start_speak_up(game, source, victim, outcomes: Array) -> void:
 
 func check_speak_up_settlement(fixture):
 	var controls = load("res://Test/i05_sally_smoking_action_cases.gd").new()
-	for mode in ["confirm", "dodged", "cancel"]:
+	for mode in ["confirm", "timeout", "dodged", "cancel"]:
 		var game = fixture.fixture(self)
 		var jack: Player = game.players[0]
 		var victim: Player = game.players[1]
@@ -179,7 +179,7 @@ func check_speak_up_settlement(fixture):
 		jack.general_name = "杰克·安格"
 		jack.jack_angle_enabled = true
 		jack.jack_prestige = 3
-		if mode == "confirm":
+		if mode in ["confirm", "timeout"]:
 			jack.equip_card_to_slot("weapon", CardBase.create(CardData.CardSubType.FANGTIAN_HALBERD))
 		var strike = CardBase.create(CardData.CardSubType.STRIKE)
 		jack.hand.assign([strike])
@@ -206,13 +206,16 @@ func check_speak_up_settlement(fixture):
 		check(not choice.is_empty() and not bridge.submit(1, choice) and victim.hand_size() == 2,
 			"I05j-Q9 Kevin completes the draw first and the Speak Up prompt belongs to Jack")
 		check(bridge.submit(0, choice), "I05j Jack can submit the real Speak Up choice")
-		if mode == "confirm":
+		if mode in ["confirm", "timeout"]:
 			await process_frame
 			var extra_token = controls.token(bridge, 0, extra.player_name)
 			check(not game._get_strike_targets(jack).has(extra) and bridge.submit(0, extra_token),
 				"I05j-Q7 Fangtian can add a target beyond the ordinary range")
-			var confirm = controls.token(bridge, 0, "确认出杀")
-			check(bridge.submit(0, confirm), "I05j confirmed extra Strike uses the real Fangtian window")
+			if mode == "timeout":
+				game._countdown_on_timeout.call()
+			else:
+				var confirm = controls.token(bridge, 0, "确认出杀")
+				check(bridge.submit(0, confirm), "I05j confirmed extra Strike uses the real Fangtian window")
 		for _frame in 3: await process_frame
 		check(results.size() == 1 and not results[0].invalidated
 			and game.turn_manager._get_turn_count("strike", jack.seat_index) == 1,
@@ -222,6 +225,10 @@ func check_speak_up_settlement(fixture):
 				"I05j both Fangtian targets share one paid Strike; the first target dodges")
 			check(dodge_prestige == [3, 3] and jack.jack_prestige == 4,
 				"I05j-Q8 prestige arrives only after the entire Strike")
+		elif mode == "timeout":
+			check(source.hand.is_empty() and extra.hand_size() == 1 and dodge_prestige == [3]
+				and game.deck._discard.count(strike) == 1 and jack.jack_prestige == 4,
+				"I05j-Q10 timing out after checking extra targets strikes only the fixed target")
 		elif mode == "dodged":
 			check(source.hp == 5 and dodge_prestige == [3] and jack.jack_prestige == 4
 				and game.deck._discard.count(strike) == 1 and bridge.input_owner() == source.seat_index,
