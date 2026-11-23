@@ -65,6 +65,7 @@ func run():
 	await check_idle_gang(fixture)
 	await check_ai_speak_up(fixture)
 	await check_empty_gang_rescue(fixture)
+	await check_gang_dodge_resume(fixture)
 	print("RESULT: %d asserts, %d failures" % [checks, failures])
 	quit(1 if failures else 0)
 
@@ -307,6 +308,42 @@ func check_empty_gang_rescue(fixture):
 			outcomes.append(await game._resolve_dying(jack, null, "gang_test"))
 		check(outcomes == [0] and jack.hp == 1 and jack.jack_prestige == 0 and jack.hand.is_empty(),
 			"I05j empty-handed Jack completes ordinary rescue exactly once after Gang")
+		await fixture.dispose(self, game)
+
+func start_paid_strike(game, attacker: Player, jack: Player, outcomes: Array) -> void:
+	outcomes.append(await game._resolve_borrowed_strike(attacker, [jack], CardData.CardSubType.STRIKE,
+		func(): return true))
+
+func check_gang_dodge_resume(fixture):
+	for had_dodge in [false, true]:
+		var game = fixture.fixture(self, 1)
+		game._dodge_override = Callable()
+		var jack: Player = game.players[0]
+		var attacker: Player = game.players[1]
+		jack.general_name = "杰克·安格"
+		jack.jack_angle_enabled = true
+		jack.jack_prestige = 4
+		if had_dodge: jack.hand.assign([CardBase.create(CardData.CardSubType.DODGE)])
+		attacker.hand.assign([CardBase.create(CardData.CardSubType.STRIKE)])
+		var bridge = LanGameBridge.new()
+		root.add_child(bridge)
+		bridge.game = game
+		var controls = load("res://Test/i05_sally_smoking_action_cases.gd").new()
+		var outcomes: Array = []
+		start_paid_strike(game, attacker, jack, outcomes)
+		var old_dodge = controls.token(bridge, 0, "出【闪】")
+		game._step_remaining = 12.0
+		check(old_dodge.is_empty() != had_dodge and bridge.submit(0, bridge.snapshot(0).gang)
+			and not bridge.submit(0, old_dodge) and controls.token(bridge, 0, "出【闪】").is_empty(),
+			"I05j-Q20 Gang cannot directly pay the suspended Dodge response")
+		check(bridge.submit(0, controls.token(bridge, 0, "取消")) and game._step_remaining == 12.0
+			and jack.jack_prestige == 0 and jack.hand_size() == 1 + int(had_dodge),
+			"I05j-Q20 Gang keeps the new card and restores the original Dodge timer")
+		check(bridge.submit(0, controls.token(bridge, 0, "出【闪】")) and not outcomes.is_empty()
+			and jack.hp == 5 and jack.hand_size() == int(had_dodge),
+			"I05j-Q20 the restored original response can use present cards without taking damage")
+		bridge.game = null
+		bridge.queue_free()
 		await fixture.dispose(self, game)
 
 func start_speak_up(game, source, victim, outcomes: Array) -> void:

@@ -4821,7 +4821,8 @@ func _resolve_paid_aoe(p: Player, required_sub: CardData.CardSubType, card_name:
 
 		var responded = BasicResponseOutcome.DECLINED
 		if not _is_philipp_unrespondable(actions):
-			responded = await _ask_basic_card_responses(target, required_sub, _show_aoe_prompt.bind(card_name, required_name), response_count)
+			var prompt = func(progress): return await _show_aoe_prompt(card_name, required_name, progress, target)
+			responded = await _ask_basic_card_responses(target, required_sub, prompt, response_count)
 		if _game_over or generation != _dying_lifecycle_generation or response_revision != turn_manager.get_context_revision():
 			_abandon_card_actions(actions)
 			return
@@ -4865,11 +4866,14 @@ func _ask_basic_card_response(p: Player, expected: CardData.CardSubType, prompt:
 func _ask_basic_card_response_result(p: Player, expected: CardData.CardSubType, prompt: Callable, decision: Callable = Callable()) -> BasicResponseOutcome:
 	if _game_over or not _has_character_body(p) or not p.is_alive() or _is_kneeling(p):
 		return BasicResponseOutcome.INVALIDATED
-	if p.philipp_sealed or not HandPayment.has_response(p, expected):
+	var offer_gang_dodge = expected == CardData.CardSubType.DODGE and _is_human(p) and not decision.is_valid() \
+		and p.has_jack_angle_skills() and p.jack_prestige >= 4 and not yudaxi.is_active()
+	if p.philipp_sealed or (not HandPayment.has_response(p, expected) and not offer_gang_dodge):
 		return BasicResponseOutcome.DECLINED
 	var revision = turn_manager.get_context_revision()
 	var generation = _dying_lifecycle_generation
 	var snapshot = HandSelection.new(p)
+	var gang_serial = p.jack_gang_serial
 	var accepted: bool
 	if decision.is_valid():
 		var answer = await decision.call()
@@ -4886,10 +4890,11 @@ func _ask_basic_card_response_result(p: Player, expected: CardData.CardSubType, 
 		accepted = await _choose_ai_response(p, "basic", [expected]) == expected
 	if _game_over or generation != _dying_lifecycle_generation or not _has_character_body(p) or not p.is_alive() or _is_kneeling(p) or revision != turn_manager.get_context_revision():
 		return BasicResponseOutcome.INVALIDATED
-	if not accepted:
+	if not accepted or p.philipp_sealed:
 		return BasicResponseOutcome.DECLINED
-	# 原响应牌失效/无法支付仍是未能响应；不借新接口改变既有伤害结算。
-	if p.hand != snapshot.hand or p.determined_cards != snapshot.determined:
+	# JA-Q20: a new Gang draw can fund the restored Dodge prompt.
+	var reopened_dodge = expected == CardData.CardSubType.DODGE and p.jack_gang_serial != gang_serial
+	if not reopened_dodge and (p.hand != snapshot.hand or p.determined_cards != snapshot.determined):
 		return BasicResponseOutcome.DECLINED
 	var used_card = HandPayment.take_player_response(p, expected)
 	if used_card == null:
@@ -4918,7 +4923,7 @@ func _ask_basic_card_response_result(p: Player, expected: CardData.CardSubType, 
 	_sync_all_ui()
 	return BasicResponseOutcome.PAID
 
-func _show_aoe_prompt(card_name: String, required_name: String, progress: String = "") -> int:
+func _show_aoe_prompt(card_name: String, required_name: String, progress: String = "", responder: Player = null) -> int:
 	# 测试钩子：跳过 UI 直接返回
 	if _aoe_override.is_valid():
 		return 1 if _aoe_override.call() else 0
@@ -4966,6 +4971,7 @@ func _show_aoe_prompt(card_name: String, required_name: String, progress: String
 
 	respond_btn.pressed.connect(answer.submit.bind(1), CONNECT_ONE_SHOT)
 	skip_btn.pressed.connect(answer.submit.bind(0), CONNECT_ONE_SHOT)
+	if required_name == "闪": _track_dodge_payment(overlay, respond_btn, responder)
 	var result = await _wait_choice_prompt(overlay, answer)
 	return 0 if result == -1 else result
 
@@ -7948,7 +7954,8 @@ func _on_chain_response_check(chain: EffectChain, responder: Player, expected_su
 			chain.is_cancelled = true
 		return false # Ordinary mountain has no controller/gesture/card response.
 	var revision = turn_manager.get_context_revision()
-	var prompt = _show_dodge_prompt.bind(attacker.player_name if attacker != null else "已失去来源的效果", "杀")
+	var name_on_card = attacker.player_name if attacker != null else "已失去来源的效果"
+	var prompt = func(progress): return await _show_dodge_prompt(name_on_card, "杀", progress, responder)
 	var dodged = await _ask_basic_card_responses(responder, expected_sub, prompt, response_count, _dodge_override)
 	if dodged == BasicResponseOutcome.INVALIDATED or _game_over or revision != turn_manager.get_context_revision() or not responder.is_alive():
 		chain.is_cancelled = true
@@ -7959,7 +7966,7 @@ func _on_chain_response_check(chain: EffectChain, responder: Player, expected_su
 			"%s 未完成【闪】响应" % responder.player_name if response_count > 1 else "%s 未打出【闪】" % responder.player_name), responder)
 	return dodged == BasicResponseOutcome.PAID
 
-func _show_dodge_prompt(attacker_name: String, card_name: String, progress: String = "") -> int:
+func _show_dodge_prompt(attacker_name: String, card_name: String, progress: String = "", responder: Player = null) -> int:
 	if _game_over:
 		return CHOICE_INVALID
 	var answer = ChoicePromptAnswer.new()
@@ -8003,8 +8010,17 @@ func _show_dodge_prompt(attacker_name: String, card_name: String, progress: Stri
 
 	dodge_btn.pressed.connect(answer.submit.bind(1), CONNECT_ONE_SHOT)
 	skip_btn.pressed.connect(answer.submit.bind(0), CONNECT_ONE_SHOT)
+	_track_dodge_payment(overlay, dodge_btn, responder)
 	var result = await _wait_choice_prompt(overlay, answer)
 	return 0 if result == -1 else result
+
+func _track_dodge_payment(overlay: Control, button: Button, responder: Player) -> void:
+	if responder == null or not responder.has_jack_angle_skills(): return
+	var refresh = func():
+		button.disabled = not _has_character_body(responder) or responder.philipp_sealed \
+			or not HandPayment.has_response(responder, CardData.CardSubType.DODGE)
+	refresh.call()
+	overlay.set_meta("refresh_dodge", refresh)
 
 signal _target_cfm_result(result: bool)
 
@@ -9480,6 +9496,7 @@ func _resume_choice_after_jack_gang(pending: Dictionary) -> void:
 	if not answer.allowed.call():
 		answer.submit(CHOICE_INVALID)
 		return
+	if pending.overlay.has_meta("refresh_dodge"): pending.overlay.get_meta("refresh_dodge").call()
 	pending.overlay.show()
 	_restore_input_owner()
 	_start_choice_countdown(pending)
