@@ -151,7 +151,7 @@ func _refresh_commands() -> void:
 	shape.append(tony_actions)
 	var gang_seats: Array[int] = []
 	for p in game.players:
-		if game._can_jack_gang_rescue(p): gang_seats.append(p.seat_index)
+		if game._can_start_jack_gang(p): gang_seats.append(p.seat_index)
 	shape.append(gang_seats)
 	var signature = var_to_str(shape)
 	if signature == _signature: return
@@ -181,7 +181,7 @@ func _refresh_commands() -> void:
 		if p.general_name == "布鲁斯·萨维奇" and p.is_alive() and (p.kneeling or game._kneel_conditions_met(p)):
 			_add_command(p.seat_index, "kneel", p.seat_index)
 	for seat in gang_seats:
-		_add_command(seat, "jack_gang_rescue", seat)
+		_add_command(seat, "jack_gang", seat)
 
 func _add_command(seat: int, kind: String, value: Variant) -> String:
 	var token = "%d:%d" % [_epoch, _commands.size()]
@@ -220,7 +220,7 @@ func snapshot(seat: int, after_log: int = 0) -> Dictionary:
 		if command.seat != seat: continue
 		if command.kind == "target": state.targets[str(command.value)] = token
 		if command.kind == "kneel": state.kneel = token
-		if command.kind == "jack_gang_rescue": state.gang = token
+		if command.kind == "jack_gang": state.gang = token
 	for row in state.players:
 		var subject: Player = game.players[row.seat]
 		row["name"] = subject.player_name
@@ -240,7 +240,7 @@ func submit(seat: int, token: String) -> bool:
 	if not _commands.has(token): return false
 	var command: Dictionary = _commands[token]
 	if int(command.seat) != seat: return false
-	if command.kind not in ["kneel", "jack_gang_rescue"] and seat != input_owner(): return false
+	if command.kind not in ["kneel", "jack_gang"] and seat != input_owner(): return false
 	# Consume the whole view before invoking callbacks (including synchronous ones).
 	_commands.clear()
 	_signature = ""
@@ -272,8 +272,8 @@ func submit(seat: int, token: String) -> bool:
 			game._on_detail_skill_clicked(command.value, game.players[seat])
 		"kneel":
 			game._on_kneel_skill_clicked(game.players[seat])
-		"jack_gang_rescue":
-			game._perform_jack_gang_rescue(game.players[seat])
+		"jack_gang":
+			game._perform_jack_gang(game.players[seat])
 	return true
 
 func abort() -> void:

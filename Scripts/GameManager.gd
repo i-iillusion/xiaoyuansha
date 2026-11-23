@@ -7612,6 +7612,7 @@ func _ask_nullification_round_result(desc: String, allowed: Callable = Callable(
 			and (scope.is_empty() or p.is_alive() or (paid_response[0] and p.is_dead()))
 		if not responder_valid.call(): continue
 		var snapshot = HandSelection.new(p)
+		var gang_serial = p.jack_gang_serial
 		var field_snapshot = [p.farm_empty_fields, p.farm_good_fields, p.awakening_revision]
 		var played = "skip"
 		if _is_human(p):
@@ -7625,6 +7626,10 @@ func _ask_nullification_round_result(desc: String, allowed: Callable = Callable(
 		if played == "invalidated" or not responder_valid.call():
 			return {"outcome": NullificationOutcome.INVALIDATED, "actor_name": ""}
 		if played != "skip":
+			# JA-Q17: this same responder may have drawn in Gang and returned to
+			# the original window with a fresh authorization.
+			if played == "card" and p.jack_gang_serial != gang_serial:
+				snapshot = HandSelection.new(p)
 			if not p.is_alive() or _is_kneeling(p) or p.hand != snapshot.hand or p.determined_cards != snapshot.determined:
 				continue
 			# 【是~啊~】（安普提·斯丢皮得）：确认使用无懈可击后询问是否发动（发动流失体力不消耗手牌；无手牌时取消 = 视为没有打出）
@@ -9449,12 +9454,18 @@ func _can_jack_gang_rescue(jack: Player) -> bool:
 		or (pending.seat == jack.seat_index and not _jack_gang_frames.is_empty() \
 			and _jack_gang_frames.back().get("rescue_context") == context)
 
-func _begin_jack_gang(jack: Player) -> Dictionary:
-	var rescue = _can_jack_gang_rescue(jack)
+func _can_start_jack_gang(jack: Player) -> bool:
 	if _game_over or yudaxi.is_active() or not _has_character_body(jack) \
-			or (not jack.is_alive() and not rescue) or not jack.has_jack_angle_skills() or _is_kneeling(jack) \
-			or jack.jack_prestige < 4:
-		return {}
+			or not jack.has_jack_angle_skills() or _is_kneeling(jack) or jack.jack_prestige < 4 \
+			or _choice_prompt_stack.is_empty():
+		return false
+	if jack.is_dying(): return _can_jack_gang_rescue(jack)
+	var pending = _choice_prompt_stack.back()
+	return jack.is_alive() and not pending.answer.settled and not pending.answer.paused and pending.answer.allowed.call()
+
+func _begin_jack_gang(jack: Player) -> Dictionary:
+	if not _can_start_jack_gang(jack): return {}
+	var rescue = _can_jack_gang_rescue(jack)
 	var pending = _pause_choice_for_jack_gang()
 	if pending.is_empty(): return {}
 	var frame = {"pending": pending, "revision": turn_manager.get_context_revision(),
@@ -9465,6 +9476,7 @@ func _begin_jack_gang(jack: Player) -> Dictionary:
 		frame.rescue_context = context
 	_jack_gang_frames.append(frame)
 	jack.jack_prestige -= 4
+	jack.jack_gang_serial += 1
 	_public_result("%s 发动【杠】，支付 4 个威望" % jack.player_name)
 	var batch = _draw_blank_cards(jack, 1, ExtraDrawBatch.Context.EXTRA, false, rescue)
 	_sync_all_ui()
@@ -9484,15 +9496,64 @@ func _finish_jack_gang(frame: Dictionary) -> void:
 	_jack_gang_frames.pop_back()
 	_resume_choice_after_jack_gang(frame.pending)
 
+func _jack_gang_frame_current(jack: Player, frame: Dictionary) -> bool:
+	return not _game_over and not _jack_gang_frames.is_empty() \
+		and is_same(_jack_gang_frames.back(), frame) and frame.revision == turn_manager.get_context_revision() \
+		and frame.generation == _dying_lifecycle_generation and _has_character_body(jack) \
+		and jack.has_jack_angle_skills() and not _is_kneeling(jack) and jack.general_reset_revision == frame.general_reset
+
+func _jack_gang_basic_choices(jack: Player) -> Array[Dictionary]:
+	var choices: Array[Dictionary] = []
+	if jack.hp < jack.max_hp and HandPayment.has_card(jack, CardData.CardSubType.PEACH):
+		choices.append({"sub": CardData.CardSubType.PEACH, "target": jack})
+	var targets = _get_strike_targets(jack)
+	for sub in [CardData.CardSubType.STRIKE, CardData.CardSubType.FIRE_STRIKE, CardData.CardSubType.THUNDER_STRIKE]:
+		if HandPayment.has_card(jack, sub):
+			for target in targets:
+				choices.append({"sub": sub, "target": target})
+	return choices
+
+func _perform_jack_gang(jack: Player) -> void:
+	if not _can_start_jack_gang(jack): return
+	if jack.is_dying():
+		await _perform_jack_gang_rescue(jack)
+		return
+	var frame = await _begin_jack_gang(jack)
+	if frame.is_empty(): return
+	var current = func(): return _jack_gang_frame_current(jack, frame) and jack.is_alive()
+	var choices = _jack_gang_basic_choices(jack)
+	if current.call() and not choices.is_empty():
+		_set_input_player(jack)
+		var labels = choices.map(func(option):
+			return "对%s使用【%s】" % [option.target.player_name, CardData.get_type_name(option.sub)])
+		var index = await _show_choice_popup("【杠】使用一张主动牌，或保留摸到的牌", labels, current)
+		if index >= 0 and current.call() and _jack_gang_basic_choices(jack).has(choices[index]):
+			var option = choices[index]
+			if option.sub == CardData.CardSubType.PEACH:
+				await _pay_jack_gang_peach(jack, current)
+			else:
+				await _resolve_borrowed_strike(jack, [option.target], option.sub, current)
+	_finish_jack_gang(frame)
+
+func _pay_jack_gang_peach(jack: Player, current: Callable) -> void:
+	var card = HandPayment.take_card(jack, CardData.CardSubType.PEACH)
+	if card == null: return
+	deck.discard(card)
+	var action = _record_card_action(jack, card, CardActionEvent.Kind.USE, true, false, [jack])
+	if await _before_heinrich_card_effect(action, action.sub_type) == CHOICE_INVALID \
+			or await _await_hand_awakening(jack) == CHOICE_INVALID or not current.call():
+		_abandon_card_actions([action])
+		return
+	_heal_with_staff(jack)
+	_complete_card_actions([action])
+	_sync_all_ui()
+
 func _perform_jack_gang_rescue(jack: Player) -> void:
 	if not _can_jack_gang_rescue(jack): return
 	var frame = await _begin_jack_gang(jack)
 	if frame.is_empty(): return
 	var valid = func():
-		return not _game_over and not _jack_gang_frames.is_empty() \
-			and is_same(_jack_gang_frames.back(), frame) and frame.revision == turn_manager.get_context_revision() \
-			and frame.generation == _dying_lifecycle_generation and _has_character_body(jack) \
-			and jack.has_jack_angle_skills() and jack.general_reset_revision == frame.general_reset \
+		return _jack_gang_frame_current(jack, frame) \
 			and _dying_contexts.get(jack) == frame.rescue_context and _rescue_options(jack, jack).has(CardData.CardSubType.PEACH)
 	if valid.call():
 		_set_input_player(jack)

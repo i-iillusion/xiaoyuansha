@@ -58,6 +58,7 @@ func run():
 	await check_nested_gang(fixture)
 	await check_gang_yudaxi_priority(fixture)
 	await check_gang_rescue(fixture)
+	await check_gang_active_card(fixture)
 	print("RESULT: %d asserts, %d failures" % [checks, failures])
 	quit(1 if failures else 0)
 
@@ -456,6 +457,60 @@ func check_gang_rescue(fixture):
 		else:
 			check(jack.hand_size() == 1 and jack.jack_prestige == 0,
 				"I05j-Q13 Gang's drawn card remains after the resumed rescue")
+		bridge.game = null
+		bridge.queue_free()
+		await fixture.dispose(self, game)
+
+func start_gang_nullification(game, results: Array) -> void:
+	results.append(await game._ask_nullification_round_result("【决斗】是否打出无懈？"))
+
+func check_gang_active_card(fixture):
+	var controls = load("res://Test/i05_sally_smoking_action_cases.gd").new()
+	for mode in ["hold", "current_responder", "peach", "strike"]:
+		var game = fixture.fixture(self)
+		var current: Player = game.players[1]
+		var jack: Player = current if mode == "current_responder" else game.players[2]
+		jack.general_name = "杰克·安格"
+		jack.jack_angle_enabled = true
+		jack.jack_prestige = 4
+		jack.hp = 3
+		game.turn_manager._set_turn_count("strike", 1, jack.seat_index)
+		current.hand.assign([CardBase.create(CardData.CardSubType.NULLIFICATION)])
+		game._nullify_override = Callable()
+		var bridge = LanGameBridge.new()
+		root.add_child(bridge)
+		bridge.game = game
+		var results: Array = []
+		start_gang_nullification(game, results)
+		game._step_remaining = 9.0
+		var gang = bridge.snapshot(jack.seat_index).gang
+		check(bridge.input_owner() == current.seat_index and not gang.is_empty()
+			and bridge.submit(jack.seat_index, gang), "I05j-Q17 Jack may interrupt a real Nullification window")
+		var active_controls = bridge.snapshot(jack.seat_index).controls
+		check(not active_controls.any(func(control): return "无懈" in control.text)
+			and jack.hand_size() == (2 if mode == "current_responder" else 1)
+			and jack.jack_prestige == 0 and results.is_empty(),
+			"I05j-Q17 no Nullification is available as Gang's active card")
+		var button = "取消"
+		if mode == "peach": button = "对%s使用【桃】" % jack.player_name
+		if mode == "strike": button = "对%s使用【杀】" % current.player_name
+		var select = controls.token(bridge, jack.seat_index, button)
+		check(bridge.submit(jack.seat_index, select), "I05j Gang can select or decline a basic active card: " + mode)
+		check(game._step_remaining == 9.0 and bridge.input_owner() == current.seat_index and results.is_empty(),
+			"I05j finishing Gang restores the original Nullification window and its timer")
+		if mode != "current_responder":
+			var skip = controls.token(bridge, current.seat_index, "放弃")
+			check(bridge.submit(current.seat_index, skip), "I05j the original responder can resolve its own window")
+		if mode in ["hold", "current_responder"]:
+			var nullify = controls.token(bridge, jack.seat_index, "打出【无懈可击】")
+			check(bridge.submit(jack.seat_index, nullify) and results.size() == 1 and results[0].actor == jack
+				and jack.hand_size() == (1 if mode == "current_responder" else 0),
+				"I05j-Q17 Jack can pay after resuming the normal chain: " + mode)
+		else:
+			check(jack.hand.is_empty() and results.size() == 1 \
+				and jack.hp == (4 if mode == "peach" else 3) and current.hp == (4 if mode == "strike" else 5)
+				and game.turn_manager._get_turn_count("strike", jack.seat_index) == 1,
+				"I05j Gang commits one active basic card without spending an ordinary Strike allowance")
 		bridge.game = null
 		bridge.queue_free()
 		await fixture.dispose(self, game)
