@@ -53,6 +53,7 @@ func run():
 	await check_revenge(fixture)
 	await check_speak_up_choices(fixture)
 	await check_speak_up_settlement(fixture)
+	await check_gang_prompt_suspension(fixture)
 	print("RESULT: %d asserts, %d failures" % [checks, failures])
 	quit(1 if failures else 0)
 
@@ -236,6 +237,58 @@ func check_speak_up_settlement(fixture):
 		else:
 			check(jack.hand == [strike] and jack.jack_prestige == 3 and dodge_prestige.is_empty(),
 				"I05j declining Speak Up leaves cards and prestige unchanged")
+		bridge.game = null
+		bridge.queue_free()
+		await fixture.dispose(self, game)
+
+func start_gang_dodge(game, results: Array) -> void:
+	results.append(await game._show_dodge_prompt("攻击者", "杀"))
+
+func start_gang_inner(game, results: Array) -> void:
+	results.append(await game._show_choice_popup("【杠】测试插入窗口", ["完成插入窗口"]))
+
+func check_gang_prompt_suspension(fixture):
+	var controls = load("res://Test/i05_sally_smoking_action_cases.gd").new()
+	for mode in ["nested", "immediate", "invalidated"]:
+		var game = fixture.fixture(self)
+		var bridge = LanGameBridge.new()
+		root.add_child(bridge)
+		bridge.game = game
+		game._set_input_player(game.players[2])
+		var results: Array = []
+		start_gang_dodge(game, results)
+		var old_token = controls.token(bridge, 2, "出【闪】")
+		var old_timeout = game._countdown_on_timeout
+		game._step_remaining = 12.0
+		var pending = game._pause_choice_for_jack_gang()
+		pending.answer.submit(1)
+		old_timeout.call()
+		check(results.is_empty() and pending.answer.paused and not game._countdown_active,
+			"I05j-Q3 pause ignores original input and timeout: " + mode)
+		if mode == "nested":
+			check(not bridge.submit(2, old_token) and not pending.overlay.visible,
+				"I05j-Q3 the suspended window exposes no usable LAN control")
+			game._set_input_player(game.players[0])
+			var inner: Array = []
+			start_gang_inner(game, inner)
+			var inner_token = controls.token(bridge, 0, "完成插入窗口")
+			check(bridge.input_owner() == 0 and not bridge.submit(2, inner_token) and bridge.submit(0, inner_token),
+				"I05j-Q3 nested choices belong to the interrupting seat")
+			check(inner == [0] and results.is_empty() and not game._countdown_active,
+				"I05j-Q3 closing the inner window does not start the suspended clock")
+		if mode == "invalidated":
+			game.turn_manager.play_actor_idx = 1
+			game.turn_manager.play_actor_idx = 0
+		game._resume_choice_after_jack_gang(pending)
+		if mode == "invalidated":
+			check(results == [GameManager.CHOICE_INVALID] and game._choice_prompt_stack.is_empty(),
+				"I05j-Q3 a changed original context cannot be restored")
+		else:
+			check(bridge.input_owner() == 2 and game._step_remaining == 12.0 and not bridge.submit(2, old_token),
+				"I05j-Q3 resume restores the original owner and budget with a fresh token")
+			var current_token = controls.token(bridge, 2, "出【闪】")
+			check(not current_token.is_empty() and bridge.submit(2, current_token) and results == [1],
+				"I05j-Q3 the original response can be submitted once after resuming")
 		bridge.game = null
 		bridge.queue_free()
 		await fixture.dispose(self, game)

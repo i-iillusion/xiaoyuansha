@@ -118,6 +118,8 @@ func _refresh_commands() -> void:
 	# Timing text deliberately excluded: a ticking clock must not expire a click.
 	var shape: Array = [input_owner(), game.turn_manager.get_context_revision(),
 		root.get_instance_id() if root != null else 0, _targeting(), game._game_over]
+	if not game._choice_prompt_stack.is_empty():
+		shape.append(game._choice_prompt_stack.back().answer.input_revision)
 	var selector_busy = root is CardSelector and root._confirm_pending
 	shape.append(selector_busy)
 	shape.append(acting_unit())

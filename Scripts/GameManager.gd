@@ -9355,7 +9355,7 @@ func _wait_choice_prompt(overlay: Control, answer: ChoicePromptAnswer, allowed: 
 	# tree_exiting内不能立即恢复调用者，否则其下一窗口会在父节点忙时add_child。
 	var close = func(): answer.submit.call_deferred(CHOICE_INVALID)
 	var watch = func():
-		if answer.allowed.is_valid() and not answer.allowed.call():
+		if not answer.paused and answer.allowed.is_valid() and not answer.allowed.call():
 			answer.submit(CHOICE_INVALID)
 	var tree = get_tree()
 	game_over.connect(stop)
@@ -9390,6 +9390,9 @@ func _wait_choice_prompt(overlay: Control, answer: ChoicePromptAnswer, allowed: 
 	return result
 
 func _start_choice_countdown(pending: Dictionary):
+	if pending.answer.paused:
+		_halt_countdown()
+		return
 	_select_time_bank(int(pending.get("seat", 0)))
 	# 超时是有效取消；先答复后由等待者销毁窗口，避免误判为外部关闭。
 	_halt_countdown()
@@ -9405,6 +9408,32 @@ func _start_choice_countdown(pending: Dictionary):
 		if generation == _countdown_generation:
 			pending.answer.submit(-1)
 	_update_countdown_label()
+
+func _pause_choice_for_jack_gang() -> Dictionary:
+	if _game_over or _choice_prompt_stack.is_empty(): return {}
+	var pending = _choice_prompt_stack.back()
+	var answer: ChoicePromptAnswer = pending.answer
+	if answer.settled or answer.paused or not answer.allowed.call(): return {}
+	if pending.generation == _countdown_generation:
+		pending.step = _step_remaining
+	answer.paused = true
+	pending.overlay.hide()
+	_halt_countdown()
+	return pending
+
+func _resume_choice_after_jack_gang(pending: Dictionary) -> void:
+	if pending.is_empty() or _choice_prompt_stack.is_empty() \
+			or not is_same(_choice_prompt_stack.back(), pending):
+		return
+	var answer: ChoicePromptAnswer = pending.answer
+	if not answer.paused or answer.settled: return
+	answer.paused = false
+	if not answer.allowed.call():
+		answer.submit(CHOICE_INVALID)
+		return
+	pending.overlay.show()
+	_restore_input_owner()
+	_start_choice_countdown(pending)
 
 # 通用按钮选择弹窗（锚点居中）：返回选中索引，取消返回 -1
 func _show_choice_popup(title: String, buttons: Array, allowed: Callable = Callable(), include_cancel: bool = true, initial_step: float = STEP_SECONDS, remaining_out: Array = []) -> int:
