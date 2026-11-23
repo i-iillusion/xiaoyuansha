@@ -89,6 +89,46 @@ func gain_basketball_marks(amount: int, enter_playing: bool = false) -> void:
 	if enter_playing or general_name == "托尼·巴斯基得博":
 		playing_basketball = true
 
+# I05k: Christine server capabilities (not general-card state) and per-turn skill disable registry.
+var christine_yourong_enabled := false
+var christine_ei_enabled := false
+var christine_yourong_turn := -1
+var christine_ei_used_turn := -1
+var ei_disabled_skills: Dictionary = {}
+
+func has_christine_yourong() -> bool:
+	return christine_yourong_enabled and has_general_skill("克莉丝汀·艾") and not is_dead() and not unit_disappeared
+
+func has_christine_ei() -> bool:
+	return christine_ei_enabled and has_general_skill("克莉丝汀·艾") and not is_dead() and not unit_disappeared
+
+func is_skill_disabled_by_ei(skill_id: String, current_turn_id: int) -> bool:
+	return current_turn_id >= 0 and int(ei_disabled_skills.get(skill_id, -1)) == current_turn_id
+
+func disable_skill_for_turn(skill_id: String, current_turn_id: int) -> void:
+	if skill_id.is_empty() or current_turn_id < 0:
+		return
+	ei_disabled_skills = ei_disabled_skills.duplicate()
+	ei_disabled_skills[skill_id] = current_turn_id
+
+func active_ei_disabled_skills(current_turn_id: int = -1) -> Array[String]:
+	var active: Array[String] = []
+	for key in ei_disabled_skills:
+		if current_turn_id < 0 or int(ei_disabled_skills[key]) == current_turn_id:
+			active.append(str(key))
+	active.sort()
+	return active
+
+func clear_expired_ei_disables(current_turn_id: int) -> void:
+	if ei_disabled_skills.is_empty():
+		return
+	var kept: Dictionary = {}
+	for key in ei_disabled_skills:
+		if int(ei_disabled_skills[key]) == current_turn_id:
+			kept[key] = current_turn_id
+	if kept.size() != ei_disabled_skills.size():
+		ei_disabled_skills = kept
+
 func philipp_han_healing(marks: int, in_play: bool) -> int:
 	@warning_ignore("integer_division")
 	return marks * (4 if in_play else 1) / 3
@@ -221,7 +261,8 @@ const GENERAL_STATE_FIELDS = ["general_name", "gender", "awoken", "sally_first_d
 	"philipp_han_marks", "philipp_han_pending_marks", "philipp_han_paid_turn", "philipp_english_round", "nathaniel_slim", "nathaniel_extra_draw",
 	"nathaniel_wine_loss_turn", "nathaniel_wine_rescue_pending", "nathaniel_auto_wine_bonus",
 	"jack_prestige", "jack_revenge_source_id",
-	"basketball_marks", "playing_basketball", "tony_match_round"]
+	"basketball_marks", "playing_basketball", "tony_match_round",
+	"christine_yourong_turn", "christine_ei_used_turn", "ei_disabled_skills"]
 # I05c-3a: limited-skill state belongs to the general, identities do not.
 var spy_used := false
 # I05b-2a: general-card resources, restored by Sage; not physical cards.

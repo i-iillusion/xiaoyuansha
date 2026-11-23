@@ -100,6 +100,10 @@ func _populate():
 			skills.append("【篮球】出牌阶段，可弃一张手牌获得1个篮球标记，或将至少1个篮球标记交给一名其他角色并使其进入【打球】状态。")
 		if _player.has_tony_match():
 			skills.append("【篮球比赛】出牌阶段一轮限一次，除你外所有参赛角色均【打球】时，发动篮球比赛。")
+		if _player.has_christine_yourong():
+			skills.append("【有容】摸牌阶段可多摸一张牌；若发动且本回合未使用【èi】，回合结束阶段失去1点体力。")
+		if _player.has_christine_ei():
+			skills.append("【èi】同区其他角色使用非锁定/非觉醒/非限定技时，可弃1张手牌或失1体力使其本回合失效。")
 	if skills.is_empty():
 		var skill_label = Label.new()
 		var status = GeneralData.get_implementation_status(_player.general_name)
@@ -276,6 +280,13 @@ func _populate():
 		var ball_status = Label.new()
 		ball_status.text = "🏀 打球状态"
 		_status_container.add_child(ball_status)
+		has_status = true
+
+	var ei_disabled = _player.active_ei_disabled_skills()
+	if not ei_disabled.is_empty():
+		var ei_status = Label.new()
+		ei_status.text = "🚫 本回合失效技能：" + "、".join(ei_disabled)
+		_status_container.add_child(ei_status)
 		has_status = true
 
 	if not has_status:

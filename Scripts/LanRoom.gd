@@ -212,6 +212,8 @@ func _state_changed(state: Dictionary) -> void:
 		if int(player.get("good_deed_marks", 0)) > 0: text += "\n好事：%d" % player.good_deed_marks
 		if int(player.get("basketball_marks", 0)) > 0: text += "\n篮球：%d" % player.basketball_marks
 		if player.get("playing_basketball", false): text += "\n打球中"
+		var ei_disabled: Array = player.get("ei_disabled_skills", [])
+		if not ei_disabled.is_empty(): text += "\n本回合失效：" + "、".join(ei_disabled)
 		if player.general == "辛巴·古德曼": text += "\n团费累计：%d" % int(player.get("tuanfei_extra_draws", 0))
 		if player.general == "克里斯·西弗": text += "\n火龙蛋：%d" % int(player.get("eggs", 0))
 		if player.general == "大卫·法米尔": text += "\n空田：%d  好田：%d" % [int(player.get("empty_fields", 0)), int(player.get("good_fields", 0))]
