@@ -61,6 +61,7 @@ func run():
 	await check_gang_active_card(fixture)
 	await check_gang_mid_judgment(fixture)
 	await check_gang_prep_quota(fixture)
+	await check_gang_equipment(fixture)
 	print("RESULT: %d asserts, %d failures" % [checks, failures])
 	quit(1 if failures else 0)
 
@@ -172,6 +173,55 @@ func check_speak_up_choices(fixture):
 	check(game._spawn_mountain_at(jim, 1, 2) != null and game._spawn_mountain_at(jim, 3, 4) != null
 		and game._jack_speak_up_choices(jack, chain.damage).is_empty(), "I05j distance bypass preserves mountain partitions")
 	await fixture.dispose(self, game)
+
+func check_gang_equipment(fixture):
+	for scenario in ["replace", "cancel", "preempt"]:
+		var game = fixture.fixture(self)
+		var jack: Player = game.players[0]
+		var responder: Player = game.players[1]
+		jack.general_name = "杰克·安格"
+		jack.jack_angle_enabled = true
+		jack.jack_prestige = 4
+		jack.hp = 2
+		var lion = CardBase.create(CardData.CardSubType.SILVER_LION)
+		jack.equip_card_to_slot("armor", lion)
+		if scenario == "preempt":
+			var sao: Player = game.players[2]
+			sao.general_name = "安普提·斯丢皮得"
+			var hidden = CardBase.create(CardData.CardSubType.HIDDEN_EQUIPMENT)
+			hidden.hidden_category = "armor"
+			sao.equip_hidden_card_to_slot("armor", hidden)
+			game._sao_reveal_override = func(): return true
+		var bridge = LanGameBridge.new()
+		root.add_child(bridge)
+		bridge.game = game
+		var controls = load("res://Test/i05_sally_smoking_action_cases.gd").new()
+		game._set_input_player(responder)
+		var results: Array = []
+		start_gang_dodge(game, results)
+		game._step_remaining = 7.0
+		check(bridge.submit(0, bridge.snapshot(0).gang) and bridge.submit(0,
+			controls.token(bridge, 0, "使用【八卦阵】")), "I05j Gang offers an unclaimed armor out of turn")
+		if scenario == "replace":
+			check(bridge.submit(0, controls.token(bridge, 0, "用【八卦阵】替换【白银狮子】"))
+				and jack.get_armor() == CardData.CardSubType.BAGUA_ZHEN and jack.hp == 3
+				and game.equipment_pool.is_claimed(CardData.CardSubType.BAGUA_ZHEN)
+				and game.deck._discard.count(lion) == 1 and jack.hand.is_empty(),
+				"I05j Gang consumes one card on confirmation and applies the ordinary loss effect")
+		else:
+			if scenario == "cancel":
+				check(bridge.submit(0, controls.token(bridge, 0, "取消")),
+					"I05j Gang allows backing out of the armor replacement")
+			check(jack.get_equipment_card("armor") == lion and jack.hp == 2 and jack.hand == [null]
+				and game.equipment_pool.is_claimed(CardData.CardSubType.BAGUA_ZHEN) == (scenario == "preempt"),
+				"I05j Gang leaves the hand and the old equipment intact after cancellation or Sao preemption")
+		check(jack.jack_prestige == 0 and bridge.input_owner() == responder.seat_index
+			and game._step_remaining == 7.0 and results.is_empty(),
+			"I05j equipment restores the suspended response and remaining time")
+		bridge.submit(responder.seat_index, controls.token(bridge, responder.seat_index, "出【闪】"))
+		bridge.game = null
+		bridge.queue_free()
+		await fixture.dispose(self, game)
 
 func start_speak_up(game, source, victim, outcomes: Array) -> void:
 	outcomes.append(await game._deal_damage_result(source, victim, 1, PHYSICAL))

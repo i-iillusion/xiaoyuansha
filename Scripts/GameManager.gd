@@ -3477,8 +3477,8 @@ func _take_play_card(p: Player, sub: CardData.CardSubType) -> CardBase:
 	return selected
 
 # 武器/防具替换的防御性回装凭据；任意牌失败后必须仍是任意牌。
-func _equipment_payment_receipt(p: Player, sub: CardData.CardSubType) -> Dictionary:
-	if _pending_determined_card != null:
+func _equipment_payment_receipt(p: Player, sub: CardData.CardSubType, use_pending: bool = true) -> Dictionary:
+	if use_pending and _pending_determined_card != null:
 		var index = p.determined_cards.find(_pending_determined_card)
 		if index < 0 or _pending_determined_card.sub_type != sub:
 			return {}
@@ -3490,10 +3490,10 @@ func _equipment_payment_receipt(p: Player, sub: CardData.CardSubType) -> Diction
 	return {"zone": zone, "index": selected.index, "blank": zone[selected.index] == null, "pending": null}
 
 # EQ-04：名称占用不妨碍未弃置的同一原牌再装备；任意牌或另一具体牌不能新造同名。
-func _can_play_equipment_instance(p: Player, sub: CardData.CardSubType) -> bool:
+func _can_play_equipment_instance(p: Player, sub: CardData.CardSubType, use_pending: bool = true) -> bool:
 	if not equipment_pool.is_claimed(sub):
 		return true
-	var receipt = _equipment_payment_receipt(p, sub)
+	var receipt = _equipment_payment_receipt(p, sub, use_pending)
 	if receipt.is_empty() or receipt.blank:
 		return false
 	var zone: Array[CardBase] = receipt.zone
@@ -3537,10 +3537,14 @@ func _replace_play_equipment_if_current(p: Player, slot: String, sub: CardData.C
 			or p.equipment.get(slot, -1) != old_sub or p.get_equipment_card(slot) != old_card \
 			or not _can_play_equipment_instance(p, sub):
 		return false
-	var receipt = _equipment_payment_receipt(p, sub)
+	return await _pay_and_place_equipment(p, slot, sub, old_sub, old_card)
+
+func _pay_and_place_equipment(p: Player, slot: String, sub: CardData.CardSubType,
+		old_sub: int, old_card: CardBase, use_pending: bool = true) -> bool:
+	var receipt = _equipment_payment_receipt(p, sub, use_pending)
 	if receipt.is_empty():
 		return false
-	var incoming = _take_play_card(p, sub)
+	var incoming = _take_play_card(p, sub) if use_pending else HandPayment.take_card(p, sub)
 	if incoming == null:
 		return false
 	var prepared = await _prepare_heinrich_equipment(p, incoming, slot, old_sub, old_card)
@@ -3561,7 +3565,7 @@ func _replace_play_equipment_if_current(p: Player, slot: String, sub: CardData.C
 		deck.discard(removed)
 	var action: CardActionEvent = prepared.action
 	if action == null: action = _record_card_action(p, incoming)
-	_claim_equipment_name(sub, incoming)
+	if not Player.MOUNT_SLOTS.has(slot): _claim_equipment_name(sub, incoming)
 	if await _await_hand_awakening(p) == CHOICE_INVALID:
 		_abandon_card_actions([action])
 		return false
@@ -9253,19 +9257,22 @@ func _reveal_hidden_slot_as(p: Player, slot: String, source: CardBase,
 
 # C-S1～3：抢先只适用于其他角色尚未成功声明的唯一武器/防具。
 # true 表示原装备动作应停止（已被抢先，或等待后动作失效）；从未先收取手牌。
-func _try_sao_preempt(equipper: Player, sub: CardData.CardSubType, type_key: String) -> bool:
+func _try_sao_preempt(equipper: Player, sub: CardData.CardSubType, type_key: String, independent: Callable = Callable()) -> bool:
 	if not ["weapon", "armor"].has(type_key) or equipment_pool.is_claimed(sub):
 		return false
 	var revision = turn_manager.get_context_revision()
 	var snapshot = HandSelection.new(equipper)
 	var pending = _pending_determined_card
 	var old_equipment = _equipment_resource_for_pick(equipper, type_key)
+	var equip_allowed = func():
+		if independent.is_valid(): return independent.call() and HandPayment.has_card(equipper, sub)
+		return turn_manager.can_play_card() and _play_actor() == equipper \
+			and _pending_determined_card == pending and _has_play_card(equipper, sub)
 	var action_valid = func():
 		return not _game_over and _has_character_body(equipper) and equipper.is_alive() and not _is_kneeling(equipper) \
-			and turn_manager.can_play_card() and _play_actor() == equipper \
+			and equip_allowed.call() \
 			and turn_manager.get_context_revision() == revision \
 			and equipper.hand == snapshot.hand and equipper.determined_cards == snapshot.determined \
-			and _pending_determined_card == pending and _has_play_card(equipper, sub) \
 			and _equipment_resource_for_pick(equipper, type_key) == old_equipment
 	if not action_valid.call():
 		return true
@@ -9545,6 +9552,12 @@ func _jack_gang_choices(jack: Player) -> Array[Dictionary]:
 			choices.append({"sub": sub, "target": target})
 	for sub in GLOBAL_TRICKS:
 		if HandPayment.has_card(jack, sub): choices.append({"sub": sub, "target": null})
+	for sub in CardData.get_playable_sub_types():
+		var slot = CardData.get_equipment_slot_type(sub)
+		if slot.is_empty() or not HandPayment.has_card(jack, sub): continue
+		if slot != "mount" and (jack.equipment.get(slot, -1) == sub or not _can_play_equipment_instance(jack, sub, false)):
+			continue
+		choices.append({"sub": sub, "target": null})
 	return choices
 
 func _perform_jack_gang(jack: Player) -> void:
@@ -9562,7 +9575,7 @@ func _perform_jack_gang(jack: Player) -> void:
 			var label = "使用【%s】" % CardData.get_type_name(option.sub)
 			return label if option.target == null else "对%s%s" % [option.target.player_name, label])
 		var remaining = [STEP_SECONDS]
-		var index = await _show_choice_popup("【杠】使用一张主动牌，或保留摸到的牌", labels, current, true, STEP_SECONDS, remaining)
+		var index = await _show_choice_popup("【杠】使用一张主动牌，或保留摸到的牌", labels, current, true, STEP_SECONDS, remaining, true)
 		if index >= 0 and current.call() and _jack_gang_choices(jack).has(choices[index]):
 			var option = choices[index]
 			if option.sub in [CardData.CardSubType.PEACH, CardData.CardSubType.WINE]:
@@ -9571,9 +9584,44 @@ func _perform_jack_gang(jack: Player) -> void:
 				await _pay_jack_gang_delayed_trick(jack, option.target, option.sub, current)
 			elif option.sub in TARGET_TRICKS or option.sub in GLOBAL_TRICKS:
 				await _pay_jack_gang_trick(jack, option.target, option.sub, current, remaining[0])
+			elif not CardData.get_equipment_slot_type(option.sub).is_empty():
+				await _pay_jack_gang_equipment(jack, option.sub, current, remaining[0])
 			else:
 				await _pay_jack_gang_strike(jack, option.target, option.sub, current, remaining[0])
 	_finish_jack_gang(frame)
+
+func _pay_jack_gang_equipment(jack: Player, sub: int, current: Callable, remaining: float) -> void:
+	var kind = CardData.get_equipment_slot_type(sub)
+	var slot: String = kind
+	var equipped: Dictionary = jack.equipment.duplicate()
+	var original: Dictionary = {}
+	for occupied in equipped: original[occupied] = _equipment_resource_for_pick(jack, occupied)
+	if kind != "mount":
+		if await _try_sao_preempt(jack, sub, slot, current): return
+		if not _can_play_equipment_instance(jack, sub, false): return
+		if equipped.has(slot) and equipped[slot] != CardData.CardSubType.HIDDEN_EQUIPMENT:
+			_set_input_player(jack)
+			var label = "用【%s】替换【%s】" % [CardData.get_type_name(sub), CardData.get_type_name(equipped[slot])]
+			if await _show_choice_popup("【杠】确认替换装备", [label], current, true, remaining) != 0: return
+	else:
+		slot = jack.get_free_mount_slot()
+		if slot.is_empty():
+			var slots = jack.get_mount_slots()
+			var labels = slots.map(func(occupied): return "%s：【%s】" % [
+				Player.EQUIP_SLOT_NAMES[occupied], CardData.get_type_name(equipped[occupied])])
+			_set_input_player(jack)
+			var pick = await _show_choice_popup("【杠】选择替换的坐骑", labels, current, true, remaining)
+			if pick < 0: return
+			slot = slots[pick]
+	var old_sub: int = equipped.get(slot, -1)
+	var old_card: CardBase = original.get(slot)
+	if not current.call() or jack.equipment.get(slot, -1) != old_sub \
+			or _equipment_resource_for_pick(jack, slot) != old_card \
+			or (kind != "mount" and not _can_play_equipment_instance(jack, sub, false)):
+		return
+	if await _pay_and_place_equipment(jack, slot, sub, old_sub, old_card, false):
+		_public_result("%s 装备了【%s】" % [jack.player_name, CardData.get_type_name(sub)])
+		_sync_all_ui()
 
 func _pay_jack_gang_trick(jack: Player, target: Player, sub: int, current: Callable, remaining: float) -> void:
 	var targets: Array[Player] = []
@@ -9692,7 +9740,7 @@ func _perform_jack_gang_rescue(jack: Player) -> void:
 	_finish_jack_gang(frame)
 
 # 通用按钮选择弹窗（锚点居中）：返回选中索引，取消返回 -1
-func _show_choice_popup(title: String, buttons: Array, allowed: Callable = Callable(), include_cancel: bool = true, initial_step: float = STEP_SECONDS, remaining_out: Array = []) -> int:
+func _show_choice_popup(title: String, buttons: Array, allowed: Callable = Callable(), include_cancel: bool = true, initial_step: float = STEP_SECONDS, remaining_out: Array = [], scroll_options: bool = false) -> int:
 	if _game_over:
 		return CHOICE_INVALID
 	if buttons.is_empty():
@@ -9723,14 +9771,27 @@ func _show_choice_popup(title: String, buttons: Array, allowed: Callable = Calla
 	var hbox = HBoxContainer.new()
 	hbox.alignment = BoxContainer.ALIGNMENT_CENTER
 	hbox.add_theme_constant_override("separation", 14)
-	vbox.add_child(hbox)
+	var button_parent: Container = hbox
+	if scroll_options:
+		var scroll = ScrollContainer.new()
+		scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		scroll.custom_minimum_size = Vector2(540, 264)
+		scroll.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		vbox.add_child(scroll)
+		var rows = VBoxContainer.new()
+		rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		scroll.add_child(rows)
+		button_parent = rows
+		hbox.free()
+	else:
+		vbox.add_child(hbox)
 
 	for i in buttons.size():
 		var btn = Button.new()
 		btn.text = buttons[i]
 		btn.custom_minimum_size = Vector2(190, 44)
 		btn.pressed.connect(answer.submit.bind(i), CONNECT_ONE_SHOT)
-		hbox.add_child(btn)
+		button_parent.add_child(btn)
 
 	var cancel_btn = Button.new()
 	cancel_btn.text = "取消"
