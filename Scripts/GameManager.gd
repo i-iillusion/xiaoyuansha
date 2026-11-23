@@ -9436,26 +9436,45 @@ func _resume_choice_after_jack_gang(pending: Dictionary) -> void:
 	_restore_input_owner()
 	_start_choice_countdown(pending)
 
-func _begin_jack_gang(jack: Player) -> Dictionary:
+func _can_jack_gang_rescue(jack: Player) -> bool:
 	if _game_over or yudaxi.is_active() or not _has_character_body(jack) \
-			or not jack.is_alive() or not jack.has_jack_angle_skills() or _is_kneeling(jack) \
+			or not jack.has_jack_angle_skills() or _is_kneeling(jack) or jack.jack_prestige < 4 \
+			or not jack.is_dying() or _choice_prompt_stack.is_empty():
+		return false
+	var context = _dying_contexts.get(jack)
+	if context == null or context.stage != DyingContext.Stage.RESCUE: return false
+	var pending = _choice_prompt_stack.back()
+	if pending.answer.settled or pending.answer.paused or not pending.answer.allowed.call(): return false
+	return (pending.overlay.has_meta("rescue_target") and pending.overlay.get_meta("rescue_target") == jack) \
+		or (pending.seat == jack.seat_index and not _jack_gang_frames.is_empty() \
+			and _jack_gang_frames.back().get("rescue_context") == context)
+
+func _begin_jack_gang(jack: Player) -> Dictionary:
+	var rescue = _can_jack_gang_rescue(jack)
+	if _game_over or yudaxi.is_active() or not _has_character_body(jack) \
+			or (not jack.is_alive() and not rescue) or not jack.has_jack_angle_skills() or _is_kneeling(jack) \
 			or jack.jack_prestige < 4:
 		return {}
 	var pending = _pause_choice_for_jack_gang()
 	if pending.is_empty(): return {}
 	var frame = {"pending": pending, "revision": turn_manager.get_context_revision(),
 		"generation": _dying_lifecycle_generation, "general_reset": jack.general_reset_revision}
+	if rescue:
+		var context: DyingContext = _dying_contexts[jack]
+		context.jack_gang_rescue_serial += 1
+		frame.rescue_context = context
 	_jack_gang_frames.append(frame)
 	jack.jack_prestige -= 4
 	_public_result("%s 发动【杠】，支付 4 个威望" % jack.player_name)
-	var batch = _draw_blank_cards(jack, 1)
+	var batch = _draw_blank_cards(jack, 1, ExtraDrawBatch.Context.EXTRA, false, rescue)
 	_sync_all_ui()
 	var reaction = await _resolve_corruption_batch(batch)
 	if reaction == CHOICE_INVALID or _game_over or _jack_gang_frames.is_empty() \
 			or not is_same(_jack_gang_frames.back(), frame) \
 			or turn_manager.get_context_revision() != frame.revision \
 			or _dying_lifecycle_generation != frame.generation or not _has_character_body(jack) \
-			or not jack.is_alive() or jack.general_reset_revision != frame.general_reset:
+			or (not jack.is_alive() and (not rescue or not jack.is_dying())) \
+			or jack.general_reset_revision != frame.general_reset:
 		_finish_jack_gang(frame)
 		return {}
 	return frame
@@ -9464,6 +9483,23 @@ func _finish_jack_gang(frame: Dictionary) -> void:
 	if _jack_gang_frames.is_empty() or not is_same(_jack_gang_frames.back(), frame): return
 	_jack_gang_frames.pop_back()
 	_resume_choice_after_jack_gang(frame.pending)
+
+func _perform_jack_gang_rescue(jack: Player) -> void:
+	if not _can_jack_gang_rescue(jack): return
+	var frame = await _begin_jack_gang(jack)
+	if frame.is_empty(): return
+	var valid = func():
+		return not _game_over and not _jack_gang_frames.is_empty() \
+			and is_same(_jack_gang_frames.back(), frame) and frame.revision == turn_manager.get_context_revision() \
+			and frame.generation == _dying_lifecycle_generation and _has_character_body(jack) \
+			and jack.has_jack_angle_skills() and jack.general_reset_revision == frame.general_reset \
+			and _dying_contexts.get(jack) == frame.rescue_context and _rescue_options(jack, jack).has(CardData.CardSubType.PEACH)
+	if valid.call():
+		_set_input_player(jack)
+		var choice = await _show_choice_popup("【杠】是否使用【桃】自救？", ["使用【桃】"], valid)
+		if choice == 0 and valid.call():
+			await _use_dying_card(jack, CardData.CardSubType.PEACH)
+	_finish_jack_gang(frame)
 
 # 通用按钮选择弹窗（锚点居中）：返回选中索引，取消返回 -1
 func _show_choice_popup(title: String, buttons: Array, allowed: Callable = Callable(), include_cancel: bool = true, initial_step: float = STEP_SECONDS, remaining_out: Array = []) -> int:
@@ -15177,7 +15213,7 @@ func _run_rescue_round(dying: Player) -> int:
 			break
 	return 0 if valid.call() else CHOICE_INVALID
 
-func _ask_rescue_card(rescuer: Player, dying: Player) -> int:
+func _ask_rescue_card(rescuer: Player, dying: Player, initial_step: float = STEP_SECONDS) -> int:
 	if _rescue_choice_pending.has(dying): return CHOICE_INVALID
 	var options = _rescue_options(rescuer, dying)
 	if options.is_empty():
@@ -15188,27 +15224,36 @@ func _ask_rescue_card(rescuer: Player, dying: Player) -> int:
 	var generation = _dying_lifecycle_generation
 	var revision = turn_manager.get_context_revision()
 	var context = _dying_contexts.get(dying)
+	var gang_serial = context.jack_gang_rescue_serial if context != null else 0
 	var snapshot = HandSelection.new(rescuer)
 	var eggs = rescuer.fire_dragon_eggs
 	var fields = [rescuer.farm_empty_fields, rescuer.farm_good_fields, rescuer.awakening_revision]
 	var han = [rescuer.philipp_han_marks, rescuer.general_reset_revision]
-	var valid = func():
+	var current = func():
 		return not _game_over and generation == _dying_lifecycle_generation \
 			and _has_character_body(rescuer) and _has_character_body(dying) and not rescuer.is_dead() and not dying.is_dead() \
 			and revision == turn_manager.get_context_revision() and _dying_contexts.get(dying) == context \
-			and _rescue_choice_pending.get(dying) == owner \
-			and rescuer.hand == snapshot.hand and rescuer.determined_cards == snapshot.determined \
+			and _rescue_choice_pending.get(dying) == owner
+	var valid = func():
+		return current.call() and rescuer.hand == snapshot.hand and rescuer.determined_cards == snapshot.determined \
 			and rescuer.fire_dragon_eggs == eggs \
 			and (not options.has(RESCUE_HAN) or han == [rescuer.philipp_han_marks, rescuer.general_reset_revision]) \
 			and (not options.has(RESCUE_FIELD_PEACH) or (fields == [rescuer.farm_empty_fields, rescuer.farm_good_fields, rescuer.awakening_revision] and _can_pay_farming_peach(rescuer)))
-	var selected = await _ask_rescue_card_pending(rescuer, dying, options, valid)
-	if not valid.call(): selected = CHOICE_INVALID
+	var remaining = [initial_step]
+	var selected = await _ask_rescue_card_pending(rescuer, dying, options, valid, initial_step, remaining)
+	var retry = false
+	if not current.call(): selected = CHOICE_INVALID
 	elif dying.is_alive(): selected = -1 # 合法的外部救回不误当死亡流程技术失效。
+	elif not valid.call():
+		selected = CHOICE_INVALID
+		retry = rescuer == dying and context != null and context.jack_gang_rescue_serial != gang_serial
 	if _rescue_choice_pending.get(dying) == owner: _rescue_choice_pending.erase(dying)
+	if retry: return await _ask_rescue_card(rescuer, dying, remaining[0])
 	if selected == CHOICE_INVALID: return CHOICE_INVALID
 	return selected if _rescue_options(rescuer, dying).has(selected) else -1
 
-func _ask_rescue_card_pending(rescuer: Player, dying: Player, options: Array[int], valid: Callable) -> int:
+func _ask_rescue_card_pending(rescuer: Player, dying: Player, options: Array[int], valid: Callable,
+		initial_step: float = STEP_SECONDS, remaining: Array = []) -> int:
 	var selected: int
 	if rescuer == dying and rescuer == _local_player() and _dying_peach_override.is_valid():
 		var reply = await _dying_peach_override.call()
@@ -15220,7 +15265,7 @@ func _ask_rescue_card_pending(rescuer: Player, dying: Player, options: Array[int
 	else:
 		var allowed = func(): return valid.call() and dying.is_dying() and not _rescue_options(rescuer, dying).is_empty()
 		_set_input_player(rescuer)
-		selected = await _show_rescue_prompt(rescuer, dying, options, allowed)
+		selected = await _show_rescue_prompt(rescuer, dying, options, allowed, initial_step, remaining)
 	return selected
 
 # 保守 AI 策略，不是规则限制：自救；救公开同阵营者；不读取他人隐藏身份。
@@ -15234,10 +15279,12 @@ func _show_dying_prompt(dying: Player):
 	if sub != CHOICE_INVALID: await _use_rescue_card(dying, dying, sub)
 	return sub
 
-func _show_rescue_prompt(rescuer: Player, dying: Player, options: Array[int], allowed: Callable = Callable()) -> int:
+func _show_rescue_prompt(rescuer: Player, dying: Player, options: Array[int], allowed: Callable = Callable(),
+		initial_step: float = STEP_SECONDS, remaining: Array = []) -> int:
 	var answer = ChoicePromptAnswer.new()
 	var overlay = ColorRect.new()
 	overlay.name = "RescuePrompt"
+	overlay.set_meta("rescue_target", dying)
 	overlay.color = Color(0.3, 0.0, 0.0, 0.6)
 	overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	overlay.mouse_filter = Control.MOUSE_FILTER_STOP
@@ -15280,7 +15327,7 @@ func _show_rescue_prompt(rescuer: Player, dying: Player, options: Array[int], al
 	skip_btn.pressed.connect(answer.submit.bind(-1))
 	vbox.add_child(skip_btn)
 
-	return await _wait_choice_prompt(overlay, answer, allowed)
+	return await _wait_choice_prompt(overlay, answer, allowed, true, initial_step, remaining)
 
 func end_play_phase():
 	if _game_over: return

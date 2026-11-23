@@ -276,6 +276,7 @@ func _state_changed(state: Dictionary) -> void:
 		else: _label(body, "等待房主返回房间；也可离开返回主菜单。")
 		return
 	if not str(state.kneel).is_empty(): _button(body, "下跪 / 解除下跪", func(): _send(state.kneel))
+	if not str(state.get("gang", "")).is_empty(): _button(body, "杠（自救）", func(): _send(state.gang))
 	for text in state.labels: _label(body, str(text))
 	var actions = GridContainer.new()
 	actions.columns = 3

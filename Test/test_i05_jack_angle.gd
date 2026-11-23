@@ -57,6 +57,7 @@ func run():
 	await check_gang_payment(fixture)
 	await check_nested_gang(fixture)
 	await check_gang_yudaxi_priority(fixture)
+	await check_gang_rescue(fixture)
 	print("RESULT: %d asserts, %d failures" % [checks, failures])
 	quit(1 if failures else 0)
 
@@ -405,3 +406,56 @@ func check_gang_yudaxi_priority(fixture):
 	game._finish_jack_gang(frame)
 	game._choice_prompt_stack.back().answer.submit(0)
 	await fixture.dispose(self, game)
+
+func start_jack_dying(game, jack: Player, results: Array) -> void:
+	results.append(await game._resolve_dying(jack, null, "gang_test"))
+
+func check_gang_rescue(fixture):
+	var controls = load("res://Test/i05_sally_smoking_action_cases.gd").new()
+	for mode in ["confirm", "timeout", "own_timeout"]:
+		var rescue_seat = 0 if mode == "own_timeout" else 1
+		var game = fixture.fixture(self, rescue_seat)
+		var jack: Player = game.players[0]
+		var rescuer: Player = game.players[rescue_seat]
+		jack.general_name = "杰克·安格"
+		jack.jack_angle_enabled = true
+		jack.jack_prestige = 4
+		jack.hp = 0
+		var peach = CardBase.create(CardData.CardSubType.PEACH)
+		rescuer.hand.assign([peach])
+		game._rescue_choice_override = Callable()
+		var bridge = LanGameBridge.new()
+		root.add_child(bridge)
+		bridge.game = game
+		var outcomes: Array = []
+		start_jack_dying(game, jack, outcomes)
+		game._step_remaining = 8.0
+		var token = bridge.snapshot(0).gang
+		check(bridge.input_owner() == rescue_seat and not token.is_empty() and bridge.snapshot(1).gang.is_empty()
+			and not bridge.submit(1, token) and bridge.submit(0, token),
+			"I05j-Q16 only dying Jack can interrupt the other seat's real rescue window")
+		var use = controls.token(bridge, 0, "使用【桃】")
+		check(not use.is_empty() and jack.jack_prestige == 0 and jack.hand_size() == (2 if mode == "own_timeout" else 1),
+			"I05j-Q16 Jack pays and can turn the drawn wildcard into Peach")
+		if mode != "confirm":
+			game._countdown_on_timeout.call()
+			var state = bridge.snapshot(rescue_seat)
+			var option = state.controls.filter(func(control): return "桃" in control.text and not control.disabled)
+			check(bridge.input_owner() == rescue_seat and jack.is_dying() and game._step_remaining == 8.0
+				and option.size() == 1 and bridge.submit(rescue_seat, option[0].id),
+				"I05j-Q13 timeout keeps Jack's card and restores the original rescuer")
+		else:
+			check(bridge.submit(0, use), "I05j-Q16 Jack submits Peach through the real LAN input")
+		for _frame in 3: await process_frame
+		check(jack.hp == 1 and outcomes.size() == 1 and outcomes[0] != GameManager.CHOICE_INVALID
+			and game._dying_contexts.is_empty() and game._jack_gang_frames.is_empty(),
+			"I05j-Q16 the original dying resolution completes successfully")
+		if mode == "confirm":
+			check(rescuer.hand == [peach] and jack.hand.is_empty(),
+				"I05j-Q16 an unnecessary original rescue uses no card")
+		else:
+			check(jack.hand_size() == 1 and jack.jack_prestige == 0,
+				"I05j-Q13 Gang's drawn card remains after the resumed rescue")
+		bridge.game = null
+		bridge.queue_free()
+		await fixture.dispose(self, game)
