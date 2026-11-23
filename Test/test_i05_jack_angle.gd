@@ -51,6 +51,7 @@ func run():
 		and jack.has_jack_angle_skills(), "I05j Sage clears the general's resources and source")
 	await fixture.dispose(self, game)
 	await check_revenge(fixture)
+	await check_speak_up_choices(fixture)
 	print("RESULT: %d asserts, %d failures" % [checks, failures])
 	quit(1 if failures else 0)
 
@@ -130,3 +131,35 @@ func check_revenge(fixture):
 				check(attacker.hp == 5 and jack.jack_prestige == 1,
 					"I05j-Q6 a second hit cannot collect the already consumed Revenge")
 		await fixture.dispose(self, game)
+
+func check_speak_up_choices(fixture):
+	var game = fixture.fixture(self)
+	var jack: Player = game.players[0]
+	var source: Player = game.players[2]
+	var victim: Player = game.players[3]
+	jack.general_name = "杰克·安格"
+	jack.jack_angle_enabled = true
+	var strike = CardBase.create(CardData.CardSubType.STRIKE)
+	jack.hand.assign([strike])
+	var chain: EffectChain = game._new_damage_chain(source, victim, null, 1, PHYSICAL)
+	chain.skip_targeting = true
+	chain.skip_response = true
+	await chain.start()
+	await game._finish_damage_chain(chain)
+	check(not game._get_strike_targets(jack).has(source) and game._jack_speak_up_choices(jack, chain.damage) == [strike.sub_type],
+		"I05j Speak Up can use a concrete Strike against a distant actual source")
+	check(jack.hand == [strike] and jack.jack_prestige == 0, "I05j checking eligibility spends no card or prestige")
+	source.equip_card_to_slot("armor", CardBase.create(CardData.CardSubType.TENGJIA))
+	check(game._jack_speak_up_choices(jack, chain.damage).is_empty(),
+		"I05j distance bypass preserves protection against Strike targeting")
+	source.remove_equipment("armor")
+	jack.hand.clear()
+	check(game._jack_speak_up_choices(jack, chain.damage).is_empty(), "I05j Speak Up requires a payable card")
+	jack.hand.append(strike)
+	var source_less = DamageRecord.new(null, victim, null, 1)
+	source_less.commit()
+	check(game._jack_speak_up_choices(jack, source_less).is_empty(), "I05j source-less damage provides no target")
+	var jim: Player = game.players[4]
+	check(game._spawn_mountain_at(jim, 1, 2) != null and game._spawn_mountain_at(jim, 3, 4) != null
+		and game._jack_speak_up_choices(jack, chain.damage).is_empty(), "I05j distance bypass preserves mountain partitions")
+	await fixture.dispose(self, game)

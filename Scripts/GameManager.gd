@@ -2652,9 +2652,10 @@ func _get_attackable_targets(attacker: Player) -> Array[Player]:
 func _selecting_strike_targets() -> bool:
 	return _is_multi_targeting or (_is_targeting and _targeting_card_sub in [CardData.CardSubType.STRIKE, CardData.CardSubType.FIRE_STRIKE, CardData.CardSubType.THUNDER_STRIKE])
 
-func _get_strike_targets(attacker: Player) -> Array[Player]:
+func _get_strike_targets(attacker: Player, ignore_distance: bool = false) -> Array[Player]:
+	var unlimited = ignore_distance or attacker.effective_weapon() == CardData.CardSubType.QILING_BOW
 	var targets: Array[Player]
-	if attacker.effective_weapon() == CardData.CardSubType.QILING_BOW:
+	if unlimited:
 		targets = _get_all_alive_targets(attacker)
 	else:
 		targets = _get_attackable_targets(attacker)
@@ -2662,7 +2663,7 @@ func _get_strike_targets(attacker: Player) -> Array[Player]:
 	# candidate lists or ActorIdentity. Unlimited range still respects partitions.
 	for body in unit_registry.active_units():
 		if _is_mountain_body(body) and body.is_alive() and _has_damage_target_body(body) \
-				and (attacker.effective_weapon() == CardData.CardSubType.QILING_BOW or attacker.can_attack(body)):
+				and (unlimited or attacker.can_attack(body)):
 			targets.append(body)
 	var filtered: Array[Player] = []
 	for t in targets:
@@ -2671,6 +2672,19 @@ func _get_strike_targets(attacker: Player) -> Array[Player]:
 		if t.effective_armor() != CardData.CardSubType.TENGJIA and not _is_bare_running(t) and not _awake_blocks(t, 1):
 			filtered.append(t)
 	return filtered
+
+func _jack_speak_up_choices(jack: Player, record: DamageRecord) -> Array[int]:
+	var choices: Array[int] = []
+	if _game_over or not jack.is_alive() or not jack.has_jack_angle_skills() or _is_kneeling(jack):
+		return choices
+	if not record.dealt_damage() or record.target == jack:
+		return choices
+	record.refresh_source()
+	if record.source == null or record.source == jack or not _get_strike_targets(jack, true).has(record.source):
+		return choices
+	for sub in [CardData.CardSubType.STRIKE, CardData.CardSubType.FIRE_STRIKE, CardData.CardSubType.THUNDER_STRIKE]:
+		if HandPayment.has_card(jack, sub): choices.append(sub)
+	return choices
 
 # 【裸奔】锁定技（凯文·罗本）：装备区没有任何装备时，不能成为【杀】的目标
 func _is_bare_running(p: Player) -> bool:
