@@ -54,6 +54,7 @@ func run():
 	await check_speak_up_choices(fixture)
 	await check_speak_up_settlement(fixture)
 	await check_gang_prompt_suspension(fixture)
+	await check_gang_payment(fixture)
 	print("RESULT: %d asserts, %d failures" % [checks, failures])
 	quit(1 if failures else 0)
 
@@ -289,6 +290,40 @@ func check_gang_prompt_suspension(fixture):
 			var current_token = controls.token(bridge, 2, "出【闪】")
 			check(not current_token.is_empty() and bridge.submit(2, current_token) and results == [1],
 				"I05j-Q3 the original response can be submitted once after resuming")
+		bridge.game = null
+		bridge.queue_free()
+		await fixture.dispose(self, game)
+
+func check_gang_payment(fixture):
+	var controls = load("res://Test/i05_sally_smoking_action_cases.gd").new()
+	for stolen in [false, true]:
+		var game = fixture.fixture(self)
+		var jack: Player = game.players[0]
+		var sunny: Player = game.players[1]
+		jack.general_name = "杰克·安格"
+		jack.jack_angle_enabled = true
+		jack.jack_prestige = 4
+		if stolen:
+			sunny.general_name = "桑尼·斯派"
+			game._corruption_choice_override = func(_actor, _batch, _stage, _valid): return 0
+			game._rps_override = func(p): return GameManager.RPS_ROCK if p == sunny else GameManager.RPS_SCISSORS
+		var bridge = LanGameBridge.new()
+		root.add_child(bridge)
+		bridge.game = game
+		game._set_input_player(game.players[2])
+		var results: Array = []
+		start_gang_dodge(game, results)
+		game._step_remaining = 9.0
+		var frame = await game._begin_jack_gang(jack)
+		check(not frame.is_empty() and jack.jack_prestige == 0 and results.is_empty() and not game._countdown_active,
+			"I05j Gang pays four prestige and pauses the original Dodge before drawing")
+		check(jack.hand_size() == (0 if stolen else 1) and sunny.hand_size() == (1 if stolen else 0),
+			"I05j-Q12 the actual extra draw can be taken by Corruption")
+		game._finish_jack_gang(frame)
+		var response = controls.token(bridge, 2, "出【闪】")
+		check(jack.jack_prestige == 0 and game._step_remaining == 9.0
+			and not response.is_empty() and bridge.submit(2, response) and results == [1],
+			"I05j-Q12 finishing restores the Dodge without refunding the paid prestige")
 		bridge.game = null
 		bridge.queue_free()
 		await fixture.dispose(self, game)

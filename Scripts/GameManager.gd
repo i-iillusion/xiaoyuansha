@@ -19,6 +19,7 @@ class RescueAnswer extends RefCounted:
 # 通用选择窗口的答复仅属于该窗口；失效不能冒充主动取消。
 const CHOICE_INVALID: int = -2
 var _choice_prompt_stack: Array[Dictionary] = []
+var _jack_gang_frame: Dictionary = {}
 var _countdown_generation: int = 0
 var _countdown_display_state: String = ""
 
@@ -9434,6 +9435,34 @@ func _resume_choice_after_jack_gang(pending: Dictionary) -> void:
 	pending.overlay.show()
 	_restore_input_owner()
 	_start_choice_countdown(pending)
+
+func _begin_jack_gang(jack: Player) -> Dictionary:
+	if _game_over or not _jack_gang_frame.is_empty() or not _has_character_body(jack) \
+			or not jack.is_alive() or not jack.has_jack_angle_skills() or _is_kneeling(jack) \
+			or jack.jack_prestige < 4:
+		return {}
+	var pending = _pause_choice_for_jack_gang()
+	if pending.is_empty(): return {}
+	var frame = {"pending": pending, "revision": turn_manager.get_context_revision(),
+		"generation": _dying_lifecycle_generation, "general_reset": jack.general_reset_revision}
+	_jack_gang_frame = frame
+	jack.jack_prestige -= 4
+	_public_result("%s 发动【杠】，支付 4 个威望" % jack.player_name)
+	var batch = _draw_blank_cards(jack, 1)
+	_sync_all_ui()
+	var reaction = await _resolve_corruption_batch(batch)
+	if reaction == CHOICE_INVALID or _game_over or not is_same(_jack_gang_frame, frame) \
+			or turn_manager.get_context_revision() != frame.revision \
+			or _dying_lifecycle_generation != frame.generation or not _has_character_body(jack) \
+			or not jack.is_alive() or jack.general_reset_revision != frame.general_reset:
+		_finish_jack_gang(frame)
+		return {}
+	return frame
+
+func _finish_jack_gang(frame: Dictionary) -> void:
+	if not is_same(_jack_gang_frame, frame): return
+	_jack_gang_frame = {}
+	_resume_choice_after_jack_gang(frame.pending)
 
 # 通用按钮选择弹窗（锚点居中）：返回选中索引，取消返回 -1
 func _show_choice_popup(title: String, buttons: Array, allowed: Callable = Callable(), include_cancel: bool = true, initial_step: float = STEP_SECONDS, remaining_out: Array = []) -> int:
