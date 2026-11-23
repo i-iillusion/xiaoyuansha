@@ -59,6 +59,8 @@ func run():
 	await check_gang_yudaxi_priority(fixture)
 	await check_gang_rescue(fixture)
 	await check_gang_active_card(fixture)
+	await check_gang_mid_judgment(fixture)
+	await check_gang_prep_quota(fixture)
 	print("RESULT: %d asserts, %d failures" % [checks, failures])
 	quit(1 if failures else 0)
 
@@ -466,7 +468,7 @@ func start_gang_nullification(game, results: Array) -> void:
 
 func check_gang_active_card(fixture):
 	var controls = load("res://Test/i05_sally_smoking_action_cases.gd").new()
-	for mode in ["hold", "current_responder", "peach", "strike"]:
+	for mode in ["hold", "current_responder", "peach", "strike", "wine", "multi", "multi_timeout"]:
 		var game = fixture.fixture(self)
 		var current: Player = game.players[1]
 		var jack: Player = current if mode == "current_responder" else game.players[2]
@@ -474,7 +476,11 @@ func check_gang_active_card(fixture):
 		jack.jack_angle_enabled = true
 		jack.jack_prestige = 4
 		jack.hp = 3
+		var extra: Player = game.players[3]
+		var fangtian = mode in ["multi", "multi_timeout"]
+		if fangtian: jack.equip_card_to_slot("weapon", CardBase.create(CardData.CardSubType.FANGTIAN_HALBERD))
 		game.turn_manager._set_turn_count("strike", 1, jack.seat_index)
+		game.turn_manager._set_turn_count("wine", 1, jack.seat_index)
 		current.hand.assign([CardBase.create(CardData.CardSubType.NULLIFICATION)])
 		game._nullify_override = Callable()
 		var bridge = LanGameBridge.new()
@@ -493,24 +499,126 @@ func check_gang_active_card(fixture):
 			"I05j-Q17 no Nullification is available as Gang's active card")
 		var button = "取消"
 		if mode == "peach": button = "对%s使用【桃】" % jack.player_name
-		if mode == "strike": button = "对%s使用【杀】" % current.player_name
+		if mode in ["strike", "multi", "multi_timeout"]: button = "对%s使用【杀】" % current.player_name
+		if mode == "wine": button = "对%s使用【酒】" % jack.player_name
 		var select = controls.token(bridge, jack.seat_index, button)
+		game._step_remaining = 6.0
 		check(bridge.submit(jack.seat_index, select), "I05j Gang can select or decline a basic active card: " + mode)
+		if fangtian:
+			var additional = controls.token(bridge, jack.seat_index, extra.player_name)
+			check(game._step_remaining == 6.0 and bridge.submit(jack.seat_index, additional),
+				"I05j Gang Fangtian keeps the same selection budget and can add a legal target")
+			if mode == "multi_timeout":
+				game._countdown_on_timeout.call()
+			else:
+				check(bridge.submit(jack.seat_index, controls.token(bridge, jack.seat_index, "确认出杀")),
+					"I05j Gang confirms its single Strike with multiple legal targets")
 		check(game._step_remaining == 9.0 and bridge.input_owner() == current.seat_index and results.is_empty(),
 			"I05j finishing Gang restores the original Nullification window and its timer")
 		if mode != "current_responder":
 			var skip = controls.token(bridge, current.seat_index, "放弃")
 			check(bridge.submit(current.seat_index, skip), "I05j the original responder can resolve its own window")
-		if mode in ["hold", "current_responder"]:
+		if mode in ["hold", "current_responder", "multi_timeout"]:
 			var nullify = controls.token(bridge, jack.seat_index, "打出【无懈可击】")
 			check(bridge.submit(jack.seat_index, nullify) and results.size() == 1 and results[0].actor == jack
 				and jack.hand_size() == (1 if mode == "current_responder" else 0),
 				"I05j-Q17 Jack can pay after resuming the normal chain: " + mode)
+			if mode == "multi_timeout":
+				check(current.hp == 5 and extra.hp == 5, "I05j-Q13 Fangtian timeout keeps the card without declaring any Strike")
 		else:
 			check(jack.hand.is_empty() and results.size() == 1 \
-				and jack.hp == (4 if mode == "peach" else 3) and current.hp == (4 if mode == "strike" else 5)
-				and game.turn_manager._get_turn_count("strike", jack.seat_index) == 1,
-				"I05j Gang commits one active basic card without spending an ordinary Strike allowance")
+				and jack.hp == (4 if mode == "peach" else 3) and current.hp == (4 if mode in ["strike", "multi"] else 5)
+				and extra.hp == (4 if mode == "multi" else 5) and jack.wine_attack_bonus() == (1 if mode == "wine" else 0)
+				and game.turn_manager._get_turn_count("strike", jack.seat_index) == 1
+				and game.turn_manager._get_turn_count("wine", jack.seat_index) == 1,
+				"I05j Gang resolves one active basic card without spending an ordinary Strike or Wine allowance")
 		bridge.game = null
 		bridge.queue_free()
 		await fixture.dispose(self, game)
+
+func start_gang_judgment(game, holder: Player, results: Array) -> void:
+	results.append(await game._run_judgment(holder, false))
+
+func check_gang_mid_judgment(fixture):
+	var game = fixture.fixture(self)
+	var jack: Player = game.players[0]
+	var responder: Player = game.players[1]
+	jack.general_name = "杰克·安格"
+	jack.jack_angle_enabled = true
+	jack.jack_prestige = 4
+	jack.max_hp = 4
+	jack.hp = 4
+	var indulgence = CardBase.create(CardData.CardSubType.INDULGENCE)
+	jack.judgment_cards.assign([indulgence])
+	responder.hand.assign([CardBase.create(CardData.CardSubType.NULLIFICATION)])
+	game._nullify_override = Callable()
+	game.turn_manager.current_phase = TurnManager.Phase.JUDGE
+	var bridge = LanGameBridge.new()
+	root.add_child(bridge)
+	bridge.game = game
+	var controls = load("res://Test/i05_sally_smoking_action_cases.gd").new()
+	var results: Array = []
+	start_gang_judgment(game, jack, results)
+	game._step_remaining = 9.0
+	var gang = bridge.snapshot(jack.seat_index).gang
+	check(bridge.input_owner() == responder.seat_index and bridge.submit(jack.seat_index, gang),
+		"I05j-Q18 Jack interrupts his own in-progress judgment")
+	var use_lightning = controls.token(bridge, jack.seat_index, "对%s使用【闪电】" % jack.player_name)
+	check(bridge.submit(jack.seat_index, use_lightning) and jack.judgment_cards.size() == 2
+		and jack.judgment_cards[0] == indulgence and not game.turn_manager.skip_play_phase,
+		"I05j-Q18 Lightning is appended while the original judgment remains pending")
+	var lightning: CardBase = jack.judgment_cards.back()
+	check(bridge.snapshot(responder.seat_index).labels.any(func(label): return "闪电" in label)
+		and bridge.submit(responder.seat_index, controls.token(bridge, responder.seat_index, "放弃"))
+		and not game.turn_manager.skip_play_phase and jack.judgment_cards == [indulgence] and jack.hp == 1
+		and results.is_empty() and game._step_remaining == 9.0,
+		"I05j-Q18 Lightning resolves first, then restores the original Indulgence timer")
+	check(bridge.submit(responder.seat_index, controls.token(bridge, responder.seat_index, "放弃"))
+		and results == [true] and game.turn_manager.skip_play_phase and jack.hp == 1 and jack.judgment_cards.is_empty()
+		and game.deck._discard.count(indulgence) == 1 and game.deck._discard.count(lightning) == 1,
+		"I05j-Q18 Lightning resolves in the same JUDGE phase without repeating either card")
+	bridge.game = null
+	bridge.queue_free()
+	await fixture.dispose(self, game)
+
+func check_gang_prep_quota(fixture):
+	var game = fixture.fixture(self)
+	var jack: Player = game.players[0]
+	var target: Player = game.players[1]
+	var leo: Player = game.players[3]
+	jack.general_name = "杰克·安格"
+	jack.jack_angle_enabled = true
+	jack.jack_prestige = 4
+	leo.general_name = "里奥·普利威尔"
+	leo.prep_tokens = 1
+	var held = CardBase.create(CardData.CardSubType.NULLIFICATION)
+	target.hand.assign([held])
+	game.turn_manager._set_turn_count("duel", 2, jack.seat_index)
+	game.turn_manager._set_turn_count("steal", 2, jack.seat_index)
+	game._zone_pick_override = func(): return "hand"
+	var offered: Array = []
+	game._prep_replace_override = func(_leo, _user, fixed, sub, options):
+		if fixed == target and sub == CardData.CardSubType.DISMANTLE:
+			offered.assign(options)
+			return CardData.CardSubType.DUEL
+		return -1
+	var bridge = LanGameBridge.new()
+	root.add_child(bridge)
+	bridge.game = game
+	game._set_input_player(game.players[2])
+	var results: Array = []
+	start_gang_dodge(game, results)
+	var controls = load("res://Test/i05_sally_smoking_action_cases.gd").new()
+	check(bridge.submit(0, bridge.snapshot(0).gang) and bridge.submit(0,
+		controls.token(bridge, 0, "对%s使用【过河拆桥】" % target.player_name)),
+		"I05j-Q19 Gang can use a normal trick after its ordinary allowance is exhausted")
+	check(offered.has(CardData.CardSubType.DUEL) and target.hp == 4 and target.hand == [held]
+		and game.deck._discard.any(func(card): return card.sub_type == CardData.CardSubType.DISMANTLE),
+		"I05j-Q19 Prep changes the already paid Gang Dismantle into a Duel at the same target")
+	check(game.turn_manager._get_turn_count("duel", 0) == 2 and game.turn_manager._get_turn_count("steal", 0) == 2
+		and bridge.input_owner() == 2 and game._jack_gang_frames.is_empty(),
+		"I05j-Q19 neither the original trick nor its replacement changes the ordinary counts")
+	bridge.submit(2, controls.token(bridge, 2, "出【闪】"))
+	bridge.game = null
+	bridge.queue_free()
+	await fixture.dispose(self, game)

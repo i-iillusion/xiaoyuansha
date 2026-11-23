@@ -20,6 +20,7 @@ class RescueAnswer extends RefCounted:
 const CHOICE_INVALID: int = -2
 var _choice_prompt_stack: Array[Dictionary] = []
 var _jack_gang_frames: Array[Dictionary] = []
+var _active_character_judgments: Array[Dictionary] = []
 var _countdown_generation: int = 0
 var _countdown_display_state: String = ""
 
@@ -1369,7 +1370,16 @@ func _move_lightning(p: Player, card: CardBase) -> Player:
 	return p
 
 func _run_judgment(p: Player, granted: bool) -> bool:
-	if not _is_mountain_body(p): return await _run_judgment_cards(p,granted)
+	if not _is_mountain_body(p):
+		var deferred: Array[CardBase] = []
+		var frame = {"holder": p, "granted": granted, "deferred": deferred}
+		_active_character_judgments.append(frame)
+		var completed = await _run_judgment_cards(p, granted, deferred)
+		for i in _active_character_judgments.size():
+			if is_same(_active_character_judgments[i], frame):
+				_active_character_judgments.remove_at(i)
+				break
+		return completed
 	if not _has_damage_target_body(p): return false
 	for pending in _mountain_judgment_contexts:
 		if pending.center == p and pending.generation == _dying_lifecycle_generation \
@@ -1386,28 +1396,32 @@ func _run_judgment(p: Player, granted: bool) -> bool:
 			break
 	return completed
 
-func _run_judgment_cards(p: Player, granted: bool) -> bool:
+func _run_judgment_cards(p: Player, granted: bool, deferred: Array[CardBase] = [], only_card: CardBase = null) -> bool:
 	var revision = turn_manager.get_context_revision()
 	var generation = _dying_lifecycle_generation
-	var deferred: Array[CardBase] = []
-	if granted:
+	var single_pending = only_card != null
+	if granted and only_card == null:
 		_update_debug("%s 进行（授予的）判定阶段：判定区 %d 张牌（乐不思蜀/兵粮寸断失效）" % [p.player_name, p.judgment_cards.size()])
-	else:
+	elif only_card == null:
 		_update_debug("%s 判定阶段：判定区 %d 张牌（后放置的先判定）" % [p.player_name, p.judgment_cards.size()])
 
 	while not p.judgment_cards.is_empty() and p.is_alive():
 		if _game_over or revision != turn_manager.get_context_revision() or generation != _dying_lifecycle_generation or not _has_damage_target_body(p):
 			return false
 		# 等待无懈期间原牌仍归判定区；失效不丢牌，也不恢复已被独立效果移走的牌。
-		var card = _last_pending_judgment(p, deferred)
+		if only_card != null and not single_pending: break
+		var card = only_card if single_pending else _last_pending_judgment(p, deferred)
+		single_pending = false
 		if card == null: break
+		if not p.judgment_cards.has(card): return false
 		# Q34: terrain only has these two delayed-card judgments.
 		if _is_mountain_body(p) and card.sub_type not in [CardData.CardSubType.BURNING_CAMP, CardData.CardSubType.LIGHTNING]: return false
 		var nullified = NullificationOutcome.PASSED
 		var needs_nullification = card.sub_type in [CardData.CardSubType.LIGHTNING, CardData.CardSubType.BURNING_CAMP] \
 			or (not granted and card.sub_type in [CardData.CardSubType.INDULGENCE, CardData.CardSubType.SUPPLY_SHORTAGE])
 		if needs_nullification:
-			var valid = func(): return generation == _dying_lifecycle_generation and _has_damage_target_body(p) and p.is_alive() and _last_pending_judgment(p, deferred) == card
+			# JA-Q18: the current card remains committed while a new one is judged separately.
+			var valid = func(): return generation == _dying_lifecycle_generation and _has_damage_target_body(p) and p.is_alive() and p.judgment_cards.has(card)
 			# Q45/Q47: start downstream of the current judgment holder,
 			# not the delayed card's original source. A mountain's initial
 			# response admits both sides; character judgments use its region.
@@ -1946,7 +1960,7 @@ func get_trick_targets(p: Player, sub: int) -> Array[Player]:
 
 func _can_use_attack_aoe(p: Player, quota_actor: Variant = -1) -> bool:
 	if p == null: return false
-	if quota_actor == -1: quota_actor = ActorIdentity.key_for(players, unit_registry, p)
+	if quota_actor is int and quota_actor == -1: quota_actor = ActorIdentity.key_for(players, unit_registry, p)
 	return quota_actor != null and turn_manager.can_use("aoe", 3 if p.has_heinrich_meme() else 2, quota_actor)
 
 func can_declare_trick(p: Player, sub: int, virtual_payment: bool = false) -> bool:
@@ -4302,13 +4316,7 @@ func play_card(sub: CardData.CardSubType):
 			if p.is_dead():
 				_complete_card_actions([action])
 				return
-			var bonus = p.paid_wine_strength()
-			if p.effective_weapon() == CardData.CardSubType.RAGING_AXE:
-				p.wine_stacks += bonus
-				p.raging_wine_stacks += bonus
-			else:
-				p.wine_stacks = bonus
-			_update_debug("%s 使用了【酒】（下一张【杀】伤害+%d）" % [p.player_name, p.wine_attack_bonus()])
+			_apply_wine_attack_bonus(p)
 			_complete_card_actions([action])
 			_sync_all_ui()
 			_reset_play_countdown_if_p0()
@@ -5367,7 +5375,8 @@ func _choose_borrowed_strike_targets(first: Player, second: Player, sub: int, al
 	return result
 
 func _show_borrowed_extra_targets(second: Player, candidates: Array, allowed: Callable,
-		skill_name: String = "借刀", keep_extras_on_timeout: bool = true) -> Variant:
+		skill_name: String = "借刀", keep_extras_on_timeout: bool = true,
+		can_cancel: bool = false, initial_step: float = STEP_SECONDS) -> Variant:
 	var answer = ChoicePromptAnswer.new()
 	var selected: Array = [second]
 	var overlay = ColorRect.new()
@@ -5382,6 +5391,7 @@ func _show_borrowed_extra_targets(second: Player, candidates: Array, allowed: Ca
 	overlay.add_child(box)
 	var label = Label.new()
 	var timeout_hint = "超时按当前选择出杀" if keep_extras_on_timeout else "超时只对固定目标出杀"
+	if can_cancel: timeout_hint = "超时放弃用牌"
 	label.text = "【%s·方天】固定目标：%s；可勾选追加目标，%s" % [skill_name, second.player_name, timeout_hint]
 	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	box.add_child(label)
@@ -5399,7 +5409,13 @@ func _show_borrowed_extra_targets(second: Player, candidates: Array, allowed: Ca
 	confirm.text = "确认出杀"
 	confirm.pressed.connect(answer.submit.bind(0), CONNECT_ONE_SHOT)
 	box.add_child(confirm)
-	var choice = await _wait_choice_prompt(overlay, answer, allowed)
+	if can_cancel:
+		var cancel_button = Button.new()
+		cancel_button.text = "取消"
+		cancel_button.pressed.connect(answer.submit.bind(-1), CONNECT_ONE_SHOT)
+		box.add_child(cancel_button)
+	var choice = await _wait_choice_prompt(overlay, answer, allowed, true, initial_step)
+	if choice == -1 and can_cancel: return []
 	if choice == -1 and not keep_extras_on_timeout: return [second]
 	return selected.duplicate() if choice in [0, -1] else CHOICE_INVALID
 
@@ -6262,7 +6278,7 @@ func _pick_random_zone(target: Player) -> String:
 	return zones[ai_driver.rng.randi_range(0, zones.size() - 1)]
 
 # 选择牌区域弹窗（手牌/装备牌/判定牌）——锚点布局，窗口缩放自动居中
-func _show_zone_picker(action: String, target: Player, allowed: Callable = Callable()) -> String:
+func _show_zone_picker(action: String, target: Player, allowed: Callable = Callable(), timed_budget: float = -1.0) -> String:
 	# 测试钩子：跳过 UI 直接返回区域名
 	if _zone_pick_override.is_valid():
 		return _zone_pick_override.call()
@@ -6329,7 +6345,7 @@ func _show_zone_picker(action: String, target: Player, allowed: Callable = Calla
 	cancel_btn.pressed.connect(func(): answer.submit(-1), CONNECT_ONE_SHOT)
 	vbox.add_child(cancel_btn)
 
-	var result = await _wait_choice_prompt(overlay, answer, valid, false)
+	var result = await _wait_choice_prompt(overlay, answer, valid, timed_budget >= 0.0, timed_budget)
 	if result == CHOICE_INVALID: return ""
 	return ["hand", "equip", "judgment"][result] if result >= 0 and result < 3 else "cancel"
 
@@ -9502,15 +9518,33 @@ func _jack_gang_frame_current(jack: Player, frame: Dictionary) -> bool:
 		and frame.generation == _dying_lifecycle_generation and _has_character_body(jack) \
 		and jack.has_jack_angle_skills() and not _is_kneeling(jack) and jack.general_reset_revision == frame.general_reset
 
-func _jack_gang_basic_choices(jack: Player) -> Array[Dictionary]:
+const JACK_GANG_DELAYED_TRICKS = [CardData.CardSubType.INDULGENCE, CardData.CardSubType.SUPPLY_SHORTAGE,
+	CardData.CardSubType.BURNING_CAMP, CardData.CardSubType.LIGHTNING]
+
+func _jack_gang_choices(jack: Player) -> Array[Dictionary]:
 	var choices: Array[Dictionary] = []
 	if jack.hp < jack.max_hp and HandPayment.has_card(jack, CardData.CardSubType.PEACH):
 		choices.append({"sub": CardData.CardSubType.PEACH, "target": jack})
+	if HandPayment.has_card(jack, CardData.CardSubType.WINE):
+		choices.append({"sub": CardData.CardSubType.WINE, "target": jack})
 	var targets = _get_strike_targets(jack)
 	for sub in [CardData.CardSubType.STRIKE, CardData.CardSubType.FIRE_STRIKE, CardData.CardSubType.THUNDER_STRIKE]:
 		if HandPayment.has_card(jack, sub):
 			for target in targets:
 				choices.append({"sub": sub, "target": target})
+	for sub in JACK_GANG_DELAYED_TRICKS:
+		if not HandPayment.has_card(jack, sub) or jack.blocks_delayed_trick(sub): continue
+		if sub == CardData.CardSubType.LIGHTNING:
+			if not _has_delayed_card(jack, sub): choices.append({"sub": sub, "target": jack})
+		else:
+			for target in get_trick_targets(jack, sub):
+				choices.append({"sub": sub, "target": target})
+	for sub in TARGET_TRICKS:
+		if sub in JACK_GANG_DELAYED_TRICKS or not HandPayment.has_card(jack, sub): continue
+		for target in get_trick_targets(jack, sub):
+			choices.append({"sub": sub, "target": target})
+	for sub in GLOBAL_TRICKS:
+		if HandPayment.has_card(jack, sub): choices.append({"sub": sub, "target": null})
 	return choices
 
 func _perform_jack_gang(jack: Player) -> void:
@@ -9521,22 +9555,107 @@ func _perform_jack_gang(jack: Player) -> void:
 	var frame = await _begin_jack_gang(jack)
 	if frame.is_empty(): return
 	var current = func(): return _jack_gang_frame_current(jack, frame) and jack.is_alive()
-	var choices = _jack_gang_basic_choices(jack)
+	var choices = _jack_gang_choices(jack)
 	if current.call() and not choices.is_empty():
 		_set_input_player(jack)
 		var labels = choices.map(func(option):
-			return "对%s使用【%s】" % [option.target.player_name, CardData.get_type_name(option.sub)])
-		var index = await _show_choice_popup("【杠】使用一张主动牌，或保留摸到的牌", labels, current)
-		if index >= 0 and current.call() and _jack_gang_basic_choices(jack).has(choices[index]):
+			var label = "使用【%s】" % CardData.get_type_name(option.sub)
+			return label if option.target == null else "对%s%s" % [option.target.player_name, label])
+		var remaining = [STEP_SECONDS]
+		var index = await _show_choice_popup("【杠】使用一张主动牌，或保留摸到的牌", labels, current, true, STEP_SECONDS, remaining)
+		if index >= 0 and current.call() and _jack_gang_choices(jack).has(choices[index]):
 			var option = choices[index]
-			if option.sub == CardData.CardSubType.PEACH:
-				await _pay_jack_gang_peach(jack, current)
+			if option.sub in [CardData.CardSubType.PEACH, CardData.CardSubType.WINE]:
+				await _pay_jack_gang_self_card(jack, option.sub, current)
+			elif option.sub in JACK_GANG_DELAYED_TRICKS:
+				await _pay_jack_gang_delayed_trick(jack, option.target, option.sub, current)
+			elif option.sub in TARGET_TRICKS or option.sub in GLOBAL_TRICKS:
+				await _pay_jack_gang_trick(jack, option.target, option.sub, current, remaining[0])
 			else:
-				await _resolve_borrowed_strike(jack, [option.target], option.sub, current)
+				await _pay_jack_gang_strike(jack, option.target, option.sub, current, remaining[0])
 	_finish_jack_gang(frame)
 
-func _pay_jack_gang_peach(jack: Player, current: Callable) -> void:
-	var card = HandPayment.take_card(jack, CardData.CardSubType.PEACH)
+func _pay_jack_gang_trick(jack: Player, target: Player, sub: int, current: Callable, remaining: float) -> void:
+	var targets: Array[Player] = []
+	if target != null: targets.append(target)
+	var zone = ""
+	if sub in [CardData.CardSubType.SNATCH, CardData.CardSubType.DISMANTLE]:
+		_set_input_player(jack)
+		var operation = "获取" if sub == CardData.CardSubType.SNATCH else "弃置"
+		zone = await _show_zone_picker(operation, target, current, remaining)
+		if zone not in ["hand", "equip", "judgment"]: return
+		if (zone == "hand" and target.hand_size() == 0) \
+				or (zone == "equip" and target.get_equip_slots().is_empty()) \
+				or (zone == "judgment" and target.judgment_cards.is_empty()): return
+	elif sub == CardData.CardSubType.IRON_CHAIN:
+		var extra = get_trick_targets(jack, sub)
+		extra.erase(target)
+		if not extra.is_empty():
+			_set_input_player(jack)
+			var labels = ["仅指定 %s" % target.player_name]
+			for other in extra: labels.append("追加 %s" % other.player_name)
+			var selected = await _show_choice_popup("【杠·铁索连环】可追加一个目标", labels, current, true, remaining)
+			if selected < 0: return
+			if selected > 0: targets.append(extra[selected - 1])
+	var legal = get_trick_targets(jack, sub)
+	if not current.call() or targets.any(func(other): return not legal.has(other)): return
+	var card = HandPayment.take_card(jack, sub)
+	if card == null: return
+	deck.discard(card)
+	var scope = _prep_group_scope(jack, sub) if sub in GLOBAL_TRICKS else targets
+	var actions: Array[CardActionEvent] = [_record_card_action(jack, card, CardActionEvent.Kind.USE, true, false, scope)]
+	if await _await_hand_awakening(jack) == CHOICE_INVALID or not current.call():
+		_abandon_card_actions(actions)
+		return
+	var replacements: Array = []
+	var roster: Array[Player] = []
+	var quota = TurnManager.INDEPENDENT_CARD_USE
+	var group = targets.size() != 1
+	var effective = await _maybe_prep_fixed_effect(jack, target if not group else null, sub, current, replacements, group, roster, quota)
+	await _resolve_prep_effect(jack, targets, effective, actions, replacements, current, turn_manager.get_context_revision(),
+		zone, roster, false, quota)
+
+func _pay_jack_gang_delayed_trick(jack: Player, target: Player, sub: int, current: Callable) -> void:
+	var card = HandPayment.take_card(jack, sub)
+	if card == null: return
+	card.source_seat = jack.seat_index
+	card.judgment_nullification_count = _sally_response_count(jack)
+	var action = _record_card_action(jack, card, CardActionEvent.Kind.USE, true, false, [target])
+	if await _before_philipp_english(action, sub) == CHOICE_INVALID \
+			or await _before_heinrich_card_effect(action, sub) == CHOICE_INVALID or not current.call():
+		deck.discard(card)
+		_abandon_card_actions([action])
+		return
+	card.judgment_unrespondable = action.philipp_unrespondable
+	if _has_damage_target_body(target) and target.is_alive() and not _has_delayed_card(target, sub):
+		target.judgment_cards.append(card)
+		_public_result("%s 对 %s 使用【%s】，置入其判定区" % [jack.player_name, target.player_name, card.card_name])
+	else:
+		deck.discard(card)
+	if await _await_hand_awakening(jack) == CHOICE_INVALID:
+		_abandon_card_actions([action])
+		return
+	_complete_card_actions([action])
+	_sync_all_ui()
+	if not _active_character_judgments.is_empty() and target.judgment_cards.has(card):
+		var judgment = _active_character_judgments.back()
+		if judgment.holder == target:
+			await _run_judgment_cards(target, judgment.granted, judgment.deferred, card)
+
+func _pay_jack_gang_strike(jack: Player, target: Player, sub: int, current: Callable, remaining: float) -> void:
+	var targets: Variant = [target]
+	if jack.effective_weapon() == CardData.CardSubType.FANGTIAN_HALBERD:
+		var candidates = _get_strike_targets(jack)
+		var valid = func():
+			return current.call() and jack.effective_weapon() == CardData.CardSubType.FANGTIAN_HALBERD \
+				and HandPayment.has_card(jack, sub) and candidates == _get_strike_targets(jack)
+		_set_input_player(jack)
+		targets = await _show_borrowed_extra_targets(target, candidates, valid, "杠", false, true, remaining)
+	if targets is Array and not targets.is_empty() and current.call():
+		await _resolve_borrowed_strike(jack, targets, sub, current)
+
+func _pay_jack_gang_self_card(jack: Player, sub: int, current: Callable) -> void:
+	var card = HandPayment.take_card(jack, sub)
 	if card == null: return
 	deck.discard(card)
 	var action = _record_card_action(jack, card, CardActionEvent.Kind.USE, true, false, [jack])
@@ -9544,9 +9663,19 @@ func _pay_jack_gang_peach(jack: Player, current: Callable) -> void:
 			or await _await_hand_awakening(jack) == CHOICE_INVALID or not current.call():
 		_abandon_card_actions([action])
 		return
-	_heal_with_staff(jack)
+	if sub == CardData.CardSubType.WINE: _apply_wine_attack_bonus(jack)
+	else: _heal_with_staff(jack)
 	_complete_card_actions([action])
 	_sync_all_ui()
+
+func _apply_wine_attack_bonus(p: Player) -> void:
+	var bonus = p.paid_wine_strength()
+	if p.effective_weapon() == CardData.CardSubType.RAGING_AXE:
+		p.wine_stacks += bonus
+		p.raging_wine_stacks += bonus
+	else:
+		p.wine_stacks = bonus
+	_update_debug("%s 使用了【酒】（下一张【杀】伤害+%d）" % [p.player_name, p.wine_attack_bonus()])
 
 func _perform_jack_gang_rescue(jack: Player) -> void:
 	if not _can_jack_gang_rescue(jack): return
@@ -14763,6 +14892,7 @@ func reset_game_over_state():
 	_history_hp.clear()
 	for player in players: _history_hp[player] = player.hp
 	_dying_lifecycle_generation += 1
+	_active_character_judgments.clear()
 	for frame in _jack_gang_frames:
 		frame.pending.answer.paused = false # The old match's watcher will invalidate its prompt.
 	_jack_gang_frames.clear()
