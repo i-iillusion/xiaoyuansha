@@ -89,6 +89,11 @@ func begin_extra(seat: int) -> bool:
 	_frames.append({"seat": seat, "kind": Kind.EXTRA, "round": round_id})
 	return true
 
+func begin_inserted_ordinary(seat: int) -> bool:
+	if not _fixed.has(seat) or round_id == 0 or not _pending.has(seat): return false
+	_frames.append({"seat": seat, "kind": Kind.ORDINARY, "round": round_id})
+	return true
+
 # Spatial primitive only; the skill caller must validate its window and quota.
 func relocate_before(seat: int, before: int) -> bool:
 	if seat == before or not _fixed.has(seat) or not _fixed.has(before): return false
@@ -96,3 +101,11 @@ func relocate_before(seat: int, before: int) -> bool:
 	_space.insert(_space.find(before), seat)
 	space_relocated.emit(seat, before)
 	return true
+
+func relocate_after(seat: int, after_seat: int) -> bool:
+	if seat == after_seat or not _fixed.has(seat) or not _fixed.has(after_seat): return false
+	var idx = _space.find(after_seat)
+	if idx < 0: return false
+	var next_seat = _space[(idx + 1) % _space.size()]
+	if next_seat == seat: return true
+	return relocate_before(seat, next_seat)

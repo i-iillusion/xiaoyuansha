@@ -70,6 +70,8 @@ var _tony_skill_pending: Dictionary = {}
 var _christine_yourong_override: Callable = Callable()
 var _christine_ei_override: Callable = Callable()
 var _christine_ei_depth := 0
+var _sunny_time_phase_dive_override: Callable = Callable()
+var _extra_turn_waiters: Array[Dictionary] = []
 var _farming_peach_pending: Dictionary = {}
 var _farming_peach_override: Callable = Callable()
 # I05b-4a: pre-loss boundary; no skill is authorized by the diagnostic hook.
@@ -658,6 +660,7 @@ func _ready():
 	add_child(turn_manager)
 	turn_manager.phase_changed.connect(_on_phase_changed)
 	turn_manager.turn_ended.connect(_on_turn_ended)
+	turn_manager.extra_turn_restored.connect(_on_extra_turn_restored)
 	game_over.connect(_on_game_over)
 
 	_seat_board.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -1249,9 +1252,9 @@ func _do_start_pending(pid: int, generation: int):
 	var p = _phase_actor(pid)
 	var revision: Array = [turn_manager.get_context_revision()]
 	var current = func():
-		return not _game_over and generation == _start_phase_generation and _has_character_body(p) and _phase_actor(pid) == p \
+		return not _game_over and generation == _start_phase_owner and _has_character_body(p) and _phase_actor(pid) == p \
 			and turn_manager.current_player_idx == pid and turn_manager.current_phase == TurnManager.Phase.START \
-			and revision[0] == turn_manager.get_context_revision()
+			and turn_manager.same_effect_context(revision[0])
 	if not current.call(): return
 	_expire_philipp_seals(p, false)
 	# 武将牌反面：翻回正面并跳过本回合（不摸牌/不出牌/不弃牌）
@@ -1271,6 +1274,8 @@ func _do_start_pending(pid: int, generation: int):
 	if not turn_manager.skip_full_turn:
 		_collect_philipp_han(p)
 		if await _run_nathaniel_start(p, current) == CHOICE_INVALID: return
+		if not current.call(): return
+		if await _run_sunny_time_phase_dive(p, current) == CHOICE_INVALID: return
 		if not current.call(): return
 		if await _maybe_initial_mountains(p, current) == CHOICE_INVALID: return
 		if await _maybe_rebuild_mountains(p, current) == CHOICE_INVALID: return
@@ -2334,7 +2339,7 @@ func _run_ai_play(actor: Player):
 			and actor.is_alive() and turn_manager.current_phase == TurnManager.Phase.PLAY \
 			and _play_actor() == actor \
 			and (sunny_revision<0 or (actor.general_name=="桑尼·斯派" and actor.awakening_revision==sunny_revision)) \
-			and turn_manager.get_context_revision() == revision
+			and turn_manager.same_effect_context(revision)
 	# 让阶段调用栈返回；连续AI回合不会同步递归推进。
 	await get_tree().process_frame
 	# Strategy only: heal self before cards when injured; normal skill eligibility
@@ -2370,11 +2375,11 @@ func _run_ai_play(actor: Player):
 	if sunny_revision>=0 and not _game_over and generation==_dying_lifecycle_generation \
 			and is_instance_valid(actor) and _has_character_body(actor) and actor.is_alive() \
 			and actor.general_name=="桑尼·斯派" and actor.awakening_revision!=sunny_revision \
-			and turn_manager.get_context_revision()==revision and turn_manager.current_phase==TurnManager.Phase.PLAY and _play_actor()==actor:
+			and turn_manager.same_effect_context(revision) and turn_manager.current_phase==TurnManager.Phase.PLAY and _play_actor()==actor:
 		call_deferred("_run_ai_play",actor)
 		return
 	if not _game_over and generation == _dying_lifecycle_generation and is_instance_valid(actor) \
-			and (actor.is_dead() or actor.unit_disappeared) and turn_manager.get_context_revision() == revision \
+			and (actor.is_dead() or actor.unit_disappeared) and turn_manager.same_effect_context(revision) \
 			and turn_manager.current_phase == TurnManager.Phase.PLAY and _play_actor() == actor:
 		turn_manager.advance_phase()
 		return
@@ -2557,6 +2562,11 @@ func _on_turn_ended(pid: int):
 		return
 	for p in players:
 		p.nathaniel_auto_wine_bonus = 0
+	if not turn_manager._extra_frames.is_empty():
+		if await _maybe_timeweave_after_extra(pid):
+			return
+		if _game_over:
+			return
 	turn_manager.next_turn()
 
 # ============================
@@ -3080,11 +3090,17 @@ func _offer_spatial_timeweave(nominee: int, boundary: Variant, passage_valid: Ca
 	var result = {"seat":nominee,"accept":false,"defer":false}
 	var ledger = turn_manager.rounds
 	var candidates: Array = _timeweave_candidates_override.call() if _timeweave_candidates_override.is_valid() else \
-		players.filter(func(p): return p.has_general_skill("桑尼·泰姆") and GeneralData.get_implementation_status(p.general_name) == "prototype")
+		players.filter(func(p): return p.has_sunny_time_timeweave())
 	for actor in candidates:
 		if not _has_character_body(actor) or not actor.is_alive() or not ledger.pending_seats().has(actor.seat_index): continue
 		if not _timeweave_boundary_reaches(actor,boundary): continue
 		var own_position = typeof(boundary) == TYPE_INT and boundary == actor.seat_index and actor.seat_index == nominee
+		# I05l-Q4 A: facedown Sunny Time cannot proactively insert; flips at own position.
+		if actor.facedown:
+			if own_position:
+				result.accept = true
+				return result
+			continue
 		var live_pending = ledger.pending_seats().filter(func(seat): return players[seat].is_alive())
 		if live_pending.size() == 1:
 			if own_position:
@@ -3093,11 +3109,11 @@ func _offer_spatial_timeweave(nominee: int, boundary: Variant, passage_valid: Ca
 			# The last quota must start at its own position. Do not open an
 			# optional, indefinitely deferrable insertion before intervening hills.
 			continue
-		var allowed = func(): return passage_valid.call() and actor.is_alive() and ledger.pending_seats().has(actor.seat_index) \
+		var allowed = func(): return passage_valid.call() and actor.is_alive() and not actor.facedown and ledger.pending_seats().has(actor.seat_index) \
 			and ledger.current().get("seat",-1) == nominee and _timeweave_boundary_reaches(actor,boundary)
 		var choice: int
 		if _timeweave_choice_override.is_valid(): choice = await _timeweave_choice_override.call(actor,nominee)
-		elif not _is_human(actor): choice = 0
+		elif not _is_human(actor): choice = 0 if SunnyTimePolicy.should_insert_timeweave(_ai_observation(actor), false) else 1
 		else:
 			_set_input_player(actor)
 			choice = await _show_choice_popup("【时光交错】本轮是否现在行动？",["现在行动","不插入，继续等待"],allowed,false)
@@ -3130,21 +3146,24 @@ func _choose_ordinary_actor_without_terrain(nominee: int) -> int:
 	var candidates: Array = []
 	if _timeweave_candidates_override.is_valid(): candidates = _timeweave_candidates_override.call()
 	else:
-		# I05 opens the complete general; metadata-only random assignments cannot
-		# silently acquire one of its unimplemented skills in I01.
-		candidates = players.filter(func(p): return p.has_general_skill("桑尼·泰姆") and GeneralData.get_implementation_status(p.general_name) == "prototype")
+		# I05l server-owned capability gate; metadata-only assignments stay inert.
+		candidates = players.filter(func(p): return p.has_sunny_time_timeweave())
 	for actor in candidates:
 		if not _has_character_body(actor) or not actor.is_alive() or not ledger.pending_seats().has(actor.seat_index): continue
+		# I05l-Q4 A: facedown Sunny Time cannot proactively insert; flips at own position.
+		if actor.facedown:
+			if actor.seat_index == nominee: return actor.seat_index
+			continue
 		if ledger.pending_seats().size() == 1: return actor.seat_index
 		var generation = _dying_lifecycle_generation
 		var revision = turn_manager.get_context_revision()
 		var allowed = func():
-			return not _game_over and generation == _dying_lifecycle_generation and actor.is_alive() \
+			return not _game_over and generation == _dying_lifecycle_generation and actor.is_alive() and not actor.facedown \
 				and revision == turn_manager.get_context_revision() and ledger == turn_manager.rounds \
 				and ledger.current().get("seat", -1) == nominee
 		var choice: int
 		if _timeweave_choice_override.is_valid(): choice = await _timeweave_choice_override.call(actor, nominee)
-		elif not _is_human(actor): choice = 0
+		elif not _is_human(actor): choice = 0 if SunnyTimePolicy.should_insert_timeweave(_ai_observation(actor), false) else 1
 		else:
 			_set_input_player(actor)
 			choice = await _show_choice_popup("【时光交错】本轮是否现在行动？", ["现在行动", "不插入，继续等待"], allowed, false)
@@ -3177,13 +3196,19 @@ func _get_all_alive_targets(attacker: Player) -> Array[Player]:
 
 # 【决斗】目标查询：距离 2 内（含马修正；无距离限制规则已作废，2026-08-24 朋友规则修订）
 # 【霸王】（杰基·斯特朗）：你的【决斗】无距离限制 → 返回全部存活目标
+func _duel_max_distance(attacker: Player) -> int:
+	if is_instance_valid(attacker) and attacker.active_phase_dive_mode(turn_manager.turn_id) == 1 and _skill_active_for_turn(attacker, "相位俯冲"):
+		return 3
+	return 2
+
 func _get_duel_targets(attacker: Player) -> Array[Player]:
 	if attacker.has_general_skill("杰基·斯特朗"):
 		return _get_all_alive_targets(attacker)
+	var max_dist = _duel_max_distance(attacker)
 	var targets: Array[Player] = []
 	for p in _character_targets(attacker):
 		# 【下跪】：下跪状态不会成为任何效果的目标
-		if p != attacker and p.is_alive() and not _is_kneeling(p) and attacker.attack_distance_to(p) <= 2:
+		if p != attacker and p.is_alive() and not _is_kneeling(p) and attacker.attack_distance_to(p) <= max_dist:
 			targets.append(p)
 	return targets
 
@@ -3774,14 +3799,14 @@ func _advance_completed_card_play(revision: int, generation: int):
 	if not turn_manager.current_unit_id.is_empty():
 		_advance_retired_unit_play(revision,generation)
 		return
-	if _game_over or generation != _dying_lifecycle_generation or revision != turn_manager.get_context_revision(): return
+	if _game_over or generation != _dying_lifecycle_generation or not turn_manager.same_effect_context(revision): return
 	if turn_manager.current_phase != TurnManager.Phase.PLAY or not _pending_card_actions.is_empty() \
 			or not _dying_contexts.is_empty() or _play_skill_execution_busy(): return
 	var body = _play_actor()
 	if body != null and players.has(body) and body.is_dead(): turn_manager.advance_phase()
 
 func _advance_retired_unit_play(revision: int, generation: int):
-	if _game_over or generation != _dying_lifecycle_generation or revision != turn_manager.get_context_revision(): return
+	if _game_over or generation != _dying_lifecycle_generation or not turn_manager.same_effect_context(revision): return
 	if turn_manager.current_unit_id.is_empty() or turn_manager.current_phase != TurnManager.Phase.PLAY or not _pending_card_actions.is_empty(): return
 	var body = _play_actor()
 	if body != null and (body.is_dead() or body.unit_disappeared): turn_manager.advance_phase()
@@ -3963,7 +3988,7 @@ func _execute_single_strike(p: Player, target: Player, card: CardBase, sub: Card
 				and p.mount_count() > 0 and actual.effective_armor() != CardData.CardSubType.QINGGANG_SHIELD:
 			var original_weapon = p.get_equipment_card("weapon")
 			var choice_valid = func():
-				return not _game_over and strike_revision == turn_manager.get_context_revision() \
+				return not _game_over and turn_manager.same_effect_context(strike_revision) \
 					and strike_generation == _dying_lifecycle_generation \
 					and _has_character_body(p) and p.is_alive() and _has_character_body(actual) and actual.is_alive() \
 					and chain.target_player == actual and p.effective_weapon() == CardData.CardSubType.GUANSHI_AXE \
@@ -4242,7 +4267,7 @@ func _finish_damage_chain(chain: EffectChain):
 	# a stale choice or a restart invalidation of already committed damage.
 	if _game_over:
 		return
-	if chain.continuation_invalid or revision != turn_manager.get_context_revision():
+	if chain.continuation_invalid or not turn_manager.same_effect_context(revision):
 		chain.continuation_invalid = true
 		return
 	if chain.damage.converted_to_hp_loss: return
@@ -4795,9 +4820,10 @@ func _resolve_paid_aoe(p: Player, required_sub: CardData.CardSubType, card_name:
 		if not _has_character_body(target) or not target.is_alive():
 			continue
 		# 胜负已分（如目标为主公/最后一名反贼阵亡）：不再结算后续目标
-		if _game_over or generation != _dying_lifecycle_generation or response_revision != turn_manager.get_context_revision():
+		if _game_over or generation != _dying_lifecycle_generation or not turn_manager.same_effect_context(response_revision):
 			_abandon_card_actions(actions)
 			return
+		response_revision = turn_manager.get_context_revision()
 		if not _mountain_effect_reaches(origin,target): continue
 		var current = func(): return not _game_over and generation == _dying_lifecycle_generation \
 			and response_revision == turn_manager.get_context_revision() and _has_character_body(target) and target.is_alive()
@@ -7184,9 +7210,13 @@ func _resolve_chain_propagation(source: Player, damaged: Player, amount: int, el
 func _play_duel(attacker: Player, target: Player, ignore_distance: bool = false, disable_response: bool = false):
 	var response_revision = turn_manager.get_context_revision()
 	var boosted_duel = _sally_response_count(attacker) == 2
-	# 【决斗】距离限制 2（含马修正，兜底防直调）；【霸王】（杰基·斯特朗）你的决斗无距离限制
-	if not ignore_distance and not attacker.has_general_skill("杰基·斯特朗") and attacker.attack_distance_to(target) > 2:
-		_update_debug("%s 距离 %s 为 %d，超出决斗距离 2，无法发起【决斗】！" % [attacker.player_name, target.player_name, attacker.attack_distance_to(target)])
+	var phase_dive = attacker.active_phase_dive_mode(turn_manager.turn_id) if _skill_active_for_turn(attacker, "相位俯冲") else 0
+	var unrespondable = disable_response or phase_dive == 1
+	var duel_bonus = 1 if phase_dive == 2 else 0
+	var max_dist = _duel_max_distance(attacker)
+	# 【决斗】距离限制（普通 2 / 相位俯冲选项1 为 3 / 霸王无距离限制）
+	if not ignore_distance and not attacker.has_general_skill("杰基·斯特朗") and attacker.attack_distance_to(target) > max_dist:
+		_update_debug("%s 距离 %s 为 %d，超出决斗距离 %d，无法发起【决斗】！" % [attacker.player_name, target.player_name, attacker.attack_distance_to(target), max_dist])
 		return
 	# 【战旗】：你不能成为【决斗】的目标（目标选择已拒绝，这里兜底防直调）
 	if target.effective_armor() == CardData.CardSubType.ZHANQI:
@@ -7197,17 +7227,17 @@ func _play_duel(attacker: Player, target: Player, ignore_distance: bool = false,
 		_update_debug("%s 的【觉醒】：不能成为【决斗】的目标！" % target.player_name)
 		return
 	_update_debug("%s 对 %s 发起【决斗】！" % [attacker.player_name, target.player_name])
-	if disable_response:
-		var direct = await _deal_damage_result(attacker, target, 1, EffectChain.DamageType.PHYSICAL)
-		return CHOICE_INVALID if direct.invalidated else null
 
-	# 无懈可击：决斗即将对目标生效前
-	var nullified = await _ask_nullification_chain_result("%s的【决斗】即将对 %s 生效，是否打出一张【无懈可击】？" % [attacker.player_name, target.player_name], Callable(), attacker, target)
-	if nullified == NullificationOutcome.INVALIDATED:
-		return CHOICE_INVALID
-	if nullified == NullificationOutcome.NULLIFIED:
-		_public_result("【决斗】的效果被【无懈可击】抵消")
-		return
+	# I05l-Q1 B: 不可响应决斗（相位俯冲选项1 / 日式英语）不可被无懈可击抵消，
+	# 但目标为杰基·斯特朗时发起者仍须先按【霸王】打出两张杀，打出后杰基不可反杀或无懈。
+	if not unrespondable:
+		# 无懈可击：决斗即将对目标生效前
+		var nullified = await _ask_nullification_chain_result("%s的【决斗】即将对 %s 生效，是否打出一张【无懈可击】？" % [attacker.player_name, target.player_name], Callable(), attacker, target)
+		if nullified == NullificationOutcome.INVALIDATED:
+			return CHOICE_INVALID
+		if nullified == NullificationOutcome.NULLIFIED:
+			_public_result("【决斗】的效果被【无懈可击】抵消")
+			return
 
 	# 【霸王】（杰基·斯特朗）：与杰基进行决斗的其他角色总是先响应，且每次响应需依次打出两张【杀】
 	var jacqui: Player = null
@@ -7229,12 +7259,17 @@ func _play_duel(attacker: Player, target: Player, ignore_distance: bool = false,
 	while true:
 		# 【霸王】 raises the non-Jackie quota. Boosted Sally raises her target's
 		# quota independently, while leaving the first responder order intact.
-		if _game_over or response_revision != turn_manager.get_context_revision() or not current.is_alive() or not other.is_alive() or _is_kneeling(current) or _is_kneeling(other):
+		if _game_over or not turn_manager.same_effect_context(response_revision) or not current.is_alive() or not other.is_alive() or _is_kneeling(current) or _is_kneeling(other):
 			return CHOICE_INVALID
+		if unrespondable and current == target:
+			_update_debug("%s 无法响应此【决斗】！" % current.player_name)
+			var direct_dmg = await _deal_damage_result(other, current, 1 + _rage_bonus(other) + duel_bonus, EffectChain.DamageType.PHYSICAL)
+			if direct_dmg.invalidated: return CHOICE_INVALID
+			break
 		var double_for_bawang = jacqui != null and current != jacqui
 		var reason = "抽烟" if boosted_duel and current == target else ("霸王" if double_for_bawang else "")
 		var can_respond = await _ask_basic_card_response_result(current, CardData.CardSubType.STRIKE, _show_duel_prompt.bind(not reason.is_empty(), reason))
-		if _game_over or response_revision != turn_manager.get_context_revision() or not current.is_alive() or not other.is_alive() or _is_kneeling(current) or _is_kneeling(other):
+		if _game_over or not turn_manager.same_effect_context(response_revision) or not current.is_alive() or not other.is_alive() or _is_kneeling(current) or _is_kneeling(other):
 			return CHOICE_INVALID
 
 		if can_respond == BasicResponseOutcome.INVALIDATED:
@@ -7245,11 +7280,11 @@ func _play_duel(attacker: Player, target: Player, ignore_distance: bool = false,
 				if not HandPayment.has_response(current, CardData.CardSubType.STRIKE):
 					# 没有第二张杀 → 响应失败 → 受伤害
 					_update_debug("%s 无法再出【杀】，在【决斗】中失败" % current.player_name)
-					var damage = await _deal_damage_result(other, current, 1 + _rage_bonus(other), EffectChain.DamageType.PHYSICAL)
+					var damage = await _deal_damage_result(other, current, 1 + _rage_bonus(other) + duel_bonus, EffectChain.DamageType.PHYSICAL)
 					if damage.invalidated: return CHOICE_INVALID
 					break
 				var cont = await _ask_basic_card_response_result(current, CardData.CardSubType.STRIKE, _show_duel_second_strike_prompt.bind(reason))
-				if _game_over or response_revision != turn_manager.get_context_revision() or not current.is_alive() or not other.is_alive() or _is_kneeling(current) or _is_kneeling(other):
+				if _game_over or not turn_manager.same_effect_context(response_revision) or not current.is_alive() or not other.is_alive() or _is_kneeling(current) or _is_kneeling(other):
 					return CHOICE_INVALID
 				if cont == BasicResponseOutcome.INVALIDATED:
 					return CHOICE_INVALID
@@ -7257,7 +7292,7 @@ func _play_duel(attacker: Player, target: Player, ignore_distance: bool = false,
 					_update_debug("%s 再出【杀】响应【决斗】（【%s】需两张）" % [current.player_name, reason])
 				else:
 					_update_debug("%s 放弃继续响应，在【决斗】中失败" % current.player_name)
-					var damage = await _deal_damage_result(other, current, 1 + _rage_bonus(other), EffectChain.DamageType.PHYSICAL)
+					var damage = await _deal_damage_result(other, current, 1 + _rage_bonus(other) + duel_bonus, EffectChain.DamageType.PHYSICAL)
 					if damage.invalidated: return CHOICE_INVALID
 					break
 			# 交换攻守
@@ -7267,7 +7302,7 @@ func _play_duel(attacker: Player, target: Player, ignore_distance: bool = false,
 		else:
 			# 无法出杀 → 受伤害（伤害来源 = 决斗对手；【暴怒】布鲁斯·萨维奇作为伤害来源时附加已损失体力值伤害）
 			_update_debug("%s 在【决斗】中无法出【杀】" % current.player_name)
-			var damage = await _deal_damage_result(other, current, 1 + _rage_bonus(other), EffectChain.DamageType.PHYSICAL)
+			var damage = await _deal_damage_result(other, current, 1 + _rage_bonus(other) + duel_bonus, EffectChain.DamageType.PHYSICAL)
 			if damage.invalidated: return CHOICE_INVALID
 			break
 
@@ -8527,7 +8562,7 @@ func _deal_damage_result(source: Player, target: Player, amount: int, element: E
 	await chain.start()
 	await _finish_damage_chain(chain)
 	var result = {"target": chain.damage.final_damage().target, "invalidated": chain.continuation_invalid}
-	if chain.continuation_invalid or revision != turn_manager.get_context_revision() or generation != _dying_lifecycle_generation:
+	if chain.continuation_invalid or not turn_manager.same_effect_context(revision) or generation != _dying_lifecycle_generation:
 		result.invalidated = true
 		return result
 	if chain.damage.final_damage().dealt_damage():
@@ -8536,7 +8571,7 @@ func _deal_damage_result(source: Player, target: Player, amount: int, element: E
 			result.invalidated = true
 			return result
 	var revealed = await _maybe_ask_reveal()
-	result.invalidated = revealed == CHOICE_INVALID or _game_over or revision != turn_manager.get_context_revision() or generation != _dying_lifecycle_generation
+	result.invalidated = revealed == CHOICE_INVALID or _game_over or not turn_manager.same_effect_context(revision) or generation != _dying_lifecycle_generation
 	return result
 
 func _trigger_pofeng(source: Player, amount: int):
@@ -11072,6 +11107,152 @@ func _check_christine_ei(actor: Player, skill_id: String, skill_owner: Player = 
 	if not _game_over:
 		_input_seat = prev_input
 	return blocked
+
+
+# ============================
+#  I05l：桑尼·泰姆【时光交错】【相位俯冲】【时空断裂】
+# ============================
+
+func _run_sunny_time_phase_dive(p: Player, current: Callable) -> int:
+	if not is_instance_valid(p) or not p.is_alive() or not p.has_sunny_time_phase_dive():
+		return 0
+	if not _skill_active_for_turn(p, "相位俯冲"):
+		return 0
+	p.sunny_time_phase_dive_mode = 0
+	p.sunny_time_phase_dive_turn = -1
+	var chosen := 0
+	if _sunny_time_phase_dive_override.is_valid():
+		var reply = await _sunny_time_phase_dive_override.call(p, current)
+		if not current.call() or (typeof(reply) == TYPE_INT and reply == CHOICE_INVALID):
+			return CHOICE_INVALID
+		chosen = int(reply)
+	elif not _is_human(p):
+		chosen = SunnyTimePolicy.choose_phase_dive(_ai_observation(p))
+	else:
+		_set_input_player(p)
+		var idx = await _show_choice_popup("是否发动【相位俯冲】？\n1. 本回合决斗不可响应且距离≤3（对杰基仍须先出2杀）\n2. 本回合决斗造成的伤害+1", ["1. 不可响应且距≤3", "2. 决斗伤害+1"], current, true)
+		if idx == CHOICE_INVALID or not current.call():
+			return CHOICE_INVALID
+		chosen = idx + 1 if idx in [0, 1] else 0
+	if chosen not in [1, 2]:
+		return 0
+	var ei_pd = await _check_christine_ei(p, "相位俯冲")
+	if ei_pd == CHOICE_INVALID or not current.call():
+		return CHOICE_INVALID
+	if ei_pd == 1:
+		return 0
+	p.sunny_time_phase_dive_mode = chosen
+	p.sunny_time_phase_dive_turn = turn_manager.turn_id
+	var desc = "决斗不可响应且距≤3" if chosen == 1 else "决斗伤害+1"
+	_history_event("skill", "%s 发动【相位俯冲】选项%d：%s" % [p.player_name, chosen, desc], p)
+	_public_result("%s 发动【相位俯冲】选项%d（%s）" % [p.player_name, chosen, desc])
+	_sync_all_ui()
+	return 0
+
+func _sunny_time_fracture_actors(victim: Player) -> Array[Player]:
+	var result: Array[Player] = []
+	# I05l-Q2.1 Option 1: formal player final death only (Mountains & Fire Dragons excluded).
+	if not is_instance_valid(victim) or not players.has(victim):
+		return result
+	for body in _character_order_from(victim):
+		if body == victim or not players.has(body):
+			continue
+		if not body.is_alive() or not body.has_sunny_time_fracture():
+			continue
+		# I05l-Q2.2 Option 2: same mountain region only.
+		if not _mountain_effect_reaches(_retained_effect_anchor(body), victim):
+			continue
+		result.append(body)
+	return result
+
+func _on_extra_turn_restored(old_rev: int, _new_rev: int) -> void:
+	for i in range(_extra_turn_waiters.size() - 1, -1, -1):
+		var waiter = _extra_turn_waiters[i]
+		if int(waiter.get("saved_rev", -1)) == old_rev:
+			_extra_turn_waiters.remove_at(i)
+			waiter.answer.submit(1)
+			return
+
+func _release_all_extra_turn_waiters() -> void:
+	var pending = _extra_turn_waiters.duplicate()
+	_extra_turn_waiters.clear()
+	for waiter in pending:
+		if waiter.has("answer") and not waiter.answer.settled:
+			waiter.answer.submit(CHOICE_INVALID)
+
+func _maybe_timeweave_after_extra(finished_pid: int) -> bool:
+	if _game_over or turn_manager._extra_frames.is_empty() or turn_manager.rounds == null:
+		return false
+	# Only offer after an EXTRA turn frame ends, never after an already-inserted ORDINARY frame.
+	if turn_manager.rounds.current().get("kind", -1) != RoundLedger.Kind.EXTRA:
+		return false
+	var ledger = turn_manager.rounds
+	var candidates: Array = _timeweave_candidates_override.call() if _timeweave_candidates_override.is_valid() else players.filter(func(p): return p.has_sunny_time_timeweave())
+	var finished_player: Player = players[finished_pid] if finished_pid >= 0 and finished_pid < players.size() else null
+	for actor in candidates:
+		if not _has_character_body(actor) or not actor.is_alive() or actor.facedown:
+			continue
+		if not ledger.pending_seats().has(actor.seat_index):
+			continue
+		if finished_player != null and _mountain_rules_enabled and not mountain_space.ids().is_empty():
+			if not _mountain_effect_reaches(_retained_effect_anchor(actor), finished_player):
+				continue
+		var generation = _dying_lifecycle_generation
+		var revision = turn_manager.get_context_revision()
+		var allowed = func():
+			return not _game_over and generation == _dying_lifecycle_generation and revision == turn_manager.get_context_revision() 				and actor.is_alive() and not actor.facedown and ledger == turn_manager.rounds 				and ledger.pending_seats().has(actor.seat_index) and not turn_manager._extra_frames.is_empty()
+		var choice: int
+		if _timeweave_choice_override.is_valid():
+			choice = await _timeweave_choice_override.call(actor, -1)
+		elif not _is_human(actor):
+			choice = 0 if SunnyTimePolicy.should_insert_timeweave(_ai_observation(actor), true) else 1
+		else:
+			_set_input_player(actor)
+			choice = await _show_choice_popup("【时光交错】额外回合已结束，本轮是否现在行动？", ["现在行动", "不插入，继续等待"], allowed, false)
+		if choice == CHOICE_INVALID or not allowed.call():
+			return false
+		if choice == 0:
+			if finished_player != null and actor.seat_index != finished_pid:
+				ledger.relocate_after(actor.seat_index, finished_pid)
+				_layout_player_panels()
+			_public_result("%s 发动【时光交错】，在额外回合结束后插入本轮普通回合！" % actor.player_name)
+			if turn_manager.replace_extra_with_ordinary(actor.seat_index):
+				return true
+	return false
+
+func _run_sunny_time_extra_turn(actor: Player) -> void:
+	if _game_over or not is_instance_valid(actor) or not actor.is_alive() or turn_manager.rounds == null:
+		return
+	var prev_input = _input_seat
+	var prev_start_owner = _start_phase_owner
+	var prev_play_visible = _play_btn.visible
+	var prev_end_visible = _end_play_btn.visible
+	var prev_pd_mode = actor.sunny_time_phase_dive_mode
+	var prev_pd_turn = actor.sunny_time_phase_dive_turn
+	var saved_rev = turn_manager.get_context_revision()
+	var generation = _dying_lifecycle_generation
+	var answer = ChoicePromptAnswer.new()
+	var waiter = {"saved_rev": saved_rev, "answer": answer}
+	_extra_turn_waiters.append(waiter)
+	_start_phase_owner = -1
+	_history_event("skill", "%s 发动【时空断裂】：立即获得一个额外回合" % actor.player_name, actor)
+	_public_result("%s 发动【时空断裂】，立即获得一个额外回合！" % actor.player_name)
+	if not turn_manager.begin_extra_turn(actor.seat_index):
+		_extra_turn_waiters.erase(waiter)
+		_start_phase_owner = prev_start_owner
+		return
+	if not answer.settled:
+		await answer.answered
+	_start_phase_owner = prev_start_owner
+	if prev_pd_turn == turn_manager.turn_id:
+		actor.sunny_time_phase_dive_mode = prev_pd_mode
+		actor.sunny_time_phase_dive_turn = prev_pd_turn
+	if not _game_over and generation == _dying_lifecycle_generation:
+		_input_seat = prev_input
+		_play_btn.visible = prev_play_visible
+		_end_play_btn.visible = prev_end_visible
+		_refresh_status_line()
+		_sync_all_ui()
 
 func _activate_farming_upgrade(p: Player) -> int:
 	if not _david_rules_enabled or not _can_use_play_skill(p) or not players.has(p) \
@@ -14379,7 +14560,9 @@ func _resolve_dying(victim: Player, killer: Player, cause: String, chain: Effect
 			if not await rule_scheduler.checkpoint(context, "before_death"):
 				return _invalidate_dying_context(victim, context)
 			if not valid.call(): return _invalidate_dying_context(victim, context)
+	var fracture_actors: Array[Player] = []
 	if not _game_over and victim.is_dying():
+		fracture_actors = _sunny_time_fracture_actors(victim)
 		context.stage = DyingContext.Stage.FINAL_DEATH
 		var death_result = await _handle_death(victim, context.killer)
 		if death_result == CHOICE_INVALID or not valid.call():
@@ -14389,9 +14572,15 @@ func _resolve_dying(victim: Player, killer: Player, cause: String, chain: Effect
 	_sync_all_ui()
 	if is_instance_valid(context.pending_good_deed_rescue):
 		var nested = await _resolve_dying(context.pending_good_deed_rescue, null, "good_deed_reclaim")
-		if nested == CHOICE_INVALID or generation != _dying_lifecycle_generation or revision != turn_manager.get_context_revision():
+		if nested == CHOICE_INVALID or generation != _dying_lifecycle_generation or not turn_manager.same_effect_context(revision):
 			return _invalidate_dying_context(victim, context)
 	_check_win_condition(null, null)
+	if victim.is_dead() and not _game_over and not fracture_actors.is_empty():
+		for st in fracture_actors:
+			if _game_over or generation != _dying_lifecycle_generation:
+				break
+			if is_instance_valid(st) and st.is_alive() and st.has_sunny_time_fracture():
+				await _run_sunny_time_extra_turn(st)
 	return 0
 
 func _invalidate_dying_context(victim: Player, context: DyingContext) -> int:
@@ -14752,6 +14941,7 @@ func _finish_game(winner_identity: String, reason: String):
 	if _game_over:
 		return
 	_game_over = true
+	_release_all_extra_turn_waiters()
 	for batch in _draw_batches: batch.close()
 	_draw_batches.clear()
 	_halt_countdown()
@@ -14869,6 +15059,7 @@ func reset_game_over_state():
 	_philipp_lantern_payment = {}
 	_tony_skill_pending = {}
 	_christine_ei_depth = 0
+	_release_all_extra_turn_waiters()
 	for target in _philipp_seals: target.philipp_sealed = false
 	_philipp_seals.clear()
 	_farming_peach_pending = {}
@@ -15691,7 +15882,7 @@ func _on_target_click(target: Player):
 	]
 	var qiling_bow = is_strike_target and attacker.effective_weapon() == CardData.CardSubType.QILING_BOW
 	# 【决斗】距离限制 2（含马修正）：与杀的距离规则一致，只是上限为 2
-	var duel_in_range = _targeting_card_sub == CardData.CardSubType.DUEL and attacker.attack_distance_to(target) <= 2
+	var duel_in_range = _targeting_card_sub == CardData.CardSubType.DUEL and attacker.attack_distance_to(target) <= _duel_max_distance(attacker)
 	# 【霸王】（杰基·斯特朗）：你的【决斗】无距离限制
 	var jacqui_duel_free = _targeting_card_sub == CardData.CardSubType.DUEL and attacker.has_general_skill("杰基·斯特朗")
 	if not no_distance_sub_types.has(_targeting_card_sub) and not qiling_bow and not duel_in_range and not jacqui_duel_free and not attacker.can_attack(target):

@@ -249,6 +249,28 @@ var life_state: LifeState = LifeState.ACTIVE
 # only future damage-source attribution when a summoner's final death removes us.
 var unit_disappeared: bool = false
 var _game_start_state: Dictionary = {}
+# I05l private server capabilities for 6.26 桑尼·泰姆; NOT in GENERAL_STATE_FIELDS.
+var sunny_time_timeweave_enabled := false
+var sunny_time_phase_dive_enabled := false
+var sunny_time_fracture_enabled := false
+# General-card state for 【相位俯冲】 (cleared on Sage restoration).
+var sunny_time_phase_dive_mode: int = 0
+var sunny_time_phase_dive_turn: int = -1
+
+func has_sunny_time_timeweave() -> bool:
+	return sunny_time_timeweave_enabled and has_general_skill("桑尼·泰姆") and not is_dead() and not unit_disappeared
+
+func has_sunny_time_phase_dive() -> bool:
+	return sunny_time_phase_dive_enabled and has_general_skill("桑尼·泰姆") and not is_dead() and not unit_disappeared
+
+func has_sunny_time_fracture() -> bool:
+	return sunny_time_fracture_enabled and has_general_skill("桑尼·泰姆") and not is_dead() and not unit_disappeared
+
+func active_phase_dive_mode(current_turn: int) -> int:
+	if not has_sunny_time_phase_dive() or sunny_time_phase_dive_turn != current_turn:
+		return 0
+	return sunny_time_phase_dive_mode
+
 # 武将牌自身状态；身份、手牌和装备不属于此快照。
 # 将来新增技能状态须在此登记，才能随【贤者的加护】一并复原。
 const GENERAL_STATE_FIELDS = ["general_name", "gender", "awoken", "sally_first_dealt", "sally_first_taken",
@@ -262,7 +284,8 @@ const GENERAL_STATE_FIELDS = ["general_name", "gender", "awoken", "sally_first_d
 	"nathaniel_wine_loss_turn", "nathaniel_wine_rescue_pending", "nathaniel_auto_wine_bonus",
 	"jack_prestige", "jack_revenge_source_id",
 	"basketball_marks", "playing_basketball", "tony_match_round",
-	"christine_yourong_turn", "christine_ei_used_turn", "ei_disabled_skills"]
+	"christine_yourong_turn", "christine_ei_used_turn", "ei_disabled_skills",
+	"sunny_time_phase_dive_mode", "sunny_time_phase_dive_turn"]
 # I05c-3a: limited-skill state belongs to the general, identities do not.
 var spy_used := false
 # I05b-2a: general-card resources, restored by Sage; not physical cards.

@@ -104,6 +104,13 @@ func _populate():
 			skills.append("【有容】摸牌阶段可多摸一张牌；若发动且本回合未使用【èi】，回合结束阶段失去1点体力。")
 		if _player.has_christine_ei():
 			skills.append("【èi】同区其他角色使用非锁定/非觉醒/非限定技时，可弃1张手牌或失1体力使其本回合失效。")
+	if skills.is_empty() and _player.general_name == "桑尼·泰姆":
+		if _player.has_sunny_time_timeweave():
+			skills.append("【时光交错】锁定技，可跳过本回合并在其他角色回合结束后插入成为其下家；每轮须且仅拥有1个普通回合。")
+		if _player.has_sunny_time_phase_dive():
+			skills.append("【相位俯冲】回合开始阶段可选：1.本回合决斗不可响应且距离≤3（对杰基仍须先出2杀）；2.本回合决斗伤害+1。")
+		if _player.has_sunny_time_fracture():
+			skills.append("【时空断裂】锁定技，同区正式玩家死亡时，你立即获得1个额外回合（打断外层结算）。")
 	if skills.is_empty():
 		var skill_label = Label.new()
 		var status = GeneralData.get_implementation_status(_player.general_name)
@@ -320,6 +327,12 @@ func _populate():
 		var balls = Label.new()
 		balls.text = "篮球：%d" % _player.basketball_marks
 		_marks_container.add_child(balls)
+		has_marks = true
+	if _player.sunny_time_phase_dive_mode > 0 and _player.has_sunny_time_phase_dive():
+		var pd = Label.new()
+		pd.text = "⚡ 相位俯冲：%s" % ("决斗不可响应且距≤3" if _player.sunny_time_phase_dive_mode == 1 else "决斗伤害+1")
+		pd.add_theme_color_override("font_color", Color(0.6, 0.9, 1.0))
+		_marks_container.add_child(pd)
 		has_marks = true
 	if _farming_skills_enabled and _player.general_name == "大卫·法米尔":
 		var fields = Label.new()

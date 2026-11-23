@@ -18,6 +18,7 @@ enum Phase {
 signal phase_changed(old_phase: Phase, new_phase: Phase, player_idx: int)
 signal turn_ended(player_idx: int)
 signal standalone_play_finished(frame: Dictionary)
+signal extra_turn_restored(old_revision: int, new_revision: int)
 
 @export var player_count: int = 4
 @export var debug_log: bool = true
@@ -42,6 +43,10 @@ var _ordinary_selecting := false
 var ordinary_origin: Variant = null
 var _extra_frames: Array[Dictionary] = []
 var _turn_sequence := 0
+# Maps an interrupted parent revision to its cleanly restored revision after an
+# extra turn finishes, allowing outer effects to resume while keeping
+# _context_revision strictly monotonic so stale prompt tokens stay invalid.
+var _resumed_revisions: Dictionary = {}
 # Explicit state ownership for suspended turns, not Player/general-card state.
 const TURN_FRAME_FIELDS = ["current_player_idx", "current_unit_id", "current_phase", "play_actor_idx", "play_actor_unit_id", "turn_id", "phase_id",
 	"_turn_card_counts", "_strike_actors_this_turn", "_phase_skill_uses",
@@ -189,6 +194,18 @@ var waiting_response_type: String = ""  # 如 "dodge_for_strike", "strike_for_ba
 func get_context_revision() -> int:
 	return _context_revision
 
+func same_effect_context(saved_revision: int) -> bool:
+	if saved_revision == _context_revision:
+		return true
+	var cur := saved_revision
+	for _hop in 32:
+		if not _resumed_revisions.has(cur):
+			return false
+		cur = int(_resumed_revisions[cur])
+		if cur == _context_revision:
+			return true
+	return false
+
 func get_play_actor_idx() -> int:
 	return play_actor_idx if play_actor_idx >= 0 and current_phase in [Phase.PLAY, Phase.WAITING] else current_player_idx
 
@@ -208,6 +225,7 @@ func start_game():
 	current_unit_id = ""
 	current_player_idx = 0
 	_extra_frames.clear()
+	_resumed_revisions.clear()
 	if live_seats.is_valid():
 		rounds = RoundLedger.new()
 		var ids: Array[int] = []
@@ -299,9 +317,13 @@ func next_turn():
 	if not _extra_frames.is_empty():
 		rounds.finish()
 		var frame = _extra_frames.pop_back()
+		var old_rev = int(frame.get("_saved_revision", -1))
 		for field in TURN_FRAME_FIELDS: set(field, frame[field])
 		_context_revision += 1
+		if old_rev >= 0:
+			_resumed_revisions[old_rev] = _context_revision
 		if not _standalone_play_frame.is_empty(): _standalone_play_frame.revision = _context_revision
+		extra_turn_restored.emit(old_rev, _context_revision)
 		return
 	ordinary_origin = finished_actor
 	if rounds != null:
@@ -313,15 +335,28 @@ func next_turn():
 	await _enter_ordinary()
 
 # Mechanical safe-checkpoint API. Skill/effect callers own authorization and
-# continuation; no currently metadata-only general is enabled by this API.
+# continuation.
 func begin_extra_turn(seat: int) -> bool:
 	if rounds == null or not live_seats.call().has(seat): return false
-	var frame: Dictionary = {}
+	var frame: Dictionary = {"_saved_revision": _context_revision}
 	for field in TURN_FRAME_FIELDS:
 		var value = get(field)
 		frame[field] = value if field == "_standalone_play_frame" else (value.duplicate(true) if value is Dictionary or value is Array else value)
 	if not rounds.begin_extra(seat): return false
 	_extra_frames.append(frame)
+	current_unit_id = ""
+	current_player_idx = seat
+	_begin_turn()
+	_change_phase(Phase.START)
+	return true
+
+# I05l-Q4 B: after an extra turn finishes, Sunny Time may insert his unspent
+# ordinary turn before the interrupted parent frame is restored.
+func replace_extra_with_ordinary(seat: int) -> bool:
+	if _extra_frames.is_empty() or rounds == null or not live_seats.call().has(seat): return false
+	if not rounds.pending_seats().has(seat): return false
+	rounds.finish()
+	if not rounds.begin_inserted_ordinary(seat): return false
 	current_unit_id = ""
 	current_player_idx = seat
 	_begin_turn()
