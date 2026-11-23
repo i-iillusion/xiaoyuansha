@@ -63,6 +63,8 @@ static func capture(players: Array, actor: Player, phase: int, revision: int) ->
 		if p.tuanfei_extra_draws > 0: visible.back()["tuanfei_extra_draws"] = p.tuanfei_extra_draws
 		if p.basketball_marks > 0: visible.back()["basketball_marks"] = p.basketball_marks
 		if p.playing_basketball: visible.back()["playing_basketball"] = true
+		if p.jack_angle_enabled and p.general_name == "杰克·安格":
+			visible.back()["jack_prestige"] = p.jack_prestige
 		var status = sally_status(p)
 		if not status.is_empty(): visible.back()["sally"] = status
 		var form = nathaniel_status(p)

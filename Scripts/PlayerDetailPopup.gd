@@ -310,6 +310,11 @@ func _populate():
 		balls.text = "篮球：%d" % _player.basketball_marks
 		_marks_container.add_child(balls)
 		has_marks = true
+	if _player.jack_angle_enabled and _player.general_name == "杰克·安格":
+		var prestige = Label.new()
+		prestige.text = "威望：%d" % _player.jack_prestige
+		_marks_container.add_child(prestige)
+		has_marks = true
 	if _farming_skills_enabled and _player.general_name == "大卫·法米尔":
 		var fields = Label.new()
 		fields.text = "空田：%d  好田：%d" % [_player.farm_empty_fields, _player.farm_good_fields]

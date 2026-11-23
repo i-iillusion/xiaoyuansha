@@ -63,6 +63,8 @@ func run():
 	await check_gang_prep_quota(fixture)
 	await check_gang_equipment(fixture)
 	await check_idle_gang(fixture)
+	await check_ai_speak_up(fixture)
+	await check_empty_gang_rescue(fixture)
 	print("RESULT: %d asserts, %d failures" % [checks, failures])
 	quit(1 if failures else 0)
 
@@ -254,6 +256,58 @@ func check_idle_gang(fixture):
 	bridge.game = null
 	bridge.queue_free()
 	await fixture.dispose(self, game)
+
+func check_ai_speak_up(fixture):
+	for revealed in [false, true]:
+		var game = fixture.fixture(self)
+		game.lan_enabled = false
+		game.game_mode = GameModes.CLASSIC
+		var jack: Player = game.players[1]
+		var attacker: Player = game.players[2]
+		var victim: Player = game.players[3]
+		jack.general_name = "杰克·安格"
+		jack.jack_angle_enabled = true
+		jack.identity = "忠臣"
+		attacker.identity = "反贼"
+		attacker.identity_revealed = revealed
+		var strike = CardBase.create(CardData.CardSubType.STRIKE)
+		jack.hand.assign([strike, CardBase.create(CardData.CardSubType.NULLIFICATION)])
+		await game._deal_damage_result(attacker, victim, 1, PHYSICAL)
+		check(attacker.hp == (4 if revealed else 5) and jack.hand_size() == (1 if revealed else 2)
+			and jack.jack_prestige == int(revealed) and not game.turn_manager._get_turn_count("strike", jack.seat_index),
+			"I05j AI Speak Up pays a real card only against the publicly hostile source")
+		var row: Dictionary = PlayerObservation.capture(game.players, victim, TurnManager.Phase.PLAY, 0).players[jack.seat_index]
+		check(row.jack_prestige == jack.jack_prestige and row.identity == "" and not row.has("jack_revenge_source_id"),
+			"I05j observes public prestige without exposing identity or a private revenge handle")
+		await fixture.dispose(self, game)
+
+func check_empty_gang_rescue(fixture):
+	for human in [false, true]:
+		var game = fixture.fixture(self, 1)
+		game.lan_enabled = human
+		game._rescue_choice_override = Callable()
+		var jack: Player = game.players[1]
+		jack.general_name = "杰克·安格"
+		jack.jack_angle_enabled = true
+		jack.jack_prestige = 4
+		jack.hp = 0
+		var outcomes: Array = []
+		if human:
+			var bridge = LanGameBridge.new()
+			root.add_child(bridge)
+			bridge.game = game
+			var controls = load("res://Test/i05_sally_smoking_action_cases.gd").new()
+			start_jack_dying(game, jack, outcomes)
+			check(not bridge.snapshot(1).gang.is_empty() and bridge.submit(1, bridge.snapshot(1).gang)
+				and bridge.submit(1, controls.token(bridge, 1, "使用【酒】")),
+				"I05j empty-handed Jack can activate Gang even when nobody holds a rescue card")
+			bridge.game = null
+			bridge.queue_free()
+		else:
+			outcomes.append(await game._resolve_dying(jack, null, "gang_test"))
+		check(outcomes == [0] and jack.hp == 1 and jack.jack_prestige == 0 and jack.hand.is_empty(),
+			"I05j empty-handed Jack completes ordinary rescue exactly once after Gang")
+		await fixture.dispose(self, game)
 
 func start_speak_up(game, source, victim, outcomes: Array) -> void:
 	outcomes.append(await game._deal_damage_result(source, victim, 1, PHYSICAL))

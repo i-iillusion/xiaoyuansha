@@ -10,6 +10,11 @@ static func choose(view: Dictionary, kind: String, options: Array) -> int:
 		return options[0]
 	if kind == "heinrich_meme":
 		return options[0] if _all_targets_hostile(view) else -1
+	if kind == "jack_speak_up":
+		if not _all_targets_hostile(view): return -1
+		var target = SimbaPolicy.body(view, view.response.targets[0])
+		var own = SimbaPolicy.body(view, view.actor)
+		return options[0] if target.get("hp", 0) == 1 or own.get("hand_count", 0) > 1 else -1
 	if kind == "philipp_english":
 		if not _all_targets_hostile(view): return -1
 		var target = SimbaPolicy.body(view, view.response.targets[0])

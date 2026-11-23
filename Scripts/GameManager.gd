@@ -8371,15 +8371,22 @@ func _try_jack_speak_up(record: DamageRecord) -> int:
 		var valid = func():
 			return current.call() and hand.hand == jack.hand and hand.determined == jack.determined_cards \
 				and _jack_speak_up_choices(jack, record) == options and record.source == source
-		if not _is_human(jack): continue # AI policy is part of I05j-5.
-		_set_input_player(jack)
-		var labels = options.map(func(sub): return "使用【%s】" % CardData.get_type_name(sub))
-		var choice = await _show_choice_popup("【出头】是否对 %s 使用杀？" % source.player_name, labels, valid)
-		if choice == CHOICE_INVALID or not valid.call(): return CHOICE_INVALID
-		if choice == -1: continue
-		var targets = await _choose_borrowed_strike_targets(jack, source, options[choice], valid, true, "出头", false)
+		var selected: int
+		if _is_human(jack):
+			_set_input_player(jack)
+			var labels = options.map(func(sub): return "使用【%s】" % CardData.get_type_name(sub))
+			var choice = await _show_choice_popup("【出头】是否对 %s 使用杀？" % source.player_name, labels, valid)
+			if choice == CHOICE_INVALID or not valid.call(): return CHOICE_INVALID
+			if choice == -1: continue
+			selected = options[choice]
+		else:
+			selected = await _choose_ai_response(jack, "jack_speak_up", options, {
+				"targets": [ActorIdentity.key_for(players, unit_registry, source)]})
+			if not valid.call(): return CHOICE_INVALID
+			if selected == -1: continue
+		var targets = await _choose_borrowed_strike_targets(jack, source, selected, valid, true, "出头", false)
 		if not targets is Array or not valid.call(): return CHOICE_INVALID
-		var outcome = await _resolve_borrowed_strike(jack, targets, options[choice], valid, true)
+		var outcome = await _resolve_borrowed_strike(jack, targets, selected, valid, true)
 		if outcome == CHOICE_INVALID: return CHOICE_INVALID
 		# JA-Q8: even a dodged Strike counts after its card actions have finished.
 		if current.call() and jack.is_alive():
@@ -9478,17 +9485,21 @@ func _resume_choice_after_jack_gang(pending: Dictionary) -> void:
 	_start_choice_countdown(pending)
 
 func _can_jack_gang_rescue(jack: Player) -> bool:
-	if _game_over or yudaxi.is_active() or not _has_character_body(jack) \
-			or not jack.has_jack_angle_skills() or _is_kneeling(jack) or jack.jack_prestige < 4 \
-			or not jack.is_dying() or _choice_prompt_stack.is_empty():
-		return false
+	if not _can_offer_jack_gang_rescue(jack) or _choice_prompt_stack.is_empty(): return false
 	var context = _dying_contexts.get(jack)
-	if context == null or context.stage != DyingContext.Stage.RESCUE: return false
 	var pending = _choice_prompt_stack.back()
 	if pending.answer.settled or pending.answer.paused or not pending.answer.allowed.call(): return false
 	return (pending.overlay.has_meta("rescue_target") and pending.overlay.get_meta("rescue_target") == jack) \
 		or (pending.seat == jack.seat_index and not _jack_gang_frames.is_empty() \
 			and _jack_gang_frames.back().get("rescue_context") == context)
+
+func _can_offer_jack_gang_rescue(jack: Player) -> bool:
+	if _game_over or yudaxi.is_active() or not _has_character_body(jack) \
+			or not jack.has_jack_angle_skills() or _is_kneeling(jack) or jack.jack_prestige < 4 \
+			or not jack.is_dying():
+		return false
+	var context = _dying_contexts.get(jack)
+	return context != null and context.stage == DyingContext.Stage.RESCUE
 
 func _can_start_jack_gang(jack: Player) -> bool:
 	if _game_over or yudaxi.is_active() or not _has_character_body(jack) \
@@ -9531,12 +9542,7 @@ func _begin_jack_gang(jack: Player) -> Dictionary:
 		context.jack_gang_rescue_serial += 1
 		frame.rescue_context = context
 	_jack_gang_frames.append(frame)
-	jack.jack_prestige -= 4
-	jack.jack_gang_serial += 1
-	_public_result("%s 发动【杠】，支付 4 个威望" % jack.player_name)
-	var batch = _draw_blank_cards(jack, 1, ExtraDrawBatch.Context.EXTRA, false, rescue)
-	_sync_all_ui()
-	var reaction = await _resolve_corruption_batch(batch)
+	var reaction = await _draw_for_jack_gang(jack, rescue)
 	if reaction == CHOICE_INVALID or _game_over or _jack_gang_frames.is_empty() \
 			or not is_same(_jack_gang_frames.back(), frame) \
 			or turn_manager.get_context_revision() != frame.revision \
@@ -9546,6 +9552,14 @@ func _begin_jack_gang(jack: Player) -> Dictionary:
 		_finish_jack_gang(frame)
 		return {}
 	return frame
+
+func _draw_for_jack_gang(jack: Player, rescue: bool) -> int:
+	jack.jack_prestige -= 4
+	jack.jack_gang_serial += 1
+	_public_result("%s 发动【杠】，支付 4 个威望" % jack.player_name)
+	var batch = _draw_blank_cards(jack, 1, ExtraDrawBatch.Context.EXTRA, false, rescue)
+	_sync_all_ui()
+	return await _resolve_corruption_batch(batch)
 
 func _finish_jack_gang(frame: Dictionary) -> void:
 	if _jack_gang_frames.is_empty() or not is_same(_jack_gang_frames.back(), frame): return
@@ -9773,14 +9787,17 @@ func _perform_jack_gang_rescue(jack: Player) -> void:
 	if not _can_jack_gang_rescue(jack): return
 	var frame = await _begin_jack_gang(jack)
 	if frame.is_empty(): return
+	var cards = _rescue_options(jack, jack).filter(func(sub): return sub in [
+		CardData.CardSubType.PEACH, CardData.CardSubType.WINE])
 	var valid = func():
 		return _jack_gang_frame_current(jack, frame) \
-			and _dying_contexts.get(jack) == frame.rescue_context and _rescue_options(jack, jack).has(CardData.CardSubType.PEACH)
-	if valid.call():
+			and _dying_contexts.get(jack) == frame.rescue_context and jack.is_dying()
+	if not cards.is_empty() and valid.call():
 		_set_input_player(jack)
-		var choice = await _show_choice_popup("【杠】是否使用【桃】自救？", ["使用【桃】"], valid)
-		if choice == 0 and valid.call():
-			await _use_dying_card(jack, CardData.CardSubType.PEACH)
+		var labels = cards.map(func(sub): return "使用【%s】" % CardData.get_type_name(sub))
+		var choice = await _show_choice_popup("【杠】选择自救牌", labels, valid)
+		if choice >= 0 and valid.call():
+			await _use_dying_card(jack, cards[choice])
 	_finish_jack_gang(frame)
 
 # 通用按钮选择弹窗（锚点居中）：返回选中索引，取消返回 -1
@@ -15512,7 +15529,17 @@ func _run_rescue_round(dying: Player) -> int:
 func _ask_rescue_card(rescuer: Player, dying: Player, initial_step: float = STEP_SECONDS) -> int:
 	if _rescue_choice_pending.has(dying): return CHOICE_INVALID
 	var options = _rescue_options(rescuer, dying)
-	if options.is_empty():
+	if options.is_empty() and rescuer == dying and not _is_human(rescuer) and _can_offer_jack_gang_rescue(dying):
+		var generation = _dying_lifecycle_generation
+		var revision = turn_manager.get_context_revision()
+		var general = dying.general_reset_revision
+		var reaction = await _draw_for_jack_gang(dying, true)
+		if reaction == CHOICE_INVALID or generation != _dying_lifecycle_generation or _game_over \
+				or revision != turn_manager.get_context_revision() or general != dying.general_reset_revision:
+			return CHOICE_INVALID
+		options = _rescue_options(rescuer, dying)
+	var offer_empty_gang = options.is_empty() and rescuer == dying and _is_human(rescuer) and _can_offer_jack_gang_rescue(dying)
+	if options.is_empty() and not offer_empty_gang:
 		return -1
 	_rescue_choice_serial += 1
 	var owner = _rescue_choice_serial
@@ -15559,7 +15586,9 @@ func _ask_rescue_card_pending(rescuer: Player, dying: Player, options: Array[int
 	elif not _is_human(rescuer):
 		selected = await _choose_ai_response(rescuer, "rescue", options, {"target": ActorIdentity.key_for(players, unit_registry, dying)})
 	else:
-		var allowed = func(): return valid.call() and dying.is_dying() and not _rescue_options(rescuer, dying).is_empty()
+		var allowed = func():
+			return valid.call() and dying.is_dying() and (not _rescue_options(rescuer, dying).is_empty() \
+				or (rescuer == dying and _can_offer_jack_gang_rescue(dying)))
 		_set_input_player(rescuer)
 		selected = await _show_rescue_prompt(rescuer, dying, options, allowed, initial_step, remaining)
 	return selected
