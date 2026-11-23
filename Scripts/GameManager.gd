@@ -4161,6 +4161,7 @@ func _resolve_transferred_damage(original: EffectChain) -> void:
 	next.skip_response = true
 	next.damage.from_strike = record.from_strike
 	next.damage.is_chain = record.is_chain
+	next.damage.is_transferred = true
 	next.damage.source_modifiers_applied = true
 	record.transferred_damage = next.damage
 	record.events.append("damage_transferred")
@@ -8005,6 +8006,7 @@ func _show_target_confirm(attacker_name: String, target_name: String, sub: CardD
 func _offer_damage_sacrifice(chain: EffectChain, subject: Player, source: Player, amount: int) -> bool:
 	var record = chain.damage
 	if amount > 0 and not record.sacrifice_offered:
+		amount = record.amount_with_jack_revenge(amount)
 		record.sacrifice_offered = true
 		var revision = turn_manager.get_context_revision()
 		var valid = func():
@@ -8190,7 +8192,7 @@ func _on_chain_trigger(chain: EffectChain, event_name: String, subject: Player, 
 		var fate_valid = func():
 			return not _game_over and fate_revision == turn_manager.get_context_revision() \
 				and _has_character_body(subject) and subject.is_alive() and chain.target_player == subject
-		var fate_reply = await _try_fate_blade_save(subject, data["value"], fate_valid)
+		var fate_reply = await _try_fate_blade_save(subject, record.amount_with_jack_revenge(data["value"]), fate_valid)
 		if fate_reply == CHOICE_INVALID:
 			chain.is_cancelled = true
 			return true
@@ -8217,6 +8219,8 @@ func _on_chain_trigger(chain: EffectChain, event_name: String, subject: Player, 
 
 	if event_name == "damage_applied":
 		_update_debug("%s 受到 %d 点伤害" % [subject.player_name, data["damage"]])
+		if source != null and "jack_revenge" in record.events:
+			_public_result("%s 发动【复仇】，获得 1 个威望" % source.player_name)
 		if record.smoking_hp_protected:
 			_public_result("%s 的【抽烟】保护体力：伤害仍成立，体力不降低" % subject.player_name)
 		_sync_all_ui()

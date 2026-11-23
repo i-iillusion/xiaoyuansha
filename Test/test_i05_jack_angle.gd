@@ -50,5 +50,70 @@ func run():
 	check(jack.hp == 4 and jack.jack_prestige == 0 and jack.jack_revenge_source_id == 0
 		and jack.has_jack_angle_skills(), "I05j Sage clears the general's resources and source")
 	await fixture.dispose(self, game)
+	await check_revenge(fixture)
 	print("RESULT: %d asserts, %d failures" % [checks, failures])
 	quit(1 if failures else 0)
+
+func check_revenge(fixture):
+	for variant in ["sacrifice", "zhangba", "lion", "fate"]:
+		var game = fixture.fixture(self)
+		var jack: Player = game.players[0]
+		var attacker: Player = game.players[1]
+		var protector: Player = game.players[2]
+		jack.general_name = "杰克·安格"
+		jack.jack_angle_enabled = true
+		jack.max_hp = 4
+		jack.hp = 4
+		await game._deal_damage_result(attacker, jack, 1, PHYSICAL)
+		var sacrifice_amounts: Array[int] = []
+		if variant == "sacrifice":
+			protector.hand.append(CardBase.create(CardData.CardSubType.SACRIFICE))
+			game._sacrifice_actor_override = func(rescuer, _target, amount):
+				if rescuer != protector: return false
+				sacrifice_amounts.append(amount)
+				return true
+		if variant == "zhangba":
+			jack.equip_card_to_slot("weapon", CardBase.create(CardData.CardSubType.ZHANGBA_SPEAR))
+			game._zhangba_override = func(): return 1
+		if variant == "lion":
+			attacker.equip_card_to_slot("armor", CardBase.create(CardData.CardSubType.SILVER_LION))
+			attacker.chained = true
+			protector.chained = true
+		if variant == "fate":
+			attacker.hp = 2
+			attacker.equip_card_to_slot("weapon", CardBase.create(CardData.CardSubType.FATE_BLADE))
+			game._fate_blade_override = func(): return true
+		var elemental = variant == "lion"
+		var strike = CardBase.create(CardData.CardSubType.FIRE_STRIKE if elemental else CardData.CardSubType.STRIKE)
+		var chain: EffectChain = game._new_damage_chain(jack, attacker, strike, 2 if elemental else 1,
+			EffectChain.DamageType.FIRE if elemental else PHYSICAL)
+		chain.skip_response = true
+		chain.skip_targeting = true
+		await chain.start()
+		await game._finish_damage_chain(chain)
+		match variant:
+			"sacrifice":
+				check(attacker.hp == 5 and protector.hp == 3 and sacrifice_amounts == [2],
+					"I05j-Q4 Sacrifice inherits the doubled amount and protects the original target")
+				check(jack.jack_revenge_source_id == attacker.get_instance_id() and jack.jack_prestige == 0,
+					"I05j-Q4 transfer preserves Revenge without awarding prestige")
+				game._sacrifice_actor_override = func(_p, _target, _amount): return false
+				await game._deal_damage_result(jack, attacker, 1, PHYSICAL)
+				check(attacker.hp == 3 and jack.jack_revenge_source_id == 0 and jack.jack_prestige == 1,
+					"I05j a later actual hit uses the retained Revenge")
+			"zhangba":
+				check(jack.hp == 2 and attacker.hp == 1 and chain.damage.applied_amount == 4,
+					"I05j-Q5 the final multiplier includes the paid Zhangba bonus")
+				await game._deal_damage_result(jack, attacker, 1, PHYSICAL)
+				check(attacker.is_dead() and jack.jack_revenge_source_id == 0 and jack.jack_prestige == 1,
+					"I05j Revenge is consumed exactly once and only once grants prestige")
+			"lion":
+				check(attacker.hp == 3 and chain.damage.applied_amount == 2 and jack.jack_prestige == 1,
+					"I05j-Q5 normal armor adjusts the amount before it doubles")
+				check(protector.hp == 3 and not protector.chained and jack.jack_prestige == 1,
+					"I05j elemental propagation carries the final applied amount without another award")
+			"fate":
+				check(attacker.hp == 2 and attacker.get_equipment_card("weapon") == null \
+					and jack.jack_revenge_source_id == attacker.get_instance_id() and jack.jack_prestige == 0,
+					"I05j Fate Blade can prevent lethal doubled damage without consuming Revenge")
+		await fixture.dispose(self, game)

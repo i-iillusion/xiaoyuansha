@@ -257,6 +257,7 @@ func _apply_effect():
 			if not damage.commit():
 				is_cancelled = true
 				return
+			effect_value = damage.applied_amount
 			# 伤害已施加：通知 GameManager 立即同步 UI（血条/数字实时变化，不等后续延迟弹窗）
 			if trigger_callback.is_valid():
 				var applied = "health_loss_applied" if damage.converted_to_hp_loss else "damage_applied"
