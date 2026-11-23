@@ -321,6 +321,7 @@ var _egg_heal_btn: Button
 var _summon_dragon_btn: Button
 var _roar_btn: Button
 var _basketball_strike_btn: Button
+var _jack_gang_btn: Button
 var _cancel_target_btn: Button
 var _confirm_target_btn: Button
 
@@ -682,6 +683,17 @@ func _create_ui():
 		_history_panel.offset_top = 130
 		$UI.add_child(_history_panel)
 		_history_panel.bind(action_history)
+		_jack_gang_btn = Button.new()
+		_jack_gang_btn.text = "杠"
+		_jack_gang_btn.z_index = 101
+		_jack_gang_btn.visible = false
+		$UI.add_child(_jack_gang_btn)
+		_jack_gang_btn.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
+		_jack_gang_btn.offset_left = -128
+		_jack_gang_btn.offset_right = -16
+		_jack_gang_btn.offset_top = -64
+		_jack_gang_btn.offset_bottom = -16
+		_jack_gang_btn.pressed.connect(func(): _perform_jack_gang(_local_player()))
 	_debug_label.text = "初始化中..."
 	_countdown_label.text = ""
 	_log_label.text = ""
@@ -9397,6 +9409,7 @@ func _wait_choice_prompt(overlay: Control, answer: ChoicePromptAnswer, allowed: 
 	var pending = {"overlay": overlay, "answer": answer, "who": actor.player_name, "seat": actor.seat_index,
 		"step": maxf(0.0, initial_step), "generation": -1, "timed": timed}
 	_choice_prompt_stack.append(pending)
+	if is_instance_valid(_jack_gang_btn): _jack_gang_btn.move_to_front()
 	_start_choice_countdown(pending)
 	var result: int = await answer.answered
 	# 在清理/恢复嵌套窗口前保存本窗口剩余预算；不重置全局备用时间。
@@ -9479,20 +9492,40 @@ func _can_jack_gang_rescue(jack: Player) -> bool:
 
 func _can_start_jack_gang(jack: Player) -> bool:
 	if _game_over or yudaxi.is_active() or not _has_character_body(jack) \
-			or not jack.has_jack_angle_skills() or _is_kneeling(jack) or jack.jack_prestige < 4 \
-			or _choice_prompt_stack.is_empty():
+			or not jack.has_jack_angle_skills() or _is_kneeling(jack) or jack.jack_prestige < 4:
 		return false
 	if jack.is_dying(): return _can_jack_gang_rescue(jack)
+	if _choice_prompt_stack.is_empty(): return jack.is_alive() and _can_pause_idle_play_for_gang()
 	var pending = _choice_prompt_stack.back()
 	return jack.is_alive() and not pending.answer.settled and not pending.answer.paused and pending.answer.allowed.call()
+
+func _can_pause_idle_play_for_gang() -> bool:
+	if not _jack_gang_frames.is_empty() or not _countdown_active or not _end_play_btn.visible \
+			or not _can_use_play_skill(_play_actor()) or not _is_human(_play_actor()) \
+			or _play_skill_execution_busy() or _cancel_target_btn.visible or _detail_popup_root.visible:
+		return false
+	for child in $UI.get_children():
+		if child is CardSelector and child.visible and not child.is_queued_for_deletion(): return false
+	return true
 
 func _begin_jack_gang(jack: Player) -> Dictionary:
 	if not _can_start_jack_gang(jack): return {}
 	var rescue = _can_jack_gang_rescue(jack)
-	var pending = _pause_choice_for_jack_gang()
-	if pending.is_empty(): return {}
+	var pending = {}
+	var idle_actor: Player = null
+	var idle_step := 0.0
+	if _choice_prompt_stack.is_empty():
+		idle_actor = _play_actor()
+		idle_step = _step_remaining
+		_halt_countdown()
+		_play_btn.visible = false
+		_end_play_btn.visible = false
+	else:
+		pending = _pause_choice_for_jack_gang()
+		if pending.is_empty(): return {}
 	var frame = {"pending": pending, "revision": turn_manager.get_context_revision(),
-		"generation": _dying_lifecycle_generation, "general_reset": jack.general_reset_revision}
+		"generation": _dying_lifecycle_generation, "general_reset": jack.general_reset_revision,
+		"idle_actor": idle_actor, "idle_step": idle_step}
 	if rescue:
 		var context: DyingContext = _dying_contexts[jack]
 		context.jack_gang_rescue_serial += 1
@@ -9517,6 +9550,17 @@ func _begin_jack_gang(jack: Player) -> Dictionary:
 func _finish_jack_gang(frame: Dictionary) -> void:
 	if _jack_gang_frames.is_empty() or not is_same(_jack_gang_frames.back(), frame): return
 	_jack_gang_frames.pop_back()
+	if frame.idle_actor != null:
+		if _game_over or frame.generation != _dying_lifecycle_generation \
+				or frame.revision != turn_manager.get_context_revision() or frame.idle_actor != _play_actor():
+			return
+		if not frame.idle_actor.is_alive():
+			end_play_phase()
+			return
+		_restore_play_skill_buttons()
+		_start_play_countdown(frame.idle_step)
+		_sync_all_ui()
+		return
 	_resume_choice_after_jack_gang(frame.pending)
 
 func _jack_gang_frame_current(jack: Player, frame: Dictionary) -> bool:
@@ -16124,6 +16168,8 @@ func _sync_all_ui():
 	_basketball_strike_btn.disabled = _play_skill_execution_busy()
 
 func _process(delta: float):
+	if is_instance_valid(_jack_gang_btn):
+		_jack_gang_btn.visible = turn_manager != null and not players.is_empty() and _can_start_jack_gang(_local_player())
 	if turn_manager != null and not players.is_empty(): _sync_unit_board()
 	if is_instance_valid(_egg_heal_btn) and turn_manager != null and not players.is_empty():
 		_egg_heal_btn.visible = not _game_over and _play_btn.visible and _can_play_egg(_play_actor()) \
@@ -16204,12 +16250,12 @@ func _refresh_status_line():
 			_set_status_line("%s 回合" % pname)
 
 # 出牌阶段倒计时：每次成功出牌重置每步 30 秒（整局储备不重置），超时自动结束出牌
-func _start_play_countdown():
+func _start_play_countdown(initial_step: float = STEP_SECONDS):
 	var controller = ActorIdentity.controller(players, unit_registry, _play_actor())
 	if controller != null: _select_time_bank(controller.seat_index)
 	_halt_countdown()
 	_set_status_line("%s 出牌阶段" % _play_actor().player_name)
-	_step_remaining = STEP_SECONDS
+	_step_remaining = initial_step
 	_countdown_active = true
 	var generation = _countdown_generation
 	_countdown_on_timeout = func():

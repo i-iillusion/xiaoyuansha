@@ -62,6 +62,7 @@ func run():
 	await check_gang_mid_judgment(fixture)
 	await check_gang_prep_quota(fixture)
 	await check_gang_equipment(fixture)
+	await check_idle_gang(fixture)
 	print("RESULT: %d asserts, %d failures" % [checks, failures])
 	quit(1 if failures else 0)
 
@@ -222,6 +223,37 @@ func check_gang_equipment(fixture):
 		bridge.game = null
 		bridge.queue_free()
 		await fixture.dispose(self, game)
+
+func check_idle_gang(fixture):
+	var game = fixture.fixture(self, 1)
+	var jack: Player = game.players[0]
+	var current: Player = game.players[1]
+	jack.general_name = "杰克·安格"
+	jack.jack_angle_enabled = true
+	jack.jack_prestige = 4
+	current.hand.assign([null])
+	game._restore_play_skill_buttons()
+	game._start_play_countdown(13.0)
+	var revision = game.turn_manager.get_context_revision()
+	var bridge = LanGameBridge.new()
+	root.add_child(bridge)
+	bridge.game = game
+	var controls = load("res://Test/i05_sally_smoking_action_cases.gd").new()
+	var old_play = controls.token(bridge, 1, "出牌")
+	var gang = bridge.snapshot(0).gang
+	check(not old_play.is_empty() and not gang.is_empty() and not bridge.submit(1, gang),
+		"I05j idle Gang is offered only to Jack during another player's active turn")
+	check(bridge.submit(0, gang) and bridge.input_owner() == 0 and not bridge.submit(1, old_play)
+		and not game._end_play_btn.visible,
+		"I05j idle Gang temporarily takes ownership and rejects the old play input")
+	check(bridge.submit(0, controls.token(bridge, 0, "对%s使用【酒】" % jack.player_name)) and jack.wine_attack_bonus() > 0
+		and bridge.input_owner() == 1 and game._play_actor() == current and game._step_remaining == 13.0
+		and game._countdown_active and game._end_play_btn.visible
+		and game.turn_manager.get_context_revision() == revision and game.turn_manager.current_phase == TurnManager.Phase.PLAY,
+		"I05j idle Gang restores the same turn, play controls and remaining time")
+	bridge.game = null
+	bridge.queue_free()
+	await fixture.dispose(self, game)
 
 func start_speak_up(game, source, victim, outcomes: Array) -> void:
 	outcomes.append(await game._deal_damage_result(source, victim, 1, PHYSICAL))
