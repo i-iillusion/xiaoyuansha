@@ -32,6 +32,7 @@ func run():
 	await check_fracture_scope_interrupt_and_nesting(fixture)
 	await check_timeweave_facedown_after_extra_and_locked_ei(fixture)
 	await check_policy_and_sage_reset(fixture)
+	await load("res://Test/i05_sunny_time_public_opening_cases.gd").new().run(self)
 	print("RESULT: %d asserts, %d failures" % [checks, failures])
 	quit(1 if failures else 0)
 
