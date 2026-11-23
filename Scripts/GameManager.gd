@@ -1730,7 +1730,7 @@ func _on_egg_heal_clicked(p: Player) -> void:
 	var generation = _dying_lifecycle_generation
 	var eggs = p.fire_dragon_eggs
 	var hp = p.hp
-	var valid = func(): return _can_play_egg(p) and revision == turn_manager.get_context_revision() \
+	var valid = func(): return _can_play_egg(p) and turn_manager.same_effect_context(revision) \
 		and generation == _dying_lifecycle_generation and p.fire_dragon_eggs == eggs and p.hp == hp
 	_set_input_player(p)
 	var choice: int
@@ -1773,7 +1773,7 @@ func _summon_dragon_pending_choice(p: Player, lease: int) -> int:
 	var valid = func():
 		return _summon_dragon_pending.get(p) == lease and generation == _dying_lifecycle_generation \
 			and _can_use_play_skill(p) and p.general_name == "克里斯·西弗" \
-			and revision == turn_manager.get_context_revision() and registry_generation == unit_registry.generation() \
+			and turn_manager.same_effect_context(revision) and registry_generation == unit_registry.generation() \
 			and p.fire_dragon_eggs == eggs and fire_dragon_state.can_heal(p, p, TurnManager.Phase.PLAY) \
 			and not fire_dragon_state.has_dragon(p)
 	var payment = await _select_hand_discard_result(p, 3, false, valid)
@@ -1828,7 +1828,7 @@ func _roar_pending_choice(p: Player) -> int:
 	var registry_generation = unit_registry.generation()
 	var eggs = p.fire_dragon_eggs
 	var valid = func(): return not _game_over and generation == _dying_lifecycle_generation \
-		and revision == turn_manager.get_context_revision() and registry_generation == unit_registry.generation()
+		and turn_manager.same_effect_context(revision) and registry_generation == unit_registry.generation()
 	var eligible = func(): return valid.call() and _can_use_play_skill(p) and p.general_name == "克里斯·西弗" and p.fire_dragon_eggs == eggs and eggs > 0
 	var options = _roar_options(p)
 	var choice: int
@@ -2628,7 +2628,7 @@ func _resolve_corruption_batch(batch: ExtraDrawBatch) -> int:
 	var registry=unit_registry.generation()
 	var space=terrain_markers()
 	var valid=func(): return _corruption_rules_enabled and not _game_over and generation==_dying_lifecycle_generation \
-		and revision==turn_manager.get_context_revision() and registry==unit_registry.generation() and space==terrain_markers() \
+		and turn_manager.same_effect_context(revision) and registry==unit_registry.generation() and space==terrain_markers() \
 		and actor.has_general_skill("桑尼·斯派") and actor.awakening_revision==general_revision and actor.is_alive() \
 		and not _is_kneeling(actor) and _corruption_target_allowed(actor,batch) and batch.valid()
 	var input_before=_input_seat
@@ -3649,7 +3649,7 @@ func _before_philipp_english(action: CardActionEvent, effective: int, targets: A
 	var generation = _dying_lifecycle_generation
 	var reset = p.general_reset_revision
 	var current = func():
-		return not _game_over and revision == turn_manager.get_context_revision() and generation == _dying_lifecycle_generation \
+		return not _game_over and turn_manager.same_effect_context(revision) and generation == _dying_lifecycle_generation \
 			and ledger == turn_manager.rounds and played_round == ledger.round_id
 	var allowed = func():
 		return current.call() and p.is_alive() and p.has_philipp_english() and reset == p.general_reset_revision \
@@ -3709,7 +3709,7 @@ func _before_heinrich_card_effect(action: CardActionEvent, effective: CardData.C
 		return 0
 	var reset_revision = actor.general_reset_revision
 	var context_valid = func():
-		return not _game_over and generation == _dying_lifecycle_generation and revision == turn_manager.get_context_revision()
+		return not _game_over and generation == _dying_lifecycle_generation and turn_manager.same_effect_context(revision)
 	var offer_valid = func():
 		return context_valid.call() and can_offer.call() and reset_revision == actor.general_reset_revision
 	var previous_input = _input_seat
@@ -5405,7 +5405,7 @@ func _choose_borrowed_strike_targets(first: Player, second: Player, sub: int, al
 	var snapshot = HandSelection.new(first)
 	var candidates = _get_strike_targets(first)
 	var valid = func():
-		return not _game_over and generation == _dying_lifecycle_generation and revision == turn_manager.get_context_revision() \
+		return not _game_over and generation == _dying_lifecycle_generation and turn_manager.same_effect_context(revision) \
 			and _has_character_body(first) and first.is_alive() and candidates == _get_strike_targets(first) \
 			and _equipment_resource_for_pick(first, "weapon") == weapon \
 			and first.hand == snapshot.hand and first.determined_cards == snapshot.determined \
@@ -5478,7 +5478,7 @@ func _resolve_paid_borrowed_sword(user: Player, first: Player, actions: Array[Ca
 	var weapon = _equipment_resource_for_pick(first, "weapon")
 	var second_confirmed: Array[bool] = [false]
 	var valid = func():
-		return not _game_over and generation == _dying_lifecycle_generation and revision == turn_manager.get_context_revision() \
+		return not _game_over and generation == _dying_lifecycle_generation and turn_manager.same_effect_context(revision) \
 			and _has_character_body(user) and _has_character_body(first) and user != first \
 			and (user.is_alive() or (second_confirmed[0] and user.is_dead())) and first.is_alive() \
 			and not _is_kneeling(user) and not _is_kneeling(first) and weapon != null \
@@ -5530,7 +5530,7 @@ func _resolve_paid_borrowed_sword(user: Player, first: Player, actions: Array[Ca
 		user.determined_cards.append(taken)
 		if taken.sub_type == CardData.CardSubType.HIDDEN_EQUIPMENT:
 			var transfer_valid = func():
-				return not _game_over and generation == _dying_lifecycle_generation and revision == turn_manager.get_context_revision() \
+				return not _game_over and generation == _dying_lifecycle_generation and turn_manager.same_effect_context(revision) \
 					and _has_character_body(first) and _has_character_body(user) and first.is_alive() and user.is_alive() \
 					and user.determined_cards.has(taken) and (not allowed.is_valid() or allowed.call())
 			if await _declare_stolen_hidden_equipment(first, user, taken, transfer_valid) == CHOICE_INVALID:
@@ -7672,7 +7672,7 @@ func _ask_nullification_round_result(desc: String, allowed: Callable = Callable(
 	var revision = turn_manager.get_context_revision()
 	var generation = _dying_lifecycle_generation
 	var valid = func():
-		return not _game_over and revision == turn_manager.get_context_revision() \
+		return not _game_over and turn_manager.same_effect_context(revision) \
 			and generation == _dying_lifecycle_generation \
 			and (not allowed.is_valid() or allowed.call())
 	for p in _nullification_response_order(scope):
@@ -8448,7 +8448,7 @@ func _try_kaiwen_ping(victim: Player, source: Player, amount: int, is_receive: b
 	var generation = _dying_lifecycle_generation
 	var revision = turn_manager.get_context_revision()
 	var valid = func():
-		return not _game_over and generation == _dying_lifecycle_generation and revision == turn_manager.get_context_revision() \
+		return not _game_over and generation == _dying_lifecycle_generation and turn_manager.same_effect_context(revision) \
 			and players.has(kaiwen) and _has_character_body(opponent) \
 			and kaiwen.is_alive() and opponent.is_alive() and kaiwen.has_general_skill("凯文·罗本")
 	for i in amount:
@@ -8945,7 +8945,7 @@ func _paid_skill_target_allowed(actor: Player, target: Player) -> bool:
 		and _mountain_effect_reaches(_retained_effect_anchor(actor), target)
 
 func _paid_skill_rps_valid(actor: Player, target: Player, revision: int) -> bool:
-	return not _game_over and revision == turn_manager.get_context_revision() \
+	return not _game_over and turn_manager.same_effect_context(revision) \
 		and turn_manager.current_phase == TurnManager.Phase.PLAY \
 		and turn_manager.get_play_actor_idx() >= 0 and turn_manager.get_play_actor_idx() < players.size() \
 		and _play_actor() == actor \
@@ -8978,7 +8978,7 @@ func _choose_yes_ah_for_play(p: Player, card_name: String) -> bool:
 	var snapshot = HandSelection.new(p)
 	var original_pending = _pending_determined_card
 	var valid = func():
-		return not _game_over and revision == turn_manager.get_context_revision() and generation == _dying_lifecycle_generation \
+		return not _game_over and turn_manager.same_effect_context(revision) and generation == _dying_lifecycle_generation \
 			and _has_character_body(p) and p.is_alive() and turn_manager.can_play_card() \
 			and _play_actor() == p \
 			and original_pending == _pending_determined_card \
@@ -9012,7 +9012,7 @@ func _pay_yes_ah_cost_result(p: Player, allow_final_death: bool = false) -> int:
 	var revision = turn_manager.get_context_revision()
 	var generation = _dying_lifecycle_generation
 	var ei_yes = await _check_christine_ei(p, "是~啊~")
-	if ei_yes == CHOICE_INVALID or revision != turn_manager.get_context_revision() or generation != _dying_lifecycle_generation:
+	if ei_yes == CHOICE_INVALID or not turn_manager.same_effect_context(revision) or generation != _dying_lifecycle_generation:
 		return CHOICE_INVALID
 	if ei_yes == 1:
 		return 0
@@ -9130,7 +9130,7 @@ func _do_sao_hide(p: Player, replace: bool) -> void:
 	var ei_sao_hide = await _check_christine_ei(p, "苕")
 	if ei_sao_hide != 0 or _game_over or not p.is_alive() or not turn_manager.can_play_card() \
 			or _play_actor() != p \
-			or turn_manager.get_context_revision() != hide_context or p.has_hidden_equip():
+			or not turn_manager.same_effect_context(hide_context) or p.has_hidden_equip():
 		return
 	var source: CardBase = null
 	var blank_index = p.hand.find(null)
@@ -9775,7 +9775,7 @@ func _try_paixiong_block(victim: Player, source: Player) -> PaixiongOutcome:
 		return PaixiongOutcome.NOT_USED
 	var action_revision = turn_manager.get_context_revision()
 	var valid = func():
-		return not _game_over and action_revision == turn_manager.get_context_revision() \
+		return not _game_over and turn_manager.same_effect_context(action_revision) \
 			and _has_character_body(victim) and victim.is_alive() and victim.has_general_skill("史蒂芬·彼特先斯") \
 			and _has_character_body(source) and source.is_alive()
 	var use = 0
@@ -9936,7 +9936,7 @@ func _perform_sally_smoking(owner: Player, operation: bool = false) -> int:
 	for child in _detail_popup_root.get_children(): child.queue_free()
 	_detail_popup_root.visible = false
 	var continuation = func(): return is_same(_sally_skill_pending,lease) and not _game_over \
-		and generation == _dying_lifecycle_generation and revision == turn_manager.get_context_revision() \
+		and generation == _dying_lifecycle_generation and turn_manager.same_effect_context(revision) \
 		and _has_character_body(owner) and _can_use_sally_turn_skill(owner) and epoch == owner.general_reset_revision
 	var valid = func(): return continuation.call() and SallySmokingState.enabled(owner) \
 		and state == [owner.hp,owner.gender,owner.sally_smoke_uses,owner.sally_surgery_pending,owner.sally_surgery_active] \
@@ -10145,7 +10145,7 @@ func _perform_philipp_lantern(owner: Player) -> int:
 	var lease = {"owner": owner}
 	_philipp_lantern_payment = lease
 	var current = func():
-		return not _game_over and generation == _dying_lifecycle_generation and revision == turn_manager.get_context_revision() \
+		return not _game_over and generation == _dying_lifecycle_generation and turn_manager.same_effect_context(revision) \
 			and is_same(_philipp_lantern_payment, lease) and reset == owner.general_reset_revision
 	var valid = func():
 		return current.call() and owner.has_philipp_lantern() and _can_use_play_skill(owner) \
@@ -10527,7 +10527,7 @@ func _activate_tony_gain_basketball(p: Player) -> int:
 	var revision = turn_manager.get_context_revision()
 	var general = p.general_reset_revision
 	var current = func():
-		return not _game_over and generation == _dying_lifecycle_generation and revision == turn_manager.get_context_revision() \
+		return not _game_over and generation == _dying_lifecycle_generation and turn_manager.same_effect_context(revision) \
 			and is_same(_tony_skill_pending, lease) and _can_use_play_skill(p) \
 			and p.has_tony_basketball() and p.general_reset_revision == general
 	var paid = await _select_hand_discard_result(p, 1, false, current)
@@ -10657,9 +10657,9 @@ func _perform_basketball_strike(actor: Player, preset_targets: Array = []) -> in
 	if is_same(_tony_skill_pending, lease): _tony_skill_pending = {}
 	var tony_owner = _active_tony_owner()
 	var ei_bs = await _check_christine_ei(actor, "篮球", tony_owner)
-	if ei_bs != 0 or _game_over or generation != _dying_lifecycle_generation or revision != turn_manager.get_context_revision():
+	if ei_bs != 0 or _game_over or generation != _dying_lifecycle_generation or not turn_manager.same_effect_context(revision):
 		_restore_input_owner()
-		return CHOICE_INVALID if (ei_bs == CHOICE_INVALID or _game_over or generation != _dying_lifecycle_generation or revision != turn_manager.get_context_revision()) else 0
+		return CHOICE_INVALID if (ei_bs == CHOICE_INVALID or _game_over or generation != _dying_lifecycle_generation or not turn_manager.same_effect_context(revision)) else 0
 	actor.basketball_marks -= 1
 	var card = CardBase.create(CardData.CardSubType.STRIKE)
 	var base_damage = 1 + actor.consume_wine_bonus() + _rage_bonus(actor)
@@ -11036,7 +11036,7 @@ func _check_christine_ei(actor: Player, skill_id: String, skill_owner: Player = 
 	var prev_input = _input_seat
 	var blocked := 0
 	for c in eligible:
-		if _game_over or generation != _dying_lifecycle_generation or revision != turn_manager.get_context_revision():
+		if _game_over or generation != _dying_lifecycle_generation or not turn_manager.same_effect_context(revision):
 			blocked = CHOICE_INVALID
 			break
 		if not is_instance_valid(c) or not c.has_christine_ei() or _is_kneeling(c):
@@ -11046,7 +11046,7 @@ func _check_christine_ei(actor: Player, skill_id: String, skill_owner: Player = 
 		var reset_before = c.general_reset_revision
 		var ei_valid = func():
 			return not _game_over and generation == _dying_lifecycle_generation \
-				and revision == turn_manager.get_context_revision() \
+				and turn_manager.same_effect_context(revision) \
 				and is_instance_valid(c) and c.has_christine_ei() and not _is_kneeling(c) \
 				and c.general_reset_revision == reset_before
 		var can_discard := c.hand_size() > 0
@@ -11093,7 +11093,7 @@ func _check_christine_ei(actor: Player, skill_id: String, skill_owner: Player = 
 			_sync_all_ui()
 			if c.hp <= 0:
 				var dr = await _resolve_dying(c, null, "christine_ei_cost")
-				if dr == CHOICE_INVALID or _game_over or generation != _dying_lifecycle_generation or revision != turn_manager.get_context_revision():
+				if dr == CHOICE_INVALID or _game_over or generation != _dying_lifecycle_generation or not turn_manager.same_effect_context(revision):
 					blocked = CHOICE_INVALID
 					break
 				# I05j-Q2B: must survive without Sage general restoration for 【èi】 to take effect!
@@ -11204,7 +11204,7 @@ func _maybe_timeweave_after_extra(finished_pid: int) -> bool:
 		var generation = _dying_lifecycle_generation
 		var revision = turn_manager.get_context_revision()
 		var allowed = func():
-			return not _game_over and generation == _dying_lifecycle_generation and revision == turn_manager.get_context_revision() 				and actor.is_alive() and not actor.facedown and ledger == turn_manager.rounds 				and ledger.pending_seats().has(actor.seat_index) and not turn_manager._extra_frames.is_empty()
+			return not _game_over and generation == _dying_lifecycle_generation and turn_manager.same_effect_context(revision) 				and actor.is_alive() and not actor.facedown and ledger == turn_manager.rounds 				and ledger.pending_seats().has(actor.seat_index) and not turn_manager._extra_frames.is_empty()
 		var choice: int
 		if _timeweave_choice_override.is_valid():
 			choice = await _timeweave_choice_override.call(actor, -1)
@@ -11233,6 +11233,7 @@ func _run_sunny_time_extra_turn(actor: Player) -> void:
 	var prev_end_visible = _end_play_btn.visible
 	var prev_pd_mode = actor.sunny_time_phase_dive_mode
 	var prev_pd_turn = actor.sunny_time_phase_dive_turn
+	var prev_reset_rev = actor.general_reset_revision
 	var saved_rev = turn_manager.get_context_revision()
 	var generation = _dying_lifecycle_generation
 	var answer = ChoicePromptAnswer.new()
@@ -11248,9 +11249,12 @@ func _run_sunny_time_extra_turn(actor: Player) -> void:
 	if not answer.settled:
 		await answer.answered
 	_start_phase_owner = prev_start_owner
-	if prev_pd_turn == turn_manager.turn_id:
+	if actor.general_reset_revision == prev_reset_rev and prev_pd_turn == turn_manager.turn_id and actor.has_sunny_time_phase_dive():
 		actor.sunny_time_phase_dive_mode = prev_pd_mode
 		actor.sunny_time_phase_dive_turn = prev_pd_turn
+	else:
+		actor.sunny_time_phase_dive_mode = 0
+		actor.sunny_time_phase_dive_turn = -1
 	if not _game_over and generation == _dying_lifecycle_generation:
 		_input_seat = prev_input
 		_play_btn.visible = prev_play_visible
@@ -11749,7 +11753,7 @@ func _execute_zhuangbi_pending(targets: Array[Player], owner: int) -> void:
 	# TIME-04/手册3.4：成功已确定，来源最终死亡不取消剩余输家的无源伤害。
 	var sequence_valid = func():
 		return not _game_over and _zhuangbi_execution_owner == owner and _zhuangbi_execution_generation == owner \
-			and selection == _play_skill_selection_generation and revision == turn_manager.get_context_revision() \
+			and selection == _play_skill_selection_generation and turn_manager.same_effect_context(revision) \
 			and _has_character_body(p) and not p.is_dying() and turn_manager.can_play_card() \
 			and _play_actor() == p
 	for t in losers:
@@ -11941,7 +11945,7 @@ func _maybe_shensu_pending(p: Player, owner: int) -> int:
 	var valid = func():
 		return not _game_over and _has_character_body(p) and p.is_alive() and p.has_general_skill("比尔·盖伊") \
 			and _shensu_execution_owner == owner and _shensu_execution_generation == owner \
-			and revision == turn_manager.get_context_revision() and turn_manager.current_player_idx == p.seat_index \
+			and turn_manager.same_effect_context(revision) and turn_manager.current_player_idx == p.seat_index \
 			and turn_manager.current_phase == TurnManager.Phase.START and not turn_manager.skip_full_turn
 	if not valid.call(): return CHOICE_INVALID
 	var activate := 0
@@ -12340,7 +12344,7 @@ func _try_simba_emergency(target: Player, chain: EffectChain) -> int:
 		if not valid.call() or choice not in [-1, 0]: return CHOICE_INVALID
 		if choice == -1: continue
 		var ei_em = await _check_christine_ei(owner, "急救")
-		if ei_em == CHOICE_INVALID or _game_over or generation != _dying_lifecycle_generation or revision != turn_manager.get_context_revision():
+		if ei_em == CHOICE_INVALID or _game_over or generation != _dying_lifecycle_generation or not turn_manager.same_effect_context(revision):
 			_restore_input_owner()
 			return CHOICE_INVALID
 		if ei_em == 1: continue
@@ -12420,10 +12424,10 @@ func _perform_good_deed(owner: Player) -> int:
 		if not valid.call() or not _good_deed_target_allowed(owner, target, false): result = CHOICE_INVALID
 		else:
 			var ei_gd = await _check_christine_ei(owner, "做好事")
-			if ei_gd != 0 or _game_over or generation != _dying_lifecycle_generation or revision != turn_manager.get_context_revision():
+			if ei_gd != 0 or _game_over or generation != _dying_lifecycle_generation or not turn_manager.same_effect_context(revision):
 				if is_same(_simba_deed_pending, lease): _simba_deed_pending = {}
 				_restore_input_owner()
-				return CHOICE_INVALID if (ei_gd == CHOICE_INVALID or _game_over or generation != _dying_lifecycle_generation or revision != turn_manager.get_context_revision()) else 0
+				return CHOICE_INVALID if (ei_gd == CHOICE_INVALID or _game_over or generation != _dying_lifecycle_generation or not turn_manager.same_effect_context(revision)) else 0
 			owner.lose_hp(1)
 			target.receive_good_deed()
 			_history_event("skill", "%s 发动【做好事】：失去1体力，%s获得1额外体力和1好事" % [owner.player_name, target.player_name], owner, [target])
@@ -12564,7 +12568,7 @@ func _execute_gay_pending(p: Player, target: Player, owner: int) -> void:
 	var valid = func(check_unused: bool = true):
 		return _gay_execution_owner == owner and _gay_execution_generation == owner \
 			and selection == _play_skill_selection_generation \
-			and _can_use_play_skill(p) and revision == turn_manager.get_context_revision() \
+			and _can_use_play_skill(p) and turn_manager.same_effect_context(revision) \
 			and p.has_general_skill("比尔·盖伊") and _has_character_body(target) and target != p \
 			and target.is_alive() and target.gender == p.gender and target.hp < target.max_hp \
 			and _gay_target_valid(p, target) and (not check_unused or not _gay_used)
@@ -12724,7 +12728,7 @@ func _run_lanzhonghou_pending(a: Player, b: Player, owner: int) -> void:
 	var selection = _play_skill_selection_generation
 	var action_valid = func():
 		return _lanzhonghou_execution_owner == owner and _lanzhonghou_execution_generation == owner \
-			and selection == _play_skill_selection_generation and revision == turn_manager.get_context_revision() \
+			and selection == _play_skill_selection_generation and turn_manager.same_effect_context(revision) \
 			and _can_use_play_skill(p) and p.general_name == "麦克斯·欧尼斯特" \
 			and _has_character_body(a) and _has_character_body(b) and a != b and a.is_alive() and b.is_alive() \
 			and _equipment_swap_target_valid(p, a) and _equipment_swap_target_valid(p, b) \
@@ -13198,7 +13202,7 @@ func _maybe_meiyong_pending(p: Player, owner: int) -> int:
 	var valid = func():
 		return not _game_over and _has_character_body(p) and p.is_alive() and p.has_general_skill("麦克斯·欧尼斯特") \
 			and _meiyong_execution_owner == owner and _meiyong_execution_generation == owner \
-			and revision == turn_manager.get_context_revision() and turn_manager.current_player_idx == p.seat_index \
+			and turn_manager.same_effect_context(revision) and turn_manager.current_player_idx == p.seat_index \
 			and turn_manager.current_phase == TurnManager.Phase.START and not turn_manager.skip_full_turn
 	if not valid.call(): return CHOICE_INVALID
 	# AI策略暂不主动发动此技能；获得的出牌阶段仍正常决策。
@@ -15227,7 +15231,7 @@ func _peter_ignore_effect(target: Player, audience: Array[Player], effect: Strin
 	var registry_generation = unit_registry.generation()
 	var space = terrain_markers()
 	var valid = func(): return not _game_over and _peter_owner_allowed(target) and generation==_dying_lifecycle_generation \
-		and revision==turn_manager.get_context_revision() and general_revision==target.awakening_revision \
+		and turn_manager.same_effect_context(revision) and general_revision==target.awakening_revision \
 		and registry_generation==unit_registry.generation() and space==terrain_markers() \
 		and (not allowed.is_valid() or allowed.call())
 	var choice: int = 0
@@ -15267,7 +15271,7 @@ func _choose_peter_exclusions(owner: Player, candidates: Array[Player], title: S
 	var offered: Array[Player] = candidates.duplicate()
 	var valid = func():
 		return not _game_over and _peter_owner_allowed(owner) and generation == _dying_lifecycle_generation \
-			and revision == turn_manager.get_context_revision() and owner.awakening_revision == general_revision \
+			and turn_manager.same_effect_context(revision) and owner.awakening_revision == general_revision \
 			and registry_generation == unit_registry.generation() and space == terrain_markers() \
 			and (not allowed.is_valid() or allowed.call()) \
 			and offered.all(func(body): return _peter_selection_allowed(owner,body))
@@ -15453,7 +15457,7 @@ func _pay_philipp_han_rescue(rescuer: Player, dying: Player) -> bool:
 	var reset = rescuer.general_reset_revision
 	var context = _dying_contexts.get(dying)
 	var current = func():
-		return revision == turn_manager.get_context_revision() and generation == _dying_lifecycle_generation \
+		return turn_manager.same_effect_context(revision) and generation == _dying_lifecycle_generation \
 			and _dying_contexts.get(dying) == context \
 			and reset == rescuer.general_reset_revision and marks == rescuer.philipp_han_marks \
 			and _rescue_options(rescuer, dying).has(RESCUE_HAN)

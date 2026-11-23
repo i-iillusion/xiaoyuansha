@@ -32,6 +32,7 @@ func run():
 	await check_fracture_scope_interrupt_and_nesting(fixture)
 	await check_timeweave_facedown_after_extra_and_locked_ei(fixture)
 	await check_policy_and_sage_reset(fixture)
+	await check_review_regressions(fixture)
 	await load("res://Test/i05_sunny_time_public_opening_cases.gd").new().run(self)
 	print("RESULT: %d asserts, %d failures" % [checks, failures])
 	quit(1 if failures else 0)
@@ -382,3 +383,75 @@ func check_policy_and_sage_reset(fixture):
 
 func _launch_phase_dive(game, p: Player, out: Array):
 	out.append(await game._run_sunny_time_phase_dive(p, func(): return true))
+
+func check_review_regressions(fixture):
+	# Review Finding #1: Jackie announces 【校园霸主】 -> 1-HP Christine pays HP for 【èi】 -> dies ->
+	# triggers Sunny Time's 【时空断裂】 extra turn -> extra turn finishes cleanly ->
+	# 【èi】 does NOT take effect (returns 0, NOT CHOICE_INVALID) AND 【校园霸主】 CONTINUES and settles!
+	var game1 = fixture.fixture(self, 0)
+	game1.lan_enabled = false
+	game1.game_mode = GameModes.FREE_FOR_ALL
+	for p in game1.players: p.identity = ""
+	var jackie: Player = game1.players[0]
+	var chr: Player = game1.players[1]
+	var target: Player = game1.players[2]
+	var st: Player = game1.players[3]
+	jackie.general_name = "杰基·斯特朗"; jackie.sally_jiegui_enabled = false
+	jackie.max_hp = 4; jackie.hp = 4
+	jackie.hand.append(CardBase.create(STRIKE))
+	jackie.hand.append(CardBase.create(CardData.CardSubType.DODGE))
+	chr.general_name = "克莉丝汀·艾"; chr.gender = "female"
+	chr.christine_ei_enabled = true; chr.max_hp = 3; chr.hp = 1
+	target.max_hp = 5; target.hp = 5
+	target.hand.append(CardBase.create(STRIKE))
+	target.hand.append(CardBase.create(CardData.CardSubType.DODGE))
+	set_sunny_time(st)
+	var extra_runs := [0]
+	game1._sunny_time_phase_dive_override = func(p, _v):
+		if p == st: extra_runs[0] += 1
+		return 0
+	game1._timeweave_choice_override = func(_a, _n): return 1
+	game1._christine_ei_override = func(_c, _a, _sk, _v): return "hp"
+	game1._rescue_choice_override = func(_r, _d, _o): return -1
+	game1._ai_response_override = func(_v, _k, _o): return -1
+	game1._hand_discard_override = func(_s, cnt, _m):
+		var idx: Array[int] = []
+		for i in cnt: idx.append(i)
+		return idx
+	# Jackie wins RPS (0 = rock vs 2 = scissors) -> both pay 1 card and target takes 1 damage!
+	game1._rps_override = func(who): return 0 if who == jackie else 2
+	var jackie_hand_before = jackie.hand_size()
+	var target_hand_before = target.hand_size()
+	await game1._execute_campus_dominator(jackie, target)
+	check(chr.is_dead() and extra_runs[0] == 1
+		and not jackie.is_skill_disabled_by_ei("校园霸主", game1.turn_manager.turn_id)
+		and jackie.hand_size() == jackie_hand_before - 1
+		and target.hand_size() == target_hand_before - 1
+		and target.hp == 4,
+		"I05l-Review#1 1-HP Christine dying for èi triggers Sunny Time Fracture, then original Campus Bully continues and settles cleanly")
+	await fixture.dispose(self, game1)
+
+	# Review Finding #2: Sunny Time activates Phase Dive Option 2 in his own turn ->
+	# enters Fracture extra turn -> triggers Sage restoration (clears Phase Dive) ->
+	# returns to original turn -> Phase Dive MUST stay cleared (0), NOT restored to stale 2!
+	var game2 = fixture.fixture(self, 1)
+	game2.lan_enabled = false
+	game2.game_mode = GameModes.FREE_FOR_ALL
+	for p in game2.players: p.identity = ""
+	var st2: Player = game2.players[1]
+	set_sunny_time(st2)
+	st2.sunny_time_phase_dive_mode = 2
+	st2.sunny_time_phase_dive_turn = game2.turn_manager.turn_id
+	var reset_done := [false]
+	game2._sunny_time_phase_dive_override = func(p, _v):
+		if p == st2 and not reset_done[0]:
+			reset_done[0] = true
+			st2.restore_game_start_state()
+		return 0
+	game2._timeweave_choice_override = func(_a, _n): return 1
+	game2._ai_response_override = func(_v, _k, _o): return -1
+	game2._rescue_choice_override = func(_r, _d, _o): return -1
+	await game2._run_sunny_time_extra_turn(st2)
+	check(reset_done[0] and st2.sunny_time_phase_dive_mode == 0 and st2.active_phase_dive_mode(game2.turn_manager.turn_id) == 0,
+		"I05l-Review#2 Sage restoration during extra turn permanently clears Phase Dive and is NOT overwritten on return")
+	await fixture.dispose(self, game2)
