@@ -52,6 +52,7 @@ func run():
 	await fixture.dispose(self, game)
 	await check_revenge(fixture)
 	await check_speak_up_choices(fixture)
+	await check_speak_up_settlement(fixture)
 	print("RESULT: %d asserts, %d failures" % [checks, failures])
 	quit(1 if failures else 0)
 
@@ -140,12 +141,12 @@ func check_speak_up_choices(fixture):
 	jack.general_name = "杰克·安格"
 	jack.jack_angle_enabled = true
 	var strike = CardBase.create(CardData.CardSubType.STRIKE)
-	jack.hand.assign([strike])
 	var chain: EffectChain = game._new_damage_chain(source, victim, null, 1, PHYSICAL)
 	chain.skip_targeting = true
 	chain.skip_response = true
 	await chain.start()
 	await game._finish_damage_chain(chain)
+	jack.hand.assign([strike])
 	check(not game._get_strike_targets(jack).has(source) and game._jack_speak_up_choices(jack, chain.damage) == [strike.sub_type],
 		"I05j Speak Up can use a concrete Strike against a distant actual source")
 	check(jack.hand == [strike] and jack.jack_prestige == 0, "I05j checking eligibility spends no card or prestige")
@@ -163,3 +164,71 @@ func check_speak_up_choices(fixture):
 	check(game._spawn_mountain_at(jim, 1, 2) != null and game._spawn_mountain_at(jim, 3, 4) != null
 		and game._jack_speak_up_choices(jack, chain.damage).is_empty(), "I05j distance bypass preserves mountain partitions")
 	await fixture.dispose(self, game)
+
+func start_speak_up(game, source, victim, outcomes: Array) -> void:
+	outcomes.append(await game._deal_damage_result(source, victim, 1, PHYSICAL))
+
+func check_speak_up_settlement(fixture):
+	var controls = load("res://Test/i05_sally_smoking_action_cases.gd").new()
+	for mode in ["confirm", "dodged", "cancel"]:
+		var game = fixture.fixture(self)
+		var jack: Player = game.players[0]
+		var victim: Player = game.players[1]
+		var source: Player = game.players[2]
+		var extra: Player = game.players[3]
+		jack.general_name = "杰克·安格"
+		jack.jack_angle_enabled = true
+		jack.jack_prestige = 3
+		if mode == "confirm":
+			jack.equip_card_to_slot("weapon", CardBase.create(CardData.CardSubType.FANGTIAN_HALBERD))
+		var strike = CardBase.create(CardData.CardSubType.STRIKE)
+		jack.hand.assign([strike])
+		source.hand.assign([CardBase.create(CardData.CardSubType.DODGE)])
+		extra.hand.assign([CardBase.create(CardData.CardSubType.DODGE)])
+		victim.general_name = "凯文·罗本"
+		game._kaiwen_override = func(): return true
+		game._rps_override = func(p): return GameManager.RPS_ROCK if p == victim else GameManager.RPS_SCISSORS
+		var dodge_prestige: Array[int] = []
+		game._dodge_override = func():
+			dodge_prestige.append(jack.jack_prestige)
+			return dodge_prestige.size() == 1
+		if mode == "dodged":
+			game.turn_manager.current_player_idx = source.seat_index
+			game.turn_manager.play_actor_idx = source.seat_index
+		game.turn_manager._set_turn_count("strike", 1, jack.seat_index)
+		var bridge = LanGameBridge.new()
+		root.add_child(bridge)
+		bridge.game = game
+		var results: Array = []
+		start_speak_up(game, source, victim, results)
+		await process_frame
+		var choice = controls.token(bridge, 0, "取消" if mode == "cancel" else "使用【杀】")
+		check(not choice.is_empty() and not bridge.submit(1, choice) and victim.hand_size() == 2,
+			"I05j-Q9 Kevin completes the draw first and the Speak Up prompt belongs to Jack")
+		check(bridge.submit(0, choice), "I05j Jack can submit the real Speak Up choice")
+		if mode == "confirm":
+			await process_frame
+			var extra_token = controls.token(bridge, 0, extra.player_name)
+			check(not game._get_strike_targets(jack).has(extra) and bridge.submit(0, extra_token),
+				"I05j-Q7 Fangtian can add a target beyond the ordinary range")
+			var confirm = controls.token(bridge, 0, "确认出杀")
+			check(bridge.submit(0, confirm), "I05j confirmed extra Strike uses the real Fangtian window")
+		for _frame in 3: await process_frame
+		check(results.size() == 1 and not results[0].invalidated
+			and game.turn_manager._get_turn_count("strike", jack.seat_index) == 1,
+			"I05j-Q1 Speak Up settles without changing the spent regular Strike count")
+		if mode == "confirm":
+			check(jack.hand.is_empty() and source.hp == 5 and extra.hp == 4 and game.deck._discard.count(strike) == 1,
+				"I05j both Fangtian targets share one paid Strike; the first target dodges")
+			check(dodge_prestige == [3, 3] and jack.jack_prestige == 4,
+				"I05j-Q8 prestige arrives only after the entire Strike")
+		elif mode == "dodged":
+			check(source.hp == 5 and dodge_prestige == [3] and jack.jack_prestige == 4
+				and game.deck._discard.count(strike) == 1 and bridge.input_owner() == source.seat_index,
+				"I05j-Q8 a fully dodged out-of-turn Strike grants prestige and restores the turn owner's input")
+		else:
+			check(jack.hand == [strike] and jack.jack_prestige == 3 and dodge_prestige.is_empty(),
+				"I05j declining Speak Up leaves cards and prestige unchanged")
+		bridge.game = null
+		bridge.queue_free()
+		await fixture.dispose(self, game)

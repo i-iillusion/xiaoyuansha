@@ -5331,16 +5331,17 @@ func _choose_borrowed_strike(first: Player, second: Player, allowed: Callable, m
 	return selected if options.has(selected) and HandPayment.has_card(first, selected) else CHOICE_INVALID
 
 # Q19/Q21：只选择本次杀的目标，不支付；固定目标不可取消。
-func _choose_borrowed_strike_targets(first: Player, second: Player, sub: int, allowed: Callable) -> Variant:
+func _choose_borrowed_strike_targets(first: Player, second: Player, sub: int, allowed: Callable,
+		ignore_distance: bool = false, skill_name: String = "借刀") -> Variant:
 	if first == null or second == null or not _has_character_body(first): return CHOICE_INVALID
 	var revision = turn_manager.get_context_revision()
 	var generation = _dying_lifecycle_generation
 	var weapon = _equipment_resource_for_pick(first, "weapon")
 	var snapshot = HandSelection.new(first)
-	var candidates = _get_strike_targets(first)
+	var candidates = _get_strike_targets(first, ignore_distance)
 	var valid = func():
 		return not _game_over and generation == _dying_lifecycle_generation and revision == turn_manager.get_context_revision() \
-			and _has_character_body(first) and first.is_alive() and candidates == _get_strike_targets(first) \
+			and _has_character_body(first) and first.is_alive() and candidates == _get_strike_targets(first, ignore_distance) \
 			and _equipment_resource_for_pick(first, "weapon") == weapon \
 			and first.hand == snapshot.hand and first.determined_cards == snapshot.determined \
 			and HandPayment.has_card(first, sub) and (not allowed.is_valid() or allowed.call())
@@ -5351,7 +5352,7 @@ func _choose_borrowed_strike_targets(first: Player, second: Player, sub: int, al
 		selected = await _borrowed_extra_targets_override.call(first, second, candidates.duplicate())
 	elif _is_human(first):
 		_set_input_player(first)
-		selected = await _show_borrowed_extra_targets(second, candidates, valid)
+		selected = await _show_borrowed_extra_targets(second, candidates, valid, skill_name)
 	# AI暂沿保守策略只杀指定目标，不限制真人合法追加能力。
 	if not valid.call() or not selected is Array or not selected.has(second): return CHOICE_INVALID
 	var seen: Array = []
@@ -5364,7 +5365,7 @@ func _choose_borrowed_strike_targets(first: Player, second: Player, sub: int, al
 		if target != second: result.append(target)
 	return result
 
-func _show_borrowed_extra_targets(second: Player, candidates: Array, allowed: Callable) -> Variant:
+func _show_borrowed_extra_targets(second: Player, candidates: Array, allowed: Callable, skill_name: String = "借刀") -> Variant:
 	var answer = ChoicePromptAnswer.new()
 	var selected: Array = [second]
 	var overlay = ColorRect.new()
@@ -5378,7 +5379,7 @@ func _show_borrowed_extra_targets(second: Player, candidates: Array, allowed: Ca
 	box.alignment = BoxContainer.ALIGNMENT_CENTER
 	overlay.add_child(box)
 	var label = Label.new()
-	label.text = "【借刀·方天】固定目标：%s；可勾选追加目标，超时按当前选择出杀" % second.player_name
+	label.text = "【%s·方天】固定目标：%s；可勾选追加目标，超时按当前选择出杀" % [skill_name, second.player_name]
 	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	box.add_child(label)
 	for target in candidates:
@@ -5486,14 +5487,15 @@ func _resolve_paid_borrowed_sword(user: Player, first: Player, actions: Array[Ca
 
 # 借刀要求的杀：固定目标及方天附加目标共用一次支付和完整结算。
 # targets是已确认的合法目标集合，本层不决定追加选择、超时或重新选人。
-func _resolve_borrowed_strike(first: Player, targets: Array, strike_sub: int, allowed: Callable) -> int:
+func _resolve_borrowed_strike(first: Player, targets: Array, strike_sub: int, allowed: Callable,
+		ignore_distance: bool = false) -> int:
 	var revision = turn_manager.get_context_revision()
 	var generation = _dying_lifecycle_generation
 	if first == null or not _has_character_body(first) or not first.is_alive() or _game_over: return CHOICE_INVALID
 	if not allowed.call() or targets.is_empty() or not strike_sub in [CardData.CardSubType.STRIKE, CardData.CardSubType.FIRE_STRIKE, CardData.CardSubType.THUNDER_STRIKE]: return CHOICE_INVALID
 	if targets.size() > 1 and first.effective_weapon() != CardData.CardSubType.FANGTIAN_HALBERD: return CHOICE_INVALID
 	var seen: Array[Player] = []
-	var legal = _get_strike_targets(first)
+	var legal = _get_strike_targets(first, ignore_distance)
 	for target in targets:
 		if not target is Player or not legal.has(target) or seen.has(target): return CHOICE_INVALID
 		seen.append(target)
@@ -8299,15 +8301,53 @@ func _on_chain_trigger(chain: EffectChain, event_name: String, subject: Player, 
 			chain.continuation_invalid = true
 			return true
 
-	if event_name == "after_take_damage" and subject != null and subject.is_alive():
-		if await _try_thorn_counter(subject, source, data["damage"]) == CHOICE_INVALID:
-			chain.continuation_invalid = true
-			return true
-		if _game_over: return true
-		if await _try_kaiwen_receive(subject, source, data["damage"]) == CHOICE_INVALID:
+	if event_name == "after_take_damage":
+		if subject != null and subject.is_alive():
+			if await _try_thorn_counter(subject, source, data["damage"]) == CHOICE_INVALID:
+				chain.continuation_invalid = true
+				return true
+			if _game_over: return true
+			if await _try_kaiwen_receive(subject, source, data["damage"]) == CHOICE_INVALID:
+				chain.continuation_invalid = true
+				return true
+		if await _try_jack_speak_up(record) == CHOICE_INVALID:
 			chain.continuation_invalid = true
 			return true
 	return false
+
+func _try_jack_speak_up(record: DamageRecord) -> int:
+	for jack in players:
+		var options = _jack_speak_up_choices(jack, record)
+		if options.is_empty(): continue
+		var source = record.source
+		var origin = turn_manager.get_context_revision()
+		var generation = _dying_lifecycle_generation
+		var reset = jack.general_reset_revision
+		var hand = HandSelection.new(jack)
+		var current = func():
+			return not _game_over and origin == turn_manager.get_context_revision() \
+				and generation == _dying_lifecycle_generation and _has_character_body(jack) \
+				and reset == jack.general_reset_revision and jack.has_jack_angle_skills()
+		var valid = func():
+			return current.call() and hand.hand == jack.hand and hand.determined == jack.determined_cards \
+				and _jack_speak_up_choices(jack, record) == options and record.source == source
+		if not _is_human(jack): continue # AI policy is part of I05j-5.
+		_set_input_player(jack)
+		var labels = options.map(func(sub): return "使用【%s】" % CardData.get_type_name(sub))
+		var choice = await _show_choice_popup("【出头】是否对 %s 使用杀？" % source.player_name, labels, valid)
+		if choice == CHOICE_INVALID or not valid.call(): return CHOICE_INVALID
+		if choice == -1: continue
+		var targets = await _choose_borrowed_strike_targets(jack, source, options[choice], valid, true, "出头")
+		if not targets is Array or not valid.call(): return CHOICE_INVALID
+		var outcome = await _resolve_borrowed_strike(jack, targets, options[choice], valid, true)
+		if outcome == CHOICE_INVALID: return CHOICE_INVALID
+		# JA-Q8: even a dodged Strike counts after its card actions have finished.
+		if current.call() and jack.is_alive():
+			jack.jack_prestige += 1
+			_public_result("%s 发动【出头】，获得 1 个威望" % jack.player_name)
+		return outcome
+	return 0
+
 func _try_thorn_counter(victim: Player, source: Player, amount: int) -> int:
 	if source == null or victim == null or source == victim:
 		return 0
