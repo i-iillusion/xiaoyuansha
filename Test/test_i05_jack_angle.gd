@@ -20,8 +20,10 @@ func run():
 	var first: Player = game.players[1]
 	var second: Player = game.players[2]
 	jack.general_name = "杰克·安格"
-	check(not jack.has_jack_angle_skills() and not LanSession.GENERALS.has(jack.general_name),
-		"I05j capability remains private")
+	check(not jack.has_jack_angle_skills() and LanSession.GENERALS.count(jack.general_name) == 1
+		and GeneralData.get_available_random_generals().count(jack.general_name) == 1
+		and not GeneralData.METADATA_ONLY_GENERALS.has(jack.general_name),
+		"I05j Jack is listed once and only a configured character acquires the capability")
 	jack.jack_angle_enabled = true
 	jack.max_hp = 4
 	jack.hp = 4
@@ -66,6 +68,8 @@ func run():
 	await check_ai_speak_up(fixture)
 	await check_empty_gang_rescue(fixture)
 	await check_gang_dodge_resume(fixture)
+	await check_gang_declaration_resume(fixture)
+	await check_native_opening()
 	print("RESULT: %d asserts, %d failures" % [checks, failures])
 	quit(1 if failures else 0)
 
@@ -342,6 +346,87 @@ func check_gang_dodge_resume(fixture):
 		check(bridge.submit(0, controls.token(bridge, 0, "出【闪】")) and not outcomes.is_empty()
 			and jack.hp == 5 and jack.hand_size() == int(had_dodge),
 			"I05j-Q20 the restored original response can use present cards without taking damage")
+		bridge.game = null
+		bridge.queue_free()
+		await fixture.dispose(self, game)
+
+func check_native_opening():
+	var previous = [GameManager.selected_players, GameManager.selected_mode, GameManager.selected_general,
+		GameManager.random_general, GameManager.random_identity, MainMenu.random_mode]
+	MainMenu.random_mode = false
+	var menu = load("res://Scenes/MainMenu.tscn").instantiate()
+	menu.set_script(load("res://Test/leo_menu_observer.gd"))
+	root.add_child(menu)
+	await process_frame
+	menu._start_test_game(3, GameModes.FREE_FOR_ALL)
+	await process_frame
+	var buttons = menu.get_node("Center/Box/Page").get_children().filter(func(node):
+		return node is Button and not node.is_queued_for_deletion() and "杰克·安格" in node.text)
+	check(buttons.size() == 1 and "【杠】" in buttons[0].text, "I05j actual native opening exposes Jack's skills")
+	if buttons.size() == 1:
+		buttons[0].pressed.emit()
+		var game: GameManager = load("res://Scenes/Game.tscn").instantiate()
+		game.auto_start = false
+		root.add_child(game)
+		await process_frame
+		game.start_game()
+		var jack: Player = game.players[0]
+		check(jack.has_jack_angle_skills() and jack.hp == 4, "I05j native game creates the selected Jack with base health")
+		jack.jack_prestige = 4
+		await process_frame
+		await process_frame
+		check(game._jack_gang_btn.is_visible_in_tree(), "I05j single-player Jack has a visible Gang button")
+		game._jack_gang_btn.pressed.emit()
+		check(jack.jack_prestige == 0 and not game._choice_prompt_stack.is_empty(),
+			"I05j actual native Gang control pays and opens the card menu")
+		if not game._choice_prompt_stack.is_empty(): game._choice_prompt_stack.back().answer.submit(-1)
+		game.queue_free()
+		await process_frame
+	menu.queue_free()
+	await process_frame
+	GameManager.selected_players = previous[0]
+	GameManager.selected_mode = previous[1]
+	GameManager.selected_general = previous[2]
+	GameManager.random_general = previous[3]
+	GameManager.random_identity = previous[4]
+	MainMenu.random_mode = previous[5]
+
+func check_gang_declaration_resume(fixture):
+	for mode in ["selector", "target", "reset"]:
+		var game = fixture.fixture(self, 1)
+		var jack: Player = game.players[0]
+		var actor: Player = game.players[1]
+		actor.hand.assign([null])
+		jack.general_name = "杰克·安格"
+		jack.jack_angle_enabled = true
+		jack.jack_prestige = 4
+		game._restore_play_skill_buttons()
+		game._start_play_countdown(16.0)
+		var bridge = LanGameBridge.new()
+		root.add_child(bridge)
+		bridge.game = game
+		var controls = load("res://Test/i05_sally_smoking_action_cases.gd").new()
+		if mode != "target":
+			check(bridge.submit(1, controls.token(bridge, 1, "出牌")), "I05j normal card selector opens before Gang")
+		else:
+			game._enter_targeting_mode(CardData.CardSubType.STRIKE)
+		var selector = game._active_play_selector()
+		var original = bridge.snapshot(1)
+		var old_token = original.targets.get("2", "") if mode == "target" else controls.token(bridge, 1, "基本牌")
+		check(not old_token.is_empty() and bridge.submit(0, bridge.snapshot(0).gang)
+			and not bridge.submit(1, old_token) and game._active_play_selector() == null,
+			"I05j Gang pauses a normal declaration without accepting its prior input")
+		if mode == "reset":
+			var old_cancel = controls.token(bridge, 0, "取消")
+			game.reset_game_over_state()
+			await process_frame
+			await process_frame
+			check(game._jack_gang_frames.is_empty() and game._active_play_selector() == null
+				and not bridge.submit(0, old_cancel), "I05j resetting idle Gang drops both the old selector and lease")
+		else:
+			check(bridge.submit(0, controls.token(bridge, 0, "取消")) and bridge.input_owner() == 1
+				and game._step_remaining == 16.0 and game._active_play_selector() == selector
+				and game._is_targeting == (mode == "target"), "I05j resumes the original valid selection after Gang")
 		bridge.game = null
 		bridge.queue_free()
 		await fixture.dispose(self, game)

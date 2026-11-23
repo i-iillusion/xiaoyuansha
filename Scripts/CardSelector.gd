@@ -355,7 +355,8 @@ func _on_confirm():
 	queue_free()
 
 func _on_determined_card_clicked(card: CardBase):
-	if player != null and player.blocks_delayed_trick(card.sub_type): return
+	if _confirm_pending or (player != null and player.blocks_delayed_trick(card.sub_type)): return
+	_confirm_pending = true
 	var tween = create_tween()
 	tween.tween_property(self, "modulate", Color(1, 1, 1, 0), 0.1)
 	await tween.finished
@@ -363,6 +364,8 @@ func _on_determined_card_clicked(card: CardBase):
 	queue_free()
 
 func _on_cancel():
+	if _confirm_pending: return
+	_confirm_pending = true
 	_hide_tooltip()
 	var tween = create_tween()
 	tween.tween_property(self, "modulate", Color(1, 1, 1, 0), 0.1)

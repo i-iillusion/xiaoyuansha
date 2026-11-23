@@ -22,14 +22,11 @@ func _run() -> void:
 
 	game._sacrifice_override = Callable()  # 清掉，走真实弹窗
 
-	# ---- 用例 1：出闪弹窗点「出闪」→ true ----
-	await _check_click("dodge", "出【闪】", true)
-	# ---- 用例 2：出闪弹窗点「不响应」→ false ----
-	await _check_click("dodge", "不响应", false)
-	# ---- 用例 3：南蛮弹窗点「出【杀】」→ true ----
-	await _check_click("aoe", "出【杀】", true)
-	# ---- 用例 4：决斗弹窗点「出【杀】」→ true ----
-	await _check_click("duel", "出【杀】", true)
+	# 出闪、南蛮和决斗弹窗返回 1（接受）、0（放弃）或 -2（失效）。
+	await _check_click("dodge", "出【闪】", 1)
+	await _check_click("dodge", "不响应", 0)
+	await _check_click("aoe", "出【杀】", 1)
+	await _check_click("duel", "出【杀】", 1)
 	# ---- 用例 5：舍己为人弹窗点「打出【舍己为人】」→ "card"（消耗手牌） ----
 	await _check_click("sacrifice", "打出【舍己为人】", "card")
 	# ---- 用例 6：贤者保命独立答复：正向为1（取消0、技术失效-2） ----

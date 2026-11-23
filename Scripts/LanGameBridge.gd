@@ -51,7 +51,7 @@ func _root() -> Node:
 	if not game._choice_prompt_stack.is_empty():
 		return game._choice_prompt_stack.back().overlay
 	for child in game.get_node("UI").get_children():
-		if child is CardSelector and not child.is_queued_for_deletion(): return child
+		if child is CardSelector and child.visible and not child.is_queued_for_deletion(): return child
 	if game._detail_popup_root.visible:
 		for child in game._detail_popup_root.get_children():
 			if not child.is_queued_for_deletion(): return child

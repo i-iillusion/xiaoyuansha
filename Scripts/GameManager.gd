@@ -1080,6 +1080,7 @@ func start_game():
 		p.philipp_english_enabled = is_philipp
 		p.philipp_lantern_enabled = is_philipp
 		p.nathaniel_enabled = p.general_name == "纳撒尼尔·艾尔可霍"
+		p.jack_angle_enabled = p.general_name == "杰克·安格"
 		var is_tony = p.general_name == "托尼·巴斯基得博"
 		p.tony_basketball_enabled = is_tony
 		p.tony_match_enabled = is_tony
@@ -9432,7 +9433,7 @@ func _wait_choice_prompt(overlay: Control, answer: ChoicePromptAnswer, allowed: 
 	var pending = {"overlay": overlay, "answer": answer, "who": actor.player_name, "seat": actor.seat_index,
 		"step": maxf(0.0, initial_step), "generation": -1, "timed": timed}
 	_choice_prompt_stack.append(pending)
-	if is_instance_valid(_jack_gang_btn): _jack_gang_btn.move_to_front()
+	if is_instance_valid(_jack_gang_btn) and _can_start_jack_gang(_local_player()): _jack_gang_btn.move_to_front()
 	_start_choice_countdown(pending)
 	var result: int = await answer.answered
 	# 在清理/恢复嵌套窗口前保存本窗口剩余预算；不重置全局备用时间。
@@ -9528,13 +9529,18 @@ func _can_start_jack_gang(jack: Player) -> bool:
 	return jack.is_alive() and not pending.answer.settled and not pending.answer.paused and pending.answer.allowed.call()
 
 func _can_pause_idle_play_for_gang() -> bool:
-	if not _jack_gang_frames.is_empty() or not _countdown_active or not _end_play_btn.visible \
+	var choosing_target = _is_targeting or _is_multi_targeting or _is_iron_chain_targeting
+	if not _jack_gang_frames.is_empty() or not _countdown_active or (not _end_play_btn.visible and not choosing_target) \
 			or not _can_use_play_skill(_play_actor()) or not _is_human(_play_actor()) \
-			or _play_skill_execution_busy() or _cancel_target_btn.visible or _detail_popup_root.visible:
+			or _play_skill_execution_busy() or (_cancel_target_btn.visible and not choosing_target) or _detail_popup_root.visible:
 		return false
+	var selector = _active_play_selector()
+	return selector == null or not selector._confirm_pending
+
+func _active_play_selector() -> CardSelector:
 	for child in $UI.get_children():
-		if child is CardSelector and child.visible and not child.is_queued_for_deletion(): return false
-	return true
+		if child is CardSelector and child.visible and not child.is_queued_for_deletion(): return child
+	return null
 
 func _begin_jack_gang(jack: Player) -> Dictionary:
 	if not _can_start_jack_gang(jack): return {}
@@ -9542,18 +9548,27 @@ func _begin_jack_gang(jack: Player) -> Dictionary:
 	var pending = {}
 	var idle_actor: Player = null
 	var idle_step := 0.0
+	var idle_buttons: Dictionary = {}
+	var idle_selector: CardSelector = null
+	var idle_hand: HandSelection = null
 	if _choice_prompt_stack.is_empty():
 		idle_actor = _play_actor()
 		idle_step = _step_remaining
+		idle_selector = _active_play_selector()
+		if idle_selector != null:
+			idle_hand = HandSelection.new(idle_actor)
+			idle_selector.hide()
 		_halt_countdown()
-		_play_btn.visible = false
-		_end_play_btn.visible = false
+		for button in [_play_btn, _end_play_btn, _cancel_target_btn, _confirm_target_btn]:
+			idle_buttons[button] = button.visible
+			button.hide()
 	else:
 		pending = _pause_choice_for_jack_gang()
 		if pending.is_empty(): return {}
 	var frame = {"pending": pending, "revision": turn_manager.get_context_revision(),
 		"generation": _dying_lifecycle_generation, "general_reset": jack.general_reset_revision,
-		"idle_actor": idle_actor, "idle_step": idle_step}
+		"idle_actor": idle_actor, "idle_step": idle_step, "idle_buttons": idle_buttons,
+		"idle_selector": idle_selector, "idle_hand": idle_hand, "target_generation": _card_target_generation}
 	if rescue:
 		var context: DyingContext = _dying_contexts[jack]
 		context.jack_gang_rescue_serial += 1
@@ -9582,13 +9597,25 @@ func _finish_jack_gang(frame: Dictionary) -> void:
 	if _jack_gang_frames.is_empty() or not is_same(_jack_gang_frames.back(), frame): return
 	_jack_gang_frames.pop_back()
 	if frame.idle_actor != null:
+		var selector: CardSelector = frame.idle_selector if is_instance_valid(frame.idle_selector) else null
 		if _game_over or frame.generation != _dying_lifecycle_generation \
 				or frame.revision != turn_manager.get_context_revision() or frame.idle_actor != _play_actor():
+			if selector != null: selector.queue_free()
 			return
 		if not frame.idle_actor.is_alive():
+			if selector != null: selector.queue_free()
 			end_play_phase()
 			return
 		_restore_play_skill_buttons()
+		if frame.target_generation == _card_target_generation:
+			for button in frame.idle_buttons: button.visible = frame.idle_buttons[button]
+		if selector != null and not selector.is_queued_for_deletion():
+			var selection: HandSelection = frame.idle_hand
+			if not frame.idle_actor.philipp_sealed and frame.idle_actor.hand == selection.hand \
+					and frame.idle_actor.determined_cards == selection.determined:
+				selector.show()
+			else:
+				selector.queue_free()
 		_start_play_countdown(frame.idle_step)
 		_sync_all_ui()
 		return
@@ -15033,7 +15060,10 @@ func reset_game_over_state():
 	_dying_lifecycle_generation += 1
 	_active_character_judgments.clear()
 	for frame in _jack_gang_frames:
-		frame.pending.answer.paused = false # The old match's watcher will invalidate its prompt.
+		if not frame.pending.is_empty():
+			frame.pending.answer.paused = false # The old match's watcher will invalidate its prompt.
+		elif is_instance_valid(frame.idle_selector):
+			frame.idle_selector.queue_free()
 	_jack_gang_frames.clear()
 	_mountain_judgment_contexts.clear()
 	_pending_card_actions.clear()
@@ -15565,6 +15595,8 @@ func _ask_rescue_card(rescuer: Player, dying: Player, initial_step: float = STEP
 	var revision = turn_manager.get_context_revision()
 	var context = _dying_contexts.get(dying)
 	var gang_serial = context.jack_gang_rescue_serial if context != null else 0
+	var dying_reset = dying.general_reset_revision
+	var rescuer_reset = rescuer.general_reset_revision
 	var snapshot = HandSelection.new(rescuer)
 	var eggs = rescuer.fire_dragon_eggs
 	var fields = [rescuer.farm_empty_fields, rescuer.farm_good_fields, rescuer.awakening_revision]
@@ -15573,6 +15605,7 @@ func _ask_rescue_card(rescuer: Player, dying: Player, initial_step: float = STEP
 		return not _game_over and generation == _dying_lifecycle_generation \
 			and _has_character_body(rescuer) and _has_character_body(dying) and not rescuer.is_dead() and not dying.is_dead() \
 			and revision == turn_manager.get_context_revision() and _dying_contexts.get(dying) == context \
+			and dying.general_reset_revision == dying_reset and rescuer.general_reset_revision == rescuer_reset \
 			and _rescue_choice_pending.get(dying) == owner
 	var valid = func():
 		return current.call() and rescuer.hand == snapshot.hand and rescuer.determined_cards == snapshot.determined \
@@ -15582,11 +15615,12 @@ func _ask_rescue_card(rescuer: Player, dying: Player, initial_step: float = STEP
 	var remaining = [initial_step]
 	var selected = await _ask_rescue_card_pending(rescuer, dying, options, valid, initial_step, remaining)
 	var retry = false
+	var interrupted_by_gang = context != null and context.jack_gang_rescue_serial != gang_serial
 	if not current.call(): selected = CHOICE_INVALID
-	elif dying.is_alive(): selected = -1 # 合法的外部救回不误当死亡流程技术失效。
+	elif dying.is_alive(): selected = -1 # An ordinary external rescue completes without paying again.
 	elif not valid.call():
 		selected = CHOICE_INVALID
-		retry = rescuer == dying and context != null and context.jack_gang_rescue_serial != gang_serial
+		retry = rescuer == dying and interrupted_by_gang
 	if _rescue_choice_pending.get(dying) == owner: _rescue_choice_pending.erase(dying)
 	if retry: return await _ask_rescue_card(rescuer, dying, remaining[0])
 	if selected == CHOICE_INVALID: return CHOICE_INVALID
@@ -15710,6 +15744,7 @@ func _on_play_btn_pressed():
 	selector.player = p
 	selector.attack_aoe_allowed = _can_use_attack_aoe(p)
 	$UI.add_child(selector)
+	if is_instance_valid(_jack_gang_btn) and _can_start_jack_gang(_local_player()): _jack_gang_btn.move_to_front()
 	selector.confirmed.connect(_on_selector_confirmed)
 	selector.cancelled.connect(_on_selector_cancelled)
 	selector.determined_card_clicked.connect(_on_determined_card_clicked)
@@ -16215,7 +16250,9 @@ func _sync_all_ui():
 
 func _process(delta: float):
 	if is_instance_valid(_jack_gang_btn):
-		_jack_gang_btn.visible = turn_manager != null and not players.is_empty() and _can_start_jack_gang(_local_player())
+		var show_gang = turn_manager != null and not players.is_empty() and _can_start_jack_gang(_local_player())
+		if show_gang and not _jack_gang_btn.visible: _jack_gang_btn.move_to_front()
+		_jack_gang_btn.visible = show_gang
 	if turn_manager != null and not players.is_empty(): _sync_unit_board()
 	if is_instance_valid(_egg_heal_btn) and turn_manager != null and not players.is_empty():
 		_egg_heal_btn.visible = not _game_over and _play_btn.visible and _can_play_egg(_play_actor()) \
