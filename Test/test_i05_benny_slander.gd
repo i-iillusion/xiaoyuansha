@@ -69,6 +69,7 @@ func run():
 	await check_follower_placement(fixture)
 	await check_follower_dodge_order(fixture)
 	await check_follower_strike_order(fixture)
+	await check_follower_snatch_order(fixture)
 	await check_speech(fixture)
 	await check_david_skill_loss(fixture)
 	await check_christine_skill_loss(fixture)
@@ -486,4 +487,58 @@ func check_facedown_expiration(fixture):
 	turns.skip_full_turn = false
 	await game._do_start(anchor.seat_index)
 	check(game._skill_active_for_turn(stephen, "装逼"), "BN-Q6 D's following normal START restores Showing Off")
+	await fixture.dispose(self, game)
+
+func check_follower_snatch_order(fixture):
+	var game: GameManager = fixture.fixture(self, 3)
+	var benny: Player = game.players[0]
+	var follower: Player = game.players[1]
+	var target: Player = game.players[2]
+	var active: Player = game.players[3]
+	benny.general_name = "本尼·康绸尔"
+	benny.benny_follower_enabled = true
+	follower.hand.assign([null, null])
+	target.hand.assign([null, null])
+	var armor = CardBase.create(CardData.CardSubType.BAGUA_ZHEN)
+	target.equip_card_to_slot("armor", armor)
+	var far: Player = game.players[4]
+	far.hand.assign([null])
+	game._benny_followers[follower] = benny
+	game._restore_play_skill_buttons()
+	game._start_play_countdown(17.0)
+	game.turn_manager.use_card("steal", active.seat_index)
+	game.turn_manager.use_card("steal", active.seat_index)
+	game.turn_manager.use_card("steal", follower.seat_index)
+	var bridge = LanGameBridge.new()
+	root.add_child(bridge)
+	bridge.game = game
+	var controls = load("res://Test/i05_sally_smoking_action_cases.gd").new()
+	var token: String = bridge.snapshot(0).benny_strike
+	check(not token.is_empty() and bridge.submit(0, token), "BN-Q12 the active player's exhausted quota does not block Benny")
+	check(controls.token(bridge, 0, "令%s对%s使用【顺手牵羊】" % [follower.player_name, far.player_name]).is_empty(),
+		"BN-Q12 cannot order Snatch against an out-of-range player")
+	var order = controls.token(bridge, 0, "令%s对%s使用【顺手牵羊】" % [follower.player_name, target.player_name])
+	check(not order.is_empty() and bridge.submit(0, order) and bridge.input_owner() == follower.seat_index
+		and not game._benny_followers.has(follower), "BN-Q12 order consumes the mark and opens the follower's own choice")
+	var card_choice = controls.token(bridge, 1, "护甲：八卦阵")
+	check(not card_choice.is_empty() and not bridge.submit(0, card_choice) and not bridge.submit(3, card_choice)
+		and controls.token(bridge, 1, "取消").is_empty(), "BN-Q12 only the follower can choose; no cancel action is issued")
+	game._process(120.0)
+	check(bridge.input_owner() == follower.seat_index and not game._countdown_active and target.hand_size() == 2
+		and target.get_equipment_card("armor") == armor and not game._end_play_btn.visible,
+		"BN-Q12 time passing leaves the choice pending without automatically taking a card")
+	card_choice = controls.token(bridge, 1, "护甲：八卦阵")
+	check(bridge.submit(1, card_choice) and not bridge.submit(1, card_choice)
+		and target.get_equipment_card("armor") == null and follower.determined_cards.has(armor)
+		and follower.hand.size() == 1 and target.hand_size() == 2, "BN-Q12 only the chosen card moves using the follower's own payment")
+	check(bridge.input_owner() == active.seat_index and game._play_actor() == active and game._step_remaining == 17.0,
+		"BN-Q12 the original actor and exact play timer resume")
+	check(game.turn_manager._get_turn_count("steal", follower.seat_index) == 2
+		and game.turn_manager._get_turn_count("steal", active.seat_index) == 2
+		and game.turn_manager._get_turn_count("steal", benny.seat_index) == 0, "BN-Q12 only the follower's quota increases")
+	game._benny_followers[follower] = benny
+	check(not game._benny_strike_orders(benny).any(func(option): return option.sub == CardData.CardSubType.SNATCH),
+		"BN-Q12 a renewed mark cannot bypass the follower's exhausted Snatch quota")
+	bridge.game = null
+	bridge.queue_free()
 	await fixture.dispose(self, game)

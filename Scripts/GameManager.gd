@@ -5683,7 +5683,7 @@ func _replace_paid_global(p: Player, sub: int, actions: Array[CardActionEvent], 
 	await _resolve_prep_effect(p, [] if target == null else [target], effect_sub, actions, replacements, valid, revision, "", roster)
 
 # 共用已付费派发；中间类型不执行效果，也不计次数。
-func _resolve_prep_effect(p: Player, original_targets: Array, sub: int, actions: Array[CardActionEvent], replacements: Array, allowed: Callable, revision: int, zone: String = "", roster: Array[Player] = [], extra_duel: bool = false, quota_actor: Variant = -1):
+func _resolve_prep_effect(p: Player, original_targets: Array, sub: int, actions: Array[CardActionEvent], replacements: Array, allowed: Callable, revision: int, zone: String = "", roster: Array[Player] = [], extra_duel: bool = false, quota_actor: Variant = -1, commanded_snatch := false):
 	var generation = _dying_lifecycle_generation
 	if sub == CHOICE_INVALID or not allowed.call():
 		_abandon_card_actions(actions)
@@ -5734,7 +5734,9 @@ func _resolve_prep_effect(p: Player, original_targets: Array, sub: int, actions:
 		await _resolve_paid_borrowed_sword(p, target, actions, borrowed_valid, quota_actor)
 		return
 	if sub in [CardData.CardSubType.SNATCH, CardData.CardSubType.DISMANTLE]:
-		await _resolve_paid_steal(p, target, sub == CardData.CardSubType.SNATCH, zone, actions, fixed_valid, not replacements.is_empty(), quota_actor)
+		var manual_pick = commanded_snatch and sub == CardData.CardSubType.SNATCH
+		await _resolve_paid_steal(p, target, sub == CardData.CardSubType.SNATCH, zone, actions,
+			fixed_valid, not replacements.is_empty() or manual_pick, quota_actor, manual_pick)
 		return
 	if sub == CardData.CardSubType.DUEL:
 		_sync_all_ui()
@@ -5982,7 +5984,7 @@ func _equipment_loss_atoms(target: Player, slots: Array[String]) -> Array[Dictio
 
 # 已支付的拆/顺效果入口：不再取手牌、不重发使用事实。
 # 原入口仍在支付前选区域；替换后按PREP-12强制选原目标的一张牌。
-func _resolve_paid_steal(attacker: Player, target: Player, is_snatch: bool, zone: String, actions: Array[CardActionEvent], valid: Callable, forced_pick: bool = false, quota_actor: Variant = -1):
+func _resolve_paid_steal(attacker: Player, target: Player, is_snatch: bool, zone: String, actions: Array[CardActionEvent], valid: Callable, forced_pick: bool = false, quota_actor: Variant = -1, must_choose := false):
 	var sub = CardData.CardSubType.SNATCH if is_snatch else CardData.CardSubType.DISMANTLE
 	var card_name = "顺手牵羊" if is_snatch else "过河拆桥"
 	if not valid.call():
@@ -6021,7 +6023,7 @@ func _resolve_paid_steal(attacker: Player, target: Player, is_snatch: bool, zone
 		_abandon_card_actions(actions)
 		return
 	if forced_pick:
-		if await _resolve_forced_steal_pick(attacker, target, is_snatch, valid) == CHOICE_INVALID:
+		if await _resolve_forced_steal_pick(attacker, target, is_snatch, valid, must_choose) == CHOICE_INVALID:
 			_abandon_card_actions(actions)
 		else:
 			_complete_card_actions(actions)
@@ -6048,7 +6050,7 @@ func _resolve_paid_steal(attacker: Player, target: Player, is_snatch: bool, zone
 
 # PREP-12：已付费换牌后，全部合法牌在同一个基础读条窗口选择。
 # 手牌只显示背面/序号，不向使用者暴露目标具体手牌；超时在全体牌中随机。
-func _resolve_forced_steal_pick(attacker: Player, target: Player, is_snatch: bool, allowed: Callable) -> int:
+func _resolve_forced_steal_pick(attacker: Player, target: Player, is_snatch: bool, allowed: Callable, must_choose := false) -> int:
 	var hand_snapshot = HandSelection.new(target)
 	var judgments = target.judgment_cards.duplicate()
 	var equips: Dictionary = {}
@@ -6075,7 +6077,14 @@ func _resolve_forced_steal_pick(attacker: Player, target: Player, is_snatch: boo
 	if not valid.call(): return CHOICE_INVALID
 	if choices.is_empty(): return 0
 	var selected: int
-	if _prep_steal_pick_override.is_valid():
+	if must_choose:
+		if _is_human(attacker):
+			_set_input_player(attacker)
+			selected = await _show_choice_popup("【顺手牵羊】请选择 %s 的一张牌" % target.player_name,
+				labels, valid, false, STEP_SECONDS, [], true, false)
+		else:
+			selected = 0
+	elif _prep_steal_pick_override.is_valid():
 		selected = await _prep_steal_pick_override.call(choices.duplicate(true))
 	elif _is_human(attacker):
 		_set_input_player(attacker)
@@ -6084,7 +6093,7 @@ func _resolve_forced_steal_pick(attacker: Player, target: Player, is_snatch: boo
 	else:
 		selected = ai_driver.rng.randi_range(0, choices.size() - 1)
 	if selected == CHOICE_INVALID or not valid.call(): return CHOICE_INVALID
-	if selected == -1: selected = ai_driver.rng.randi_range(0, choices.size() - 1)
+	if selected == -1 and not must_choose: selected = ai_driver.rng.randi_range(0, choices.size() - 1)
 	if selected < 0 or selected >= choices.size(): return CHOICE_INVALID
 	var choice: Dictionary = choices[selected]
 	var atoms: Array[Dictionary] = []
@@ -10004,7 +10013,7 @@ func _perform_jack_gang_rescue(jack: Player) -> void:
 	_finish_jack_gang(frame)
 
 # 通用按钮选择弹窗（锚点居中）：返回选中索引，取消返回 -1
-func _show_choice_popup(title: String, buttons: Array, allowed: Callable = Callable(), include_cancel: bool = true, initial_step: float = STEP_SECONDS, remaining_out: Array = [], scroll_options: bool = false) -> int:
+func _show_choice_popup(title: String, buttons: Array, allowed: Callable = Callable(), include_cancel: bool = true, initial_step: float = STEP_SECONDS, remaining_out: Array = [], scroll_options: bool = false, timed: bool = true) -> int:
 	if _game_over:
 		return CHOICE_INVALID
 	if buttons.is_empty():
@@ -10067,7 +10076,7 @@ func _show_choice_popup(title: String, buttons: Array, allowed: Callable = Calla
 	else:
 		cancel_btn.free()
 
-	return await _wait_choice_prompt(overlay, answer, allowed, true, initial_step, remaining_out)
+	return await _wait_choice_prompt(overlay, answer, allowed, timed, initial_step, remaining_out)
 
 # 明置具体装备选择弹窗（网格布局，装备多）：返回选中索引，取消返回 -1
 func _show_sao_reveal_picker(texts: Array, allowed: Callable = Callable(), title: String = "选择明置为哪件装备：", include_cancel: bool = true, initial_step: float = STEP_SECONDS, remaining_out: Array = []) -> int:
@@ -11798,8 +11807,12 @@ func _benny_strike_orders(source: Player) -> Array[Dictionary]:
 		if _benny_followers.get(body) != source or not _paid_skill_target_allowed(source, body) or body.philipp_sealed:
 			continue
 		var actor_key = ActorIdentity.key_for(players, unit_registry, body)
-		if actor_key == null or not turn_manager.has_ordinary_strike_available(body.strike_limit(), actor_key):
-			continue
+		if actor_key == null: continue
+		var snatch = CardData.CardSubType.SNATCH
+		if turn_manager.can_use("steal", -1, actor_key) and HandPayment.has_card(body, snatch):
+			for target in get_trick_targets(body, snatch):
+				options.append({"body": body, "target": target, "sub": snatch})
+		if not turn_manager.has_ordinary_strike_available(body.strike_limit(), actor_key): continue
 		var targets = _get_strike_targets(body)
 		for sub in [CardData.CardSubType.STRIKE, CardData.CardSubType.FIRE_STRIKE, CardData.CardSubType.THUNDER_STRIKE]:
 			if not HandPayment.has_card(body, sub): continue
@@ -11829,7 +11842,7 @@ func _perform_benny_strike_order(source: Player) -> void:
 	_set_input_player(source)
 	var labels = options.map(func(option):
 		return "令%s对%s使用【%s】" % [option.body.player_name, option.target.player_name, CardData.get_type_name(option.sub)])
-	var pick = await _show_choice_popup("【信徒】选择出杀命令", labels, can_choose, true, STEP_SECONDS, [], true)
+	var pick = await _show_choice_popup("【信徒】选择用牌命令", labels, can_choose, true, STEP_SECONDS, [], true)
 	if pick >= 0 and can_choose.call() and _benny_strike_orders(source).has(options[pick]):
 		var chosen = options[pick]
 		var intercepted = await _check_christine_ei(source, "信徒")
@@ -11837,7 +11850,10 @@ func _perform_benny_strike_order(source: Player) -> void:
 			_benny_followers.erase(chosen.body)
 			_public_result("%s 命令 %s 使用【%s】" % [source.player_name, chosen.body.player_name, CardData.get_type_name(chosen.sub)])
 			if not chosen.body.philipp_sealed and _paid_skill_target_allowed(source, chosen.body):
-				await _resolve_borrowed_strike(chosen.body, [chosen.target], chosen.sub, same_play, false, true)
+				if chosen.sub == CardData.CardSubType.SNATCH:
+					await _resolve_benny_snatch(chosen.body, chosen.target, same_play, revision)
+				else:
+					await _resolve_borrowed_strike(chosen.body, [chosen.target], chosen.sub, same_play, false, true)
 	if not same_play.call(): return
 	if not original_actor.is_alive():
 		end_play_phase()
@@ -11845,6 +11861,25 @@ func _perform_benny_strike_order(source: Player) -> void:
 	_restore_play_skill_buttons()
 	_start_play_countdown(remaining)
 	_sync_all_ui()
+
+func _resolve_benny_snatch(body: Player, target: Player, same_play: Callable, revision: int) -> void:
+	var sub = CardData.CardSubType.SNATCH
+	var actor_key = ActorIdentity.key_for(players, unit_registry, body)
+	if actor_key == null or not turn_manager.can_use("steal", -1, actor_key) or not get_trick_targets(body, sub).has(target):
+		return
+	var card = HandPayment.take_card(body, sub)
+	if card == null: return
+	deck.discard(card)
+	var targets: Array[Player] = [target]
+	var actions: Array[CardActionEvent] = [_record_card_action(body, card, CardActionEvent.Kind.USE, true, false, targets)]
+	if await _await_hand_awakening(body) == CHOICE_INVALID or not same_play.call():
+		_abandon_card_actions(actions)
+		return
+	var replacements: Array = []
+	var roster: Array[Player] = []
+	var effective = await _maybe_prep_fixed_effect(body, target, sub, same_play, replacements, false, roster, actor_key)
+	await _resolve_prep_effect(body, targets, effective, actions, replacements, same_play, revision,
+		"", roster, false, actor_key, true)
 
 func _ask_christine_yourong(p: Player, is_granted_draw: bool) -> int:
 	if not is_instance_valid(p) or not p.has_christine_yourong() or not p.is_alive() or not _skill_active_for_turn(p, "有容"):
