@@ -21,6 +21,7 @@ const CHOICE_INVALID: int = -2
 var _choice_prompt_stack: Array[Dictionary] = []
 var _jack_gang_frames: Array[Dictionary] = []
 var _active_character_judgments: Array[Dictionary] = []
+var _benny_skill_losses: Dictionary = {}
 var _countdown_generation: int = 0
 var _countdown_display_state: String = ""
 
@@ -1281,6 +1282,8 @@ func _do_start_pending(pid: int, generation: int):
 		p.facedown = false
 		_public_result("%s 武将牌翻回正面，本回合被跳过！" % p.player_name)
 		turn_manager.skip_full_turn = true
+	if not turn_manager.skip_full_turn:
+		_expire_benny_skill_losses(p)
 	if not turn_manager.current_unit_id.is_empty():
 		var accepted = fire_dragon_state.note_skipped_turn(turn_manager.current_unit_id, turn_manager.turn_id) if turn_manager.skip_full_turn \
 			else fire_dragon_state.begin_turn(turn_manager.current_unit_id, turn_manager.turn_id)
@@ -10150,9 +10153,13 @@ func _try_zhuangsha(dying: Player) -> int:
 #  【觉醒】史蒂芬·彼特先斯（觉醒技：满足条件立即自动发动）
 # ============================
 
+# The awakening and the resulting immunity have separate skill identities.
+const STEPHEN_AWAKENED_IMMUNITIES = {1: "觉醒·免疫杀", 2: "觉醒·免疫决斗", 3: "觉醒·免疫南蛮万箭"}
+
 # 觉醒技判定：是否禁用了对应效果（kind: 1=杀目标 2=决斗目标 3=南蛮万箭目标）
 func _awake_blocks(p: Player, kind: int) -> bool:
-	return p.has_general_skill("史蒂芬·彼特先斯") and p.awoken and p.awake_choice == kind
+	return p.has_general_skill("史蒂芬·彼特先斯") and p.awoken and p.awake_choice == kind \
+		and not _benny_has_skill_loss(p, STEPHEN_AWAKENED_IMMUNITIES.get(kind, ""))
 
 # 觉醒触发检查：手牌为 0 且未觉醒 → 立即觉醒（觉醒技；由 _sync_all_ui 与 hand_updated 驱动）
 func _check_awaken_trigger():
@@ -11505,7 +11512,67 @@ func _ai_tony_action_current(p: Player, action: Dictionary) -> bool:
 func _skill_active_for_turn(p: Player, skill_id: String) -> bool:
 	if not is_instance_valid(p) or turn_manager == null:
 		return false
-	return not p.is_skill_disabled_by_ei(skill_id, turn_manager.turn_id)
+	return not p.is_skill_disabled_by_ei(skill_id, turn_manager.turn_id) and not _benny_has_skill_loss(p, skill_id)
+
+func _benny_has_skill_loss(target: Player, skill_id: String) -> bool:
+	return _benny_skill_losses.get(target, {}).has(skill_id)
+
+func _benny_supported_skill_losses(target: Player) -> Array[String]:
+	var candidates: Array[String] = []
+	if target.general_name == "史蒂芬·彼特先斯":
+		candidates.append("装逼")
+		if target.awoken and STEPHEN_AWAKENED_IMMUNITIES.has(target.awake_choice):
+			candidates.append(STEPHEN_AWAKENED_IMMUNITIES[target.awake_choice])
+	return candidates.filter(func(skill_id): return not _benny_has_skill_loss(target, skill_id))
+
+func _commit_benny_slander_choice(source: Player, target: Player, lost_skill: String) -> bool:
+	if _game_over or not _has_character_body(source) or not source.is_alive() \
+			or not _has_character_body(target) or not target.is_alive() \
+			or not _skill_active_for_turn(source, "恶意中伤他人") \
+			or not source.has_benny_slander() or source.benny_damage_count(target) < 2:
+		return false
+	if lost_skill.is_empty():
+		# At zero max HP, route through the dedicated rescue rules once confirmed.
+		if target.max_hp <= 1: return false
+	elif not _apply_benny_skill_loss(target, lost_skill):
+		return false
+	source.consume_benny_slander(target)
+	if lost_skill.is_empty():
+		target.max_hp -= 1
+		target.hp = mini(target.hp, target.max_hp)
+	_sync_all_ui()
+	return true
+
+# Only call after the Slander use committed.
+func _apply_benny_skill_loss(target: Player, skill_id: String) -> bool:
+	var anchor = _phase_actor(turn_manager.current_player_idx)
+	if not _has_character_body(anchor) or not _has_character_body(target) or not _benny_supported_skill_losses(target).has(skill_id):
+		return false
+	var position := -1
+	if anchor.general_name == "桑尼·泰姆":
+		if turn_manager.rounds == null: return false
+		position = turn_manager.rounds.space_order().find(anchor.seat_index)
+		if position < 0: return false
+	var skills: Dictionary = _benny_skill_losses.get(target, {})
+	skills[skill_id] = {"actor": anchor, "position": position, "start_turn": turn_manager.turn_id}
+	_benny_skill_losses[target] = skills
+	return true
+
+func _expire_benny_skill_losses(actor: Player) -> void:
+	if _benny_skill_losses.is_empty(): return
+	var ledger = turn_manager.rounds
+	# The confirmed path uses a normal START. Extra turns and skipped turns
+	# need a separate ruling before this private capability is opened.
+	if ledger == null or ledger.current().get("kind", -1) != RoundLedger.Kind.ORDINARY: return
+	var position = -1 if not turn_manager.current_unit_id.is_empty() else ledger.space_order().find(actor.seat_index)
+	for target in _benny_skill_losses.keys():
+		var skills: Dictionary = _benny_skill_losses[target]
+		for skill_id in skills.keys():
+			var expiry: Dictionary = skills[skill_id]
+			if expiry.start_turn == turn_manager.turn_id: continue
+			var reached = position == expiry.position if expiry.position >= 0 else expiry.actor == actor
+			if reached: skills.erase(skill_id)
+		if skills.is_empty(): _benny_skill_losses.erase(target)
 
 func _ask_christine_yourong(p: Player, is_granted_draw: bool) -> int:
 	if not is_instance_valid(p) or not p.has_christine_yourong() or not p.is_alive():
@@ -12077,7 +12144,7 @@ func _restore_input_owner() -> void:
 		_set_input_player(_play_actor())
 
 func _on_zhuangbi_skill_clicked(p: Player) -> void:
-	if not _can_use_play_skill(p):
+	if not _can_use_play_skill(p) or _benny_has_skill_loss(p, "装逼"):
 		return
 	if _zhuangbi_blocked_this_phase:
 		_show_toast("【装逼】胜负各半，本出牌阶段不能再次发动")
@@ -12105,7 +12172,8 @@ func _on_zhuangbi_skill_clicked(p: Player) -> void:
 	_start_zhuangbi_mode()
 
 func _start_zhuangbi_mode(continuing_owner: int = -1):
-	if _play_skill_execution_busy(continuing_owner) or not _can_use_play_skill(_local_player()):
+	if _play_skill_execution_busy(continuing_owner) or not _can_use_play_skill(_local_player()) \
+			or _benny_has_skill_loss(_local_player(), "装逼"):
 		return
 	_begin_play_skill_selection()
 	_is_zhuangbi_targeting = true
@@ -12193,6 +12261,7 @@ func _execute_zhuangbi_pending(targets: Array[Player], owner: int) -> void:
 		return _zhuangbi_execution_owner == owner and _zhuangbi_execution_generation == owner \
 			and selection == _play_skill_selection_generation \
 			and _has_character_body(p) and p.has_general_skill("史蒂芬·彼特先斯") \
+			and not _benny_has_skill_loss(p, "装逼") \
 			and _paid_skill_rps_valid(p, null, revision)
 	var target_valid = func(t):
 		return action_valid.call() and _has_character_body(t) and t != p and _paid_skill_rps_valid(p, t, revision)
@@ -15585,6 +15654,7 @@ func reset_game_over_state():
 	for player in players: _history_hp[player] = player.hp
 	_dying_lifecycle_generation += 1
 	_active_character_judgments.clear()
+	_benny_skill_losses.clear()
 	for frame in _jack_gang_frames:
 		if not frame.pending.is_empty():
 			frame.pending.answer.paused = false # The old match's watcher will invalidate its prompt.

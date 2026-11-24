@@ -63,5 +63,62 @@ func run():
 	check(benny.benny_damage_count(target) == 0 and benny.benny_damage_count(linked) == 0 and benny.has_benny_slander(),
 		"I05m Sage resets Benny's ledger without changing his configured capability")
 	await fixture.dispose(self, game)
+	await check_skill_loss(fixture)
+	await check_max_hp_choice(fixture)
 	print("RESULT: %d asserts, %d failures" % [checks, failures])
 	quit(int(failures > 0))
+
+func check_skill_loss(fixture):
+	var game = fixture.fixture(self, 2)
+	var stephen: Player = game.players[1]
+	var anchor: Player = game.players[2]
+	stephen.general_name = "史蒂芬·彼特先斯"
+	stephen.awoken = true
+	stephen.awake_choice = 1
+	stephen.awaken_effects_applied = true
+	var immunity = GameManager.STEPHEN_AWAKENED_IMMUNITIES[1]
+	check(game._benny_supported_skill_losses(stephen) == ["装逼", immunity] and not game._apply_benny_skill_loss(stephen, "觉醒"),
+		"BN-Q5 targets may select learned immunity or Showing Off but never Awakening itself")
+	check(game._awake_blocks(stephen, 1) and game._apply_benny_skill_loss(stephen, immunity)
+		and not game._awake_blocks(stephen, 1) and game._skill_active_for_turn(stephen, "装逼")
+		and stephen.awoken and stephen.awake_choice == 1,
+		"BN-Q5 loss disables only the learned immunity")
+	game._expire_benny_skill_losses(anchor)
+	check(not game._awake_blocks(stephen, 1), "BN-Q6 the original turn start cannot release a new loss")
+	game.turn_manager.turn_id += 1
+	game._expire_benny_skill_losses(game.players[3])
+	check(not game._awake_blocks(stephen, 1), "BN-Q6 another actor's turn does not release the loss")
+	game.turn_manager.turn_id += 1
+	game._expire_benny_skill_losses(anchor)
+	check(game._awake_blocks(stephen, 1), "BN-Q6 the original actor's next normal start restores the same immunity")
+
+	anchor.general_name = "桑尼·泰姆"
+	check(game._apply_benny_skill_loss(stephen, "装逼") and not game._skill_active_for_turn(stephen, "装逼")
+		and game._awake_blocks(stephen, 1), "BN-Q5 temporarily losing Showing Off leaves the learned immunity intact")
+	var ledger = game.turn_manager.rounds
+	check(ledger.relocate_before(anchor.seat_index, game.players[0].seat_index),
+		"BN-Q6 Sunny changes spatial position after the loss was applied")
+	game.turn_manager.turn_id += 1
+	game._expire_benny_skill_losses(anchor)
+	check(not game._skill_active_for_turn(stephen, "装逼"), "BN-Q6 Sunny's own start in the new position does not restore the skill")
+	game.turn_manager.turn_id += 1
+	game._expire_benny_skill_losses(stephen)
+	check(game._skill_active_for_turn(stephen, "装逼"), "BN-Q6 the actor at Sunny's original position restores the skill")
+	await fixture.dispose(self, game)
+
+func check_max_hp_choice(fixture):
+	var game = fixture.fixture(self)
+	var benny: Player = game.players[0]
+	var target: Player = game.players[1]
+	benny.general_name = "本尼·康绸尔"
+	benny.benny_slander_enabled = true
+	target.max_hp = 4
+	target.hp = 6
+	await game._deal_damage_result(benny, target, 1, PHYSICAL)
+	check(not game._commit_benny_slander_choice(benny, target, "") and target.max_hp == 4,
+		"BN-Q1 an early penalty cannot spend an unearned use")
+	await game._deal_damage_result(benny, target, 1, PHYSICAL)
+	check(target.hp == 4 and game._commit_benny_slander_choice(benny, target, "") \
+		and target.hp == 3 and target.max_hp == 3 and benny.benny_damage_count(target) == 0,
+		"BN-Q7 confirmed max HP loss reduces 4/4 to 3/3 and consumes the earned use")
+	await fixture.dispose(self, game)
