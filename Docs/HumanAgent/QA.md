@@ -1,5 +1,11 @@
 # 校园杀开发 QA
 
+## 2026-11-24 / QA-T451 克莉丝汀单技能暂失
+
+I05m-2b-4 按 BN-Q5 扩展克莉丝汀。暂失【有容】时不再询问是否多摸，仍可发动【èi】；暂失【èi】时不进入拦截窗口，【有容】仍可发动。已验 _ask_christine_yourong 和 _check_christine_ei 的实际资格。快照 benny-christine-2cb603bb 导入、本尼 92 条、克莉丝汀 56 条、通用结算 5993 条、联机桥接 86 条通过。
+
+下一代码入口仍为 GameManager._benny_supported_skill_losses 和各武将的触发入口。待裁决分支从 _resolve_dying、_expire_benny_skill_losses、信徒命令候选和 _benny_speech_candidates 续接。I05m 尚未达到武将开放门槛。
+
 ## 2026-11-24 / QA-T450 大卫单技能暂失
 
 I05m-2b-3 按 BN-Q5 扩展大卫的两个技能。只暂失【种田】时，不再靠手牌行动取得空田，转换入口关闭，摔角保持可用。只暂失【我要跟你摔角】时，摔角反应不可用，种田正常。快照 benny-david-b880c1b3 导入、本尼 86 条、大卫反应 728 条、通用结算 5993 条、联机桥接 86 条通过。

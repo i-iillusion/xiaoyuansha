@@ -71,6 +71,7 @@ func run():
 	await check_follower_strike_order(fixture)
 	await check_speech(fixture)
 	await check_david_skill_loss(fixture)
+	await check_christine_skill_loss(fixture)
 	print("RESULT: %d asserts, %d failures" % [checks, failures])
 	quit(int(failures > 0))
 
@@ -363,4 +364,24 @@ func check_david_skill_loss(fixture):
 		game._complete_card_actions(actions)
 		check(david.farm_empty_fields == (1 if lost == "种田" else 2),
 			"BN-Q5 disabled Farming does not earn fields from committed card actions")
+		await fixture.dispose(self, game)
+
+func check_christine_skill_loss(fixture):
+	for lost in ["有容", "èi"]:
+		var game = fixture.fixture(self, 1)
+		var christine: Player = game.players[1]
+		christine.general_name = "克莉丝汀·艾"
+		christine.christine_yourong_enabled = true
+		christine.christine_ei_enabled = true
+		var offered = [0]
+		game._christine_ei_override = func(_owner, _actor, _skill, _valid):
+			offered[0] += 1
+			return ""
+		game._christine_yourong_override = func(_owner, _granted, _valid): return true
+		check(game._benny_supported_skill_losses(christine) == ["有容", "èi"]
+			and game._apply_benny_skill_loss(christine, lost), "BN-Q5 Christine can choose either of her two skills")
+		check(await game._ask_christine_yourong(christine, false) == (0 if lost == "有容" else 1),
+			"BN-Q5 only loss of Yourong hides the extra-draw offer")
+		check(await game._check_christine_ei(game.players[0], "装逼") == 0
+			and offered[0] == (0 if lost == "èi" else 1), "BN-Q5 only loss of ei skips the interruption offer")
 		await fixture.dispose(self, game)

@@ -11539,7 +11539,7 @@ func _try_benny_slander(record: DamageRecord) -> int:
 		return 0
 	# The private window currently supports the complete choices for these
 	# targets at positive max HP. Do not offer a narrowed mandatory menu.
-	if not _has_character_body(target) or target.general_name not in ["史蒂芬·彼特先斯", "大卫·法米尔", "稻草人"]:
+	if not _has_character_body(target) or target.general_name not in ["史蒂芬·彼特先斯", "大卫·法米尔", "克莉丝汀·艾", "稻草人"]:
 		return 0
 	var revision = turn_manager.get_context_revision()
 	var generation = _dying_lifecycle_generation
@@ -11588,6 +11588,8 @@ func _benny_supported_skill_losses(target: Player) -> Array[String]:
 			candidates.append(STEPHEN_AWAKENED_IMMUNITIES[target.awake_choice])
 	elif target.general_name == "大卫·法米尔":
 		candidates.assign(["种田", "我要跟你摔角"])
+	elif target.general_name == "克莉丝汀·艾":
+		candidates.assign(["有容", "èi"])
 	return candidates.filter(func(skill_id): return not _benny_has_skill_loss(target, skill_id))
 
 func _commit_benny_slander_choice(source: Player, target: Player, lost_skill: String) -> bool:
@@ -11845,7 +11847,7 @@ func _perform_benny_strike_order(source: Player) -> void:
 	_sync_all_ui()
 
 func _ask_christine_yourong(p: Player, is_granted_draw: bool) -> int:
-	if not is_instance_valid(p) or not p.has_christine_yourong() or not p.is_alive():
+	if not is_instance_valid(p) or not p.has_christine_yourong() or not p.is_alive() or not _skill_active_for_turn(p, "有容"):
 		return 0
 	var generation = _dying_lifecycle_generation
 	var revision = turn_manager.get_context_revision()
@@ -11891,7 +11893,7 @@ func _check_christine_ei(actor: Player, skill_id: String, skill_owner: Player = 
 	for body in _character_order_from(actor):
 		if body == actor or not players.has(body):
 			continue
-		if not body.has_christine_ei() or _is_kneeling(body):
+		if not body.has_christine_ei() or not _skill_active_for_turn(body, "èi") or _is_kneeling(body):
 			continue
 		if not _mountain_effect_reaches(_retained_effect_anchor(body), actor):
 			continue
@@ -11907,7 +11909,7 @@ func _check_christine_ei(actor: Player, skill_id: String, skill_owner: Player = 
 		if _game_over or generation != _dying_lifecycle_generation or not turn_manager.same_effect_context(revision):
 			blocked = CHOICE_INVALID
 			break
-		if not is_instance_valid(c) or not c.has_christine_ei() or _is_kneeling(c):
+		if not is_instance_valid(c) or not c.has_christine_ei() or not _skill_active_for_turn(c, "èi") or _is_kneeling(c):
 			continue
 		if not _mountain_effect_reaches(_retained_effect_anchor(c), actor):
 			continue
@@ -11915,7 +11917,7 @@ func _check_christine_ei(actor: Player, skill_id: String, skill_owner: Player = 
 		var ei_valid = func():
 			return not _game_over and generation == _dying_lifecycle_generation \
 				and turn_manager.same_effect_context(revision) \
-				and is_instance_valid(c) and c.has_christine_ei() and not _is_kneeling(c) \
+				and is_instance_valid(c) and c.has_christine_ei() and _skill_active_for_turn(c, "èi") and not _is_kneeling(c) \
 				and c.general_reset_revision == reset_before
 		var can_discard := c.hand_size() > 0
 		var mode := ""
