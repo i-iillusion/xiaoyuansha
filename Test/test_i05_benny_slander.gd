@@ -69,6 +69,7 @@ func run():
 	await check_follower_placement(fixture)
 	await check_follower_dodge_order(fixture)
 	await check_follower_strike_order(fixture)
+	await check_speech(fixture)
 	print("RESULT: %d asserts, %d failures" % [checks, failures])
 	quit(int(failures > 0))
 
@@ -281,3 +282,62 @@ func check_follower_strike_order(fixture):
 	bridge.game = null
 	bridge.queue_free()
 	await fixture.dispose(self, game)
+
+func check_speech(fixture):
+	for outcome in ["loss", "rescue", "death"]:
+		var game: GameManager
+		if outcome == "death":
+			game = load("res://Test/h02_integration_cases.gd").new().fixture(self, 6, GameModes.AMBITIOUS)
+			game.lan_enabled = true
+			game._set_input_player(game.players[0])
+			game.players[0].identity = "主公"
+			game.players[1].identity = "反贼"
+			game.players[2].identity = "反贼"
+			for body in game.players:
+				body.hand.clear()
+		else:
+			game = fixture.fixture(self)
+		var benny: Player = game.players[0]
+		var follower: Player = game.players[1]
+		var rescuer: Player = game.players[4]
+		benny.general_name = "本尼·康绸尔"
+		benny.benny_follower_enabled = true
+		follower.hp = 3
+		for index in [1, 2]:
+			game._benny_followers[game.players[index]] = benny
+		var bridge = LanGameBridge.new()
+		root.add_child(bridge)
+		bridge.game = game
+		var controls = load("res://Test/i05_sally_smoking_action_cases.gd").new()
+		check(controls.token(bridge, 0, "科学演讲").is_empty(), "BN-Q9 two of four or five other players is not enough")
+		game._benny_followers[game.players[3]] = benny
+		var hands = [0, 0, 0 if outcome == "loss" else 1, 1 if outcome == "loss" else 0]
+		var count = [0]
+		game._rps_override = func(_body):
+			check(not game._benny_followers.has(follower), "I05m the selected mark is removed before each RPS choice")
+			count[0] += 1
+			return hands.pop_front()
+		if outcome == "rescue":
+			rescuer.hand.assign([null])
+		game._rescue_choice_override = func(body, target, _options):
+			check(target.hp == 0, "BN-Q3 speech enters ordinary dying at zero HP")
+			return CardData.CardSubType.PEACH if body == rescuer and outcome == "rescue" else -1
+		var token = controls.token(bridge, 0, "科学演讲")
+		check(not token.is_empty() and not bridge.submit(1, token) and bridge.submit(0, token),
+			"BN-Q9 three other players unlock the host's actor-owned speech")
+		var selected = controls.token(bridge, 0, "对%s发动【科学演讲】" % follower.player_name)
+		check(not selected.is_empty() and bridge.submit(0, selected), "I05m selecting the follower commits the speech")
+		check(count[0] == 4 and game.turn_manager.phase_skill_used("benny_speech", benny.seat_index),
+			"I05m a tied RPS retries and the play phase allowance is spent")
+		match outcome:
+			"loss":
+				check(follower.hp == 3 and game._benny_followers.is_empty(), "I05m loss clears all marks without changing HP")
+			"rescue":
+				check(follower.hp == 1 and rescuer.hand_size() == 0 and game._benny_followers.size() == 2,
+					"BN-Q3 one real Peach saves the follower and the other marks remain")
+			"death":
+				check(follower.is_dead() and game._benny_followers.size() == 2, "I05m no rescue leads to final death")
+				check(benny.hand_size() == 3, "BN-Q7 Benny receives the identity-mode kill reward")
+		bridge.game = null
+		bridge.queue_free()
+		await fixture.dispose(self, game)

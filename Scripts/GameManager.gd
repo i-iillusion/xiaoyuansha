@@ -11690,6 +11690,57 @@ func _perform_benny_follower(source: Player) -> int:
 	_sync_all_ui()
 	return 1
 
+
+func _benny_speech_candidates(source: Player) -> Array[Player]:
+	if not _can_use_play_skill(source) or not source.has_benny_follower_skill() \
+			or not _skill_active_for_turn(source, "科学演讲") \
+			or turn_manager.phase_skill_used("benny_speech", source.seat_index):
+		return []
+	var others = players.filter(func(body): return body != source and body.is_alive())
+	var followers = others.filter(func(body): return _benny_followers.has(body))
+	if 2 * followers.size() <= others.size(): return []
+	# Keep the private prompt closed when the unresolved unit option would matter.
+	for body in _benny_followers:
+		if not players.has(body) and _paid_skill_target_allowed(source, body):
+			return []
+	return followers.filter(func(body): return _paid_skill_target_allowed(source, body))
+
+func _perform_benny_speech(source: Player) -> int:
+	if _play_skill_execution_busy(): return 0
+	var candidates = _benny_speech_candidates(source)
+	if candidates.is_empty(): return 0
+	var revision = turn_manager.get_context_revision()
+	var reset = source.general_reset_revision
+	var valid = func():
+		return _paid_skill_rps_valid(source, null, revision) and source.general_reset_revision == reset \
+			and source.has_benny_follower_skill() and _skill_active_for_turn(source, "科学演讲")
+	_set_input_player(source)
+	var labels = candidates.map(func(body): return "对%s发动【科学演讲】" % body.player_name)
+	var chosen = await _show_choice_popup("【科学演讲】选择一名信徒", labels, valid, true, STEP_SECONDS, [], true)
+	if chosen == CHOICE_INVALID or not valid.call(): return CHOICE_INVALID
+	if chosen < 0: return 0
+	var target: Player = candidates[chosen]
+	var intercepted = await _check_christine_ei(source, "科学演讲")
+	if intercepted == CHOICE_INVALID or not valid.call(): return CHOICE_INVALID
+	if intercepted == 1: return 0
+	if not _benny_speech_candidates(source).has(target): return CHOICE_INVALID
+	var target_reset = target.general_reset_revision
+	var round_valid = func():
+		return valid.call() and _paid_skill_target_allowed(source, target) and target.general_reset_revision == target_reset
+	turn_manager.set_phase_skill_used("benny_speech", true, source.seat_index)
+	_benny_followers.erase(target)
+	_public_result("%s 对 %s 发动【科学演讲】" % [source.player_name, target.player_name])
+	var result = await _do_ping_dian(source, target, round_valid)
+	if result == RPS_INVALID or not round_valid.call(): return CHOICE_INVALID
+	if result == RPS_LOSE:
+		_benny_followers.clear()
+	else:
+		target.hp = 0
+		_sync_all_ui()
+		if await _resolve_dying(target, source, "benny_speech") == CHOICE_INVALID: return CHOICE_INVALID
+	_sync_all_ui()
+	return 1
+
 func _clear_benny_followers_for_death(body: Player) -> void:
 	_benny_followers.erase(body)
 	for follower in _benny_followers.keys():
@@ -16834,6 +16885,9 @@ func _on_detail_popup_closed():
 # 详情弹窗技能点击：目前有【下跪】（布鲁斯·萨维奇）/【苕】（安普提·斯丢皮得）/【装逼】（史蒂芬·彼特先斯）/【校园霸主】（杰基·斯特朗）可交互
 func _on_detail_skill_clicked(skill_key: String, owner_player: Player):
 	if owner_player != _local_player(): return
+	if skill_key == "科学演讲":
+		await _perform_benny_speech(owner_player)
+		return
 	if skill_key == "信徒":
 		await _perform_benny_follower(owner_player)
 		return
