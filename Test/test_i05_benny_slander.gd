@@ -68,6 +68,7 @@ func run():
 	await check_max_hp_choice(fixture)
 	await check_follower_placement(fixture)
 	await check_follower_dodge_order(fixture)
+	await check_follower_strike_order(fixture)
 	print("RESULT: %d asserts, %d failures" % [checks, failures])
 	quit(int(failures > 0))
 
@@ -244,3 +245,39 @@ func check_follower_dodge_order(fixture):
 		bridge.game = null
 		bridge.queue_free()
 		await fixture.dispose(self, game)
+
+func check_follower_strike_order(fixture):
+	var game = fixture.fixture(self, 3)
+	var benny: Player = game.players[0]
+	var follower: Player = game.players[1]
+	var target: Player = game.players[2]
+	var active: Player = game.players[3]
+	benny.general_name = "本尼·康绸尔"
+	benny.benny_follower_enabled = true
+	follower.hand.assign([null, null])
+	game._benny_followers[follower] = benny
+	game._restore_play_skill_buttons()
+	game._start_play_countdown(17.0)
+	game.turn_manager.use_strike(active.seat_index)
+	var bridge = LanGameBridge.new()
+	root.add_child(bridge)
+	bridge.game = game
+	var controls = load("res://Test/i05_sally_smoking_action_cases.gd").new()
+	var token: String = bridge.snapshot(0).benny_strike
+	check(not token.is_empty() and not bridge.submit(active.seat_index, token) and bridge.submit(0, token)
+		and bridge.input_owner() == 0 and not game._end_play_btn.visible,
+		"BN-Q2 Benny can pause someone else's idle play to choose a follower strike")
+	var selected = controls.token(bridge, 0, "令%s对%s使用【杀】" % [follower.player_name, target.player_name])
+	check(bridge.submit(0, selected) and target.hp == 4 and follower.hand_size() == 1
+		and not game._benny_followers.has(follower), "BN-Q2 confirmation uses the follower's physical hand and marker")
+	check(game.turn_manager._get_turn_count("strike", follower.seat_index) == 1
+		and game.turn_manager._get_turn_count("strike", active.seat_index) == 1
+		and game.turn_manager._get_turn_count("strike", benny.seat_index) == 0,
+		"BN-Q2 only the follower's ordinary quota is spent")
+	check(bridge.input_owner() == active.seat_index and game._play_actor() == active and game._step_remaining == 17.0,
+		"BN-Q2 the original actor and exact play timer are restored")
+	game._benny_followers[follower] = benny
+	check(bridge.snapshot(0).benny_strike.is_empty(), "BN-Q2 a follower already at the ordinary strike limit cannot be ordered again")
+	bridge.game = null
+	bridge.queue_free()
+	await fixture.dispose(self, game)

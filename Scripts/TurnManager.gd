@@ -419,14 +419,13 @@ func set_phase_skill_used(key: String, used: bool, seat: Variant = -1):
 
 # 是否还能出【杀】。limit = 每回合杀次数上限（由武器决定：无武器 1，连弩 2，诸葛连弩 -1 无限制）
 func can_play_strike(limit: int = 1) -> bool:
-	if current_phase != Phase.PLAY:
-		return false
-	if limit < 0:
-		return true
-	return strike_count_this_turn < limit
+	return current_phase == Phase.PLAY and has_ordinary_strike_available(limit)
 
-func use_strike():
-	strike_count_this_turn += 1
+func has_ordinary_strike_available(limit: int, seat: Variant = -1) -> bool:
+	return limit < 0 or _get_turn_count("strike", seat) < limit
+
+func use_strike(seat: Variant = -1):
+	_set_turn_count("strike", _get_turn_count("strike", seat) + 1, seat)
 
 func can_play_wine(unlimited: bool = false, seat: Variant = -1) -> bool:
 	return current_phase == Phase.PLAY and (unlimited or _get_turn_count("wine", seat) < 1)

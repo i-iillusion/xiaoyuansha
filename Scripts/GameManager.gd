@@ -5619,7 +5619,7 @@ func _resolve_paid_borrowed_sword(user: Player, first: Player, actions: Array[Ca
 # 借刀要求的杀：固定目标及方天附加目标共用一次支付和完整结算。
 # targets是已确认的合法目标集合，本层不决定追加选择、超时或重新选人。
 func _resolve_borrowed_strike(first: Player, targets: Array, strike_sub: int, allowed: Callable,
-		ignore_distance: bool = false) -> int:
+		ignore_distance: bool = false, consume_ordinary_quota: bool = false) -> int:
 	var revision = turn_manager.get_context_revision()
 	var generation = _dying_lifecycle_generation
 	if first == null or not _has_character_body(first) or not first.is_alive() or _game_over: return CHOICE_INVALID
@@ -5630,9 +5630,15 @@ func _resolve_borrowed_strike(first: Player, targets: Array, strike_sub: int, al
 	for target in targets:
 		if not target is Player or not legal.has(target) or seen.has(target): return CHOICE_INVALID
 		seen.append(target)
+	var actor_key: Variant = null
+	if consume_ordinary_quota:
+		actor_key = ActorIdentity.key_for(players, unit_registry, first)
+		if actor_key == null or not turn_manager.has_ordinary_strike_available(first.strike_limit(), actor_key):
+			return CHOICE_INVALID
 	var card = HandPayment.take_card(first, strike_sub)
 	if card == null:
 		return CHOICE_INVALID
+	if consume_ordinary_quota: turn_manager.use_strike(actor_key)
 	deck.discard(card)
 	var strike_action = _record_card_action(first, card, CardActionEvent.Kind.USE, true, false, seen)
 	var damage = 1 + first.consume_wine_bonus() + _rage_bonus(first)
@@ -11724,6 +11730,65 @@ func _perform_benny_dodge_order(source: Player) -> void:
 	# The resumed response owns payment and completion. If the required card
 	# was lost during interruption, it declines naturally after consuming the mark.
 	pending.answer.submit(1)
+
+func _can_command_benny_strike(source: Player) -> bool:
+	return not _game_over and _has_character_body(source) and source.is_alive() and not _is_kneeling(source) \
+		and source.has_benny_follower_skill() and _skill_active_for_turn(source, "信徒")
+
+func _benny_strike_orders(source: Player) -> Array[Dictionary]:
+	var options: Array[Dictionary] = []
+	if not _can_command_benny_strike(source): return options
+	for body in _character_targets(source):
+		if _benny_followers.get(body) != source or not _paid_skill_target_allowed(source, body) or body.philipp_sealed:
+			continue
+		var actor_key = ActorIdentity.key_for(players, unit_registry, body)
+		if actor_key == null or not turn_manager.has_ordinary_strike_available(body.strike_limit(), actor_key):
+			continue
+		var targets = _get_strike_targets(body)
+		for sub in [CardData.CardSubType.STRIKE, CardData.CardSubType.FIRE_STRIKE, CardData.CardSubType.THUNDER_STRIKE]:
+			if not HandPayment.has_card(body, sub): continue
+			for target in targets: options.append({"body": body, "target": target, "sub": sub})
+	return options
+
+func _can_open_benny_strike_order(source: Player) -> bool:
+	return not _benny_followers.is_empty() and _can_command_benny_strike(source) and _choice_prompt_stack.is_empty() \
+		and _end_play_btn.visible and not _cancel_target_btn.visible and _active_play_selector() == null \
+		and _can_pause_idle_play_for_gang() and not _benny_strike_orders(source).is_empty()
+
+func _perform_benny_strike_order(source: Player) -> void:
+	if not _can_open_benny_strike_order(source): return
+	var options = _benny_strike_orders(source)
+	var original_actor = _play_actor()
+	var remaining = _step_remaining
+	var revision = turn_manager.get_context_revision()
+	var generation = _dying_lifecycle_generation
+	var same_play = func():
+		return not _game_over and generation == _dying_lifecycle_generation \
+			and turn_manager.same_effect_context(revision) and turn_manager.current_phase == TurnManager.Phase.PLAY \
+			and original_actor == _play_actor()
+	var can_choose = func(): return same_play.call() and _can_command_benny_strike(source)
+	_play_btn.hide()
+	_end_play_btn.hide()
+	_halt_countdown()
+	_set_input_player(source)
+	var labels = options.map(func(option):
+		return "令%s对%s使用【%s】" % [option.body.player_name, option.target.player_name, CardData.get_type_name(option.sub)])
+	var pick = await _show_choice_popup("【信徒】选择出杀命令", labels, can_choose, true, STEP_SECONDS, [], true)
+	if pick >= 0 and can_choose.call() and _benny_strike_orders(source).has(options[pick]):
+		var chosen = options[pick]
+		var intercepted = await _check_christine_ei(source, "信徒")
+		if intercepted == 0 and can_choose.call() and _benny_followers.get(chosen.body) == source:
+			_benny_followers.erase(chosen.body)
+			_public_result("%s 命令 %s 使用【%s】" % [source.player_name, chosen.body.player_name, CardData.get_type_name(chosen.sub)])
+			if not chosen.body.philipp_sealed and _paid_skill_target_allowed(source, chosen.body):
+				await _resolve_borrowed_strike(chosen.body, [chosen.target], chosen.sub, same_play, false, true)
+	if not same_play.call(): return
+	if not original_actor.is_alive():
+		end_play_phase()
+		return
+	_restore_play_skill_buttons()
+	_start_play_countdown(remaining)
+	_sync_all_ui()
 
 func _ask_christine_yourong(p: Player, is_granted_draw: bool) -> int:
 	if not is_instance_valid(p) or not p.has_christine_yourong() or not p.is_alive():
