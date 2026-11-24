@@ -67,6 +67,7 @@ func run():
 	await check_skill_loss(fixture)
 	await check_max_hp_choice(fixture)
 	await check_follower_placement(fixture)
+	await check_follower_dodge_order(fixture)
 	print("RESULT: %d asserts, %d failures" % [checks, failures])
 	quit(int(failures > 0))
 
@@ -203,3 +204,43 @@ func check_follower_placement(fixture):
 	bridge.game = null
 	bridge.queue_free()
 	await fixture.dispose(self, game)
+
+func start_follower_strike(game, source: Player, target: Player, outcomes: Array) -> void:
+	outcomes.append(await game._resolve_borrowed_strike(source, [target], CardData.CardSubType.STRIKE,
+		func(): return true))
+
+func check_follower_dodge_order(fixture):
+	for remove_payment in [false, true]:
+		var game = fixture.fixture(self, 2)
+		var benny: Player = game.players[0]
+		var target: Player = game.players[1]
+		var attacker: Player = game.players[2]
+		benny.general_name = "本尼·康绸尔"
+		benny.benny_follower_enabled = true
+		game._benny_followers[target] = benny
+		target.hand.assign([null])
+		attacker.hand.assign([null])
+		game._dodge_override = Callable()
+		if remove_payment:
+			var christine: Player = game.players[3]
+			christine.general_name = "克莉丝汀·艾"
+			christine.christine_ei_enabled = true
+			game._christine_ei_override = func(_c, _a, skill, _valid):
+				if skill == "信徒": target.take_hand_card_at(0)
+				return ""
+		var bridge = LanGameBridge.new()
+		root.add_child(bridge)
+		bridge.game = game
+		var outcomes: Array = []
+		start_follower_strike(game, attacker, target, outcomes)
+		var token: String = bridge.snapshot(0).benny_dodge
+		check(bridge.input_owner() == 1 and not token.is_empty() and bridge.snapshot(1).benny_dodge.is_empty()
+			and not bridge.submit(1, token), "BN-Q8 only Benny can command from another player's Dodge prompt")
+		check(bridge.submit(0, token) and not bridge.submit(0, token) and not game._benny_followers.has(target),
+			"BN-Q8 a confirmed command spends the follower marker exactly once")
+		check(outcomes.size() == 1 and target.hp == (4 if remove_payment else 5) and target.hand_size() == 0
+			and game.deck._discard.any(func(card): return card.sub_type == CardData.CardSubType.DODGE) != remove_payment,
+			"BN-Q8 the original Dodge uses a real card or fails when interruption removes payment")
+		bridge.game = null
+		bridge.queue_free()
+		await fixture.dispose(self, game)

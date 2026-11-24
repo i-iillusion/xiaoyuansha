@@ -4962,6 +4962,7 @@ func _ask_basic_card_response_result(p: Player, expected: CardData.CardSubType, 
 	var generation = _dying_lifecycle_generation
 	var snapshot = HandSelection.new(p)
 	var gang_serial = p.jack_gang_serial
+	var benny_order = p.benny_dodge_order_serial
 	var accepted: bool
 	if decision.is_valid():
 		var answer = await decision.call()
@@ -4981,7 +4982,8 @@ func _ask_basic_card_response_result(p: Player, expected: CardData.CardSubType, 
 	if not accepted or p.philipp_sealed:
 		return BasicResponseOutcome.DECLINED
 	# JA-Q20: a new Gang draw can fund the restored Dodge prompt.
-	var reopened_dodge = expected == CardData.CardSubType.DODGE and p.jack_gang_serial != gang_serial
+	var reopened_dodge = expected == CardData.CardSubType.DODGE \
+		and (p.jack_gang_serial != gang_serial or p.benny_dodge_order_serial != benny_order)
 	if not reopened_dodge and (p.hand != snapshot.hand or p.determined_cards != snapshot.determined):
 		return BasicResponseOutcome.DECLINED
 	var used_card = HandPayment.take_player_response(p, expected)
@@ -8123,7 +8125,9 @@ func _show_dodge_prompt(attacker_name: String, card_name: String, progress: Stri
 	return 0 if result == -1 else result
 
 func _track_dodge_payment(overlay: Control, button: Button, responder: Player) -> void:
-	if responder == null or not responder.has_jack_angle_skills(): return
+	if responder == null: return
+	overlay.set_meta("dodge_responder", responder)
+	if not responder.has_jack_angle_skills(): return
 	var refresh = func():
 		button.disabled = not _has_character_body(responder) or responder.philipp_sealed \
 			or not HandPayment.has_response(responder, CardData.CardSubType.DODGE)
@@ -11684,6 +11688,42 @@ func _clear_benny_followers_for_death(body: Player) -> void:
 	_benny_followers.erase(body)
 	for follower in _benny_followers.keys():
 		if _benny_followers[follower] == body: _benny_followers.erase(follower)
+
+func _benny_dodge_order_target(source: Player) -> Player:
+	if _game_over or _benny_followers.is_empty() or _choice_prompt_stack.is_empty() \
+			or not _has_character_body(source) or not source.is_alive() or _is_kneeling(source) \
+			or not source.has_benny_follower_skill() or not _skill_active_for_turn(source, "信徒"):
+		return null
+	var pending = _choice_prompt_stack.back()
+	if pending.answer.settled or pending.answer.paused or not pending.answer.allowed.call(): return null
+	var target: Player = pending.overlay.get_meta("dodge_responder", null) if pending.overlay.has_meta("dodge_responder") else null
+	if target == null or _benny_followers.get(target) != source or not _paid_skill_target_allowed(source, target) \
+			or target.philipp_sealed or not HandPayment.has_response(target, CardData.CardSubType.DODGE):
+		return null
+	return target
+
+func _perform_benny_dodge_order(source: Player) -> void:
+	var target = _benny_dodge_order_target(source)
+	if target == null: return
+	var pending = _pause_choice_for_jack_gang()
+	if pending.is_empty(): return
+	var generation = _dying_lifecycle_generation
+	var revision = turn_manager.get_context_revision()
+	var reset = source.general_reset_revision
+	var intercepted = await _check_christine_ei(source, "信徒")
+	if intercepted != 0 or _game_over or generation != _dying_lifecycle_generation \
+			or not turn_manager.same_effect_context(revision) or not _has_character_body(source) or not source.is_alive() \
+			or source.general_reset_revision != reset or _benny_followers.get(target) != source:
+		_resume_choice_after_jack_gang(pending)
+		return
+	_benny_followers.erase(target)
+	_public_result("%s 命令 %s 打出【闪】" % [source.player_name, target.player_name])
+	_resume_choice_after_jack_gang(pending)
+	if pending.answer.settled: return
+	target.benny_dodge_order_serial += 1
+	# The resumed response owns payment and completion. If the required card
+	# was lost during interruption, it declines naturally after consuming the mark.
+	pending.answer.submit(1)
 
 func _ask_christine_yourong(p: Player, is_granted_draw: bool) -> int:
 	if not is_instance_valid(p) or not p.has_christine_yourong() or not p.is_alive():

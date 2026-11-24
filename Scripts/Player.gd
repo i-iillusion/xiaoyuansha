@@ -45,6 +45,7 @@ var jack_revenge_source_id := 0
 var jack_gang_serial := 0
 var benny_slander_enabled := false
 var benny_follower_enabled := false
+var benny_dodge_order_serial := 0
 var _benny_damage_counts: Dictionary = {}
 
 func has_benny_follower_skill() -> bool:
