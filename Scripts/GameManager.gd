@@ -8464,6 +8464,9 @@ func _on_chain_trigger(chain: EffectChain, event_name: String, subject: Player, 
 		if await _try_kaiwen_deal(subject, chain.target_player, data["damage"]) == CHOICE_INVALID:
 			chain.continuation_invalid = true
 			return true
+		if await _try_benny_slander(record) == CHOICE_INVALID:
+			chain.continuation_invalid = true
+			return true
 
 	if event_name == "after_take_damage":
 		if subject != null and subject.is_alive():
@@ -11517,6 +11520,52 @@ func _skill_active_for_turn(p: Player, skill_id: String) -> bool:
 		return false
 	return not p.is_skill_disabled_by_ei(skill_id, turn_manager.turn_id) and not _benny_has_skill_loss(p, skill_id)
 
+func _try_benny_slander(record: DamageRecord) -> int:
+	if not record.dealt_damage(): return 0
+	var source = record.source
+	var target = record.target
+	if not _has_character_body(source) or not source.has_benny_slander() or not _is_human(source):
+		return 0
+	# The private window currently supports the complete choices for these
+	# targets at positive max HP. Do not offer a narrowed mandatory menu.
+	if not _has_character_body(target) or target.general_name not in ["史蒂芬·彼特先斯", "稻草人"]:
+		return 0
+	var revision = turn_manager.get_context_revision()
+	var generation = _dying_lifecycle_generation
+	var source_reset = source.general_reset_revision
+	var target_reset = target.general_reset_revision
+	var valid = func():
+		return not _game_over and generation == _dying_lifecycle_generation and turn_manager.same_effect_context(revision) \
+			and _has_character_body(source) and source.is_alive() and source.general_reset_revision == source_reset \
+			and source.has_benny_slander() and _skill_active_for_turn(source, "恶意中伤他人") \
+			and _has_character_body(target) and target.is_alive() and target.general_reset_revision == target_reset \
+			and target.max_hp > 1 and source.benny_damage_count(target) >= 2
+	if not valid.call(): return 0
+	_set_input_player(source)
+	var confirm = await _show_choice_popup("【恶意中伤他人】是否对 %s 发动？" % target.player_name, ["发动"], valid)
+	if confirm == CHOICE_INVALID or not valid.call(): return CHOICE_INVALID
+	if confirm < 0: return 0
+	var intercepted = await _check_christine_ei(source, "恶意中伤他人")
+	if intercepted == CHOICE_INVALID or not valid.call(): return CHOICE_INVALID
+	if intercepted == 1: return 0
+	var skills = _benny_supported_skill_losses(target)
+	var selected := 0
+	if _is_human(target):
+		var options = ["失去1点体力上限"]
+		options.append_array(skills.map(func(skill_id): return "暂失【%s】" % skill_id))
+		var choice_valid = func(): return valid.call() and _benny_supported_skill_losses(target) == skills
+		_set_input_player(target)
+		selected = await _show_choice_popup("【恶意中伤他人】请选择一项", options, choice_valid, false)
+		if selected == CHOICE_INVALID or not choice_valid.call(): return CHOICE_INVALID
+	elif not skills.is_empty():
+		selected = 1
+	# BN-Q11: the target cannot cancel; expiry chooses max HP loss.
+	var lost = "" if selected <= 0 else skills[selected - 1]
+	if not _commit_benny_slander_choice(source, target, lost): return CHOICE_INVALID
+	var outcome = "失去1点体力上限" if lost.is_empty() else "暂失【%s】" % lost
+	_public_result("%s 发动【恶意中伤他人】，%s %s" % [source.player_name, target.player_name, outcome])
+	return 1
+
 func _benny_has_skill_loss(target: Player, skill_id: String) -> bool:
 	return _benny_skill_losses.get(target, {}).has(skill_id)
 
@@ -11552,12 +11601,11 @@ func _apply_benny_skill_loss(target: Player, skill_id: String) -> bool:
 	if not _has_character_body(anchor) or not _has_character_body(target) or not _benny_supported_skill_losses(target).has(skill_id):
 		return false
 	var position := -1
-	if anchor.general_name == "桑尼·泰姆":
-		if turn_manager.rounds == null: return false
+	if players.has(anchor) and turn_manager.rounds != null:
 		position = turn_manager.rounds.space_order().find(anchor.seat_index)
-		if position < 0: return false
 	var skills: Dictionary = _benny_skill_losses.get(target, {})
-	skills[skill_id] = {"actor": anchor, "position": position, "start_turn": turn_manager.turn_id}
+	skills[skill_id] = {"actor": anchor, "position": position, "start_turn": turn_manager.turn_id,
+		"follow_slot": anchor.general_name == "桑尼·泰姆"}
 	_benny_skill_losses[target] = skills
 	return true
 
@@ -11573,7 +11621,19 @@ func _expire_benny_skill_losses(actor: Player) -> void:
 		for skill_id in skills.keys():
 			var expiry: Dictionary = skills[skill_id]
 			if expiry.start_turn == turn_manager.turn_id: continue
-			var reached = position == expiry.position if expiry.position >= 0 else expiry.actor == actor
+			var by_slot = expiry.position >= 0 and (expiry.follow_slot or expiry.actor.is_dead())
+			var reached = position == expiry.position if by_slot else expiry.actor == actor
+			if by_slot and not reached and position >= 0:
+				var seats = ledger.space_order()
+				# Dead seats are traversed without their own START. Expire immediately
+				# before the next actual START when its traversal passed the slot.
+				var origin = turn_manager.ordinary_origin
+				if origin is int and players[seats[expiry.position]].is_dead():
+					var previous = seats.find(origin)
+					if previous >= 0:
+						var slot_step = posmod(expiry.position - previous, seats.size())
+						var actor_step = posmod(position - previous, seats.size())
+						reached = slot_step > 0 and slot_step < actor_step
 			if reached: skills.erase(skill_id)
 		if skills.is_empty(): _benny_skill_losses.erase(target)
 
@@ -15864,6 +15924,7 @@ func _do_sage_save(p: Player):
 	# 清理全部区域；不是把旧手牌/装备重新发回。
 	_discard_all_cards(p, true)
 	_benny_followers.erase(p)
+	_benny_skill_losses.erase(p)
 	p.restore_game_start_state()
 	p.chained = false
 	p.consume_wine_bonus()

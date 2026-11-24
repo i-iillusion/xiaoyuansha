@@ -15,9 +15,10 @@ func check(ok: bool, description: String) -> void:
 func run():
 	var fixture = load("res://Test/i05_sally_jiegui_cases.gd").new()
 	var game = fixture.fixture(self, 1)
-	var benny: Player = game.players[0]
+	game.lan_enabled = false
+	var benny: Player = game.players[2]
 	var target: Player = game.players[1]
-	var protector: Player = game.players[2]
+	var protector: Player = game.players[0]
 	var linked: Player = game.players[3]
 	var nathaniel: Player = game.players[4]
 	benny.general_name = "本尼·康绸尔"
@@ -74,6 +75,7 @@ func check_skill_loss(fixture):
 	var stephen: Player = game.players[1]
 	var anchor: Player = game.players[2]
 	stephen.general_name = "史蒂芬·彼特先斯"
+	stephen.capture_game_start_state()
 	stephen.awoken = true
 	stephen.awake_choice = 1
 	stephen.awaken_effects_applied = true
@@ -92,6 +94,17 @@ func check_skill_loss(fixture):
 	game.turn_manager.turn_id += 1
 	game._expire_benny_skill_losses(anchor)
 	check(game._awake_blocks(stephen, 1), "BN-Q6 the original actor's next normal start restores the same immunity")
+	check(game._apply_benny_skill_loss(stephen, "装逼"), "BN-Q6 records a loss before the reference actor's death")
+	anchor.mark_dead()
+	game.turn_manager.ordinary_origin = anchor.seat_index
+	game.turn_manager.turn_id += 1
+	game._expire_benny_skill_losses(game.players[3])
+	check(not game._skill_active_for_turn(stephen, "装逼"), "BN-Q6 leaving the deceased actor's turn does not restore the skill")
+	game.turn_manager.ordinary_origin = stephen.seat_index
+	game.turn_manager.turn_id += 1
+	game._expire_benny_skill_losses(game.players[3])
+	check(game._skill_active_for_turn(stephen, "装逼"), "BN-Q6 the next traversal of the dead spatial slot restores the skill")
+	anchor.reset_death_state()
 
 	anchor.general_name = "桑尼·泰姆"
 	check(game._apply_benny_skill_loss(stephen, "装逼") and not game._skill_active_for_turn(stephen, "装逼")
@@ -105,7 +118,14 @@ func check_skill_loss(fixture):
 	game.turn_manager.turn_id += 1
 	game._expire_benny_skill_losses(stephen)
 	check(game._skill_active_for_turn(stephen, "装逼"), "BN-Q6 the actor at Sunny's original position restores the skill")
+	check(game._apply_benny_skill_loss(stephen, "装逼"), "BN-Q6 Sage fixture applies another skill loss")
+	await game._do_sage_save(stephen)
+	check(stephen.has_general_skill("史蒂芬·彼特先斯") and game._skill_active_for_turn(stephen, "装逼"),
+		"BN-Q6 Sage immediately clears incoming temporary skill losses")
 	await fixture.dispose(self, game)
+
+func start_slander_damage(game, source: Player, target: Player, outcomes: Array) -> void:
+	outcomes.append(await game._deal_damage_result(source, target, 1, PHYSICAL))
 
 func check_max_hp_choice(fixture):
 	var game = fixture.fixture(self)
@@ -114,14 +134,27 @@ func check_max_hp_choice(fixture):
 	benny.general_name = "本尼·康绸尔"
 	benny.benny_slander_enabled = true
 	target.max_hp = 4
-	target.hp = 6
+	target.hp = 7
 	await game._deal_damage_result(benny, target, 1, PHYSICAL)
 	check(not game._commit_benny_slander_choice(benny, target, "") and target.max_hp == 4,
 		"BN-Q1 an early penalty cannot spend an unearned use")
-	await game._deal_damage_result(benny, target, 1, PHYSICAL)
-	check(target.hp == 4 and game._commit_benny_slander_choice(benny, target, "") \
-		and target.hp == 3 and target.max_hp == 3 and benny.benny_damage_count(target) == 0,
-		"BN-Q7 confirmed max HP loss reduces 4/4 to 3/3 and consumes the earned use")
+	var bridge = LanGameBridge.new()
+	root.add_child(bridge)
+	bridge.game = game
+	var controls = load("res://Test/i05_sally_smoking_action_cases.gd").new()
+	var outcomes: Array = []
+	start_slander_damage(game, benny, target, outcomes)
+	check(bridge.submit(0, controls.token(bridge, 0, "取消")) and benny.benny_damage_count(target) == 2,
+		"BN-Q4 declining the actual damage reaction preserves eligibility")
+	start_slander_damage(game, benny, target, outcomes)
+	check(bridge.submit(0, controls.token(bridge, 0, "发动")) and bridge.input_owner() == target.seat_index
+		and controls.token(bridge, 1, "取消").is_empty(),
+		"BN-Q11 only the target can choose, without a cancel option")
+	game._countdown_on_timeout.call()
+	check(target.hp == 3 and target.max_hp == 3 and benny.benny_damage_count(target) == 0 and outcomes.size() == 2,
+		"BN-Q7 and Q11 the real target timeout reduces 4/4 to 3/3 and consumes the earned use")
+	bridge.game = null
+	bridge.queue_free()
 	await fixture.dispose(self, game)
 
 func check_follower_placement(fixture):
