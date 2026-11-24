@@ -78,6 +78,7 @@ func run():
 	await check_optional_reaction_losses(fixture)
 	await check_spent_kneel_loss(fixture)
 	await check_smoking_slander(fixture)
+	await check_campus_loss(fixture)
 	print("RESULT: %d asserts, %d failures" % [checks, failures])
 	quit(int(failures > 0))
 
@@ -639,4 +640,29 @@ func check_smoking_slander(fixture):
 	await game._deal_damage_result(benny, sally, 1, PHYSICAL)
 	check(benny.benny_damage_count(sally) == 2 and sally.hp == 4,
 		"BN-Q5 a protected hit preserves stored slander eligibility")
+	await fixture.dispose(self, game)
+
+func check_campus_loss(fixture):
+	var game: GameManager = fixture.fixture(self)
+	var jackie: Player = game.players[0]
+	var target: Player = game.players[1]
+	jackie.general_name = "杰基·斯特朗"
+	jackie.hand.assign([null, null])
+	target.hand.assign([null, null])
+	game._rps_override = func(p): return GameManager.RPS_PAPER if p == jackie else GameManager.RPS_ROCK
+	check(game._benny_supported_skill_losses(jackie) == ["校园霸主"]
+		and game._apply_benny_skill_loss(jackie, "校园霸主"), "BN-Q5 Jackie can only select the non-locked Campus Dominator")
+	game._on_campus_skill_clicked(jackie)
+	await game._execute_campus_dominator(jackie, target)
+	check(not game._is_campus_targeting and jackie.hand_size() == 2 and target.hand_size() == 2 and target.hp == 5,
+		"BN-Q5 disabled Campus Dominator cannot open or pay from the execution entry")
+	var distant: Player = game.players[2]
+	distant.equip_card_to_slot("mount_1", CardBase.create(CardData.CardSubType.MOUNT_PLUS))
+	check(jackie.attack_distance_to(distant) > 2 and game._get_duel_targets(jackie).has(distant),
+		"BN-Q5 Jackie's locked Duel reach still applies")
+	game.turn_manager.turn_id += 1
+	game._expire_benny_skill_losses(jackie)
+	await game._execute_campus_dominator(jackie, target)
+	check(jackie.hand_size() == 1 and target.hand_size() == 1 and target.hp == 4,
+		"BN-Q6 Campus Dominator pays and resolves normally after expiry")
 	await fixture.dispose(self, game)

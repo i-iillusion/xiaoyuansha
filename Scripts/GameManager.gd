@@ -11550,7 +11550,7 @@ func _try_benny_slander(record: DamageRecord) -> int:
 		return 0
 	# The private window currently supports the complete choices for these
 	# targets. Do not offer a narrowed mandatory menu for the rest of the roster.
-	if not _has_character_body(target) or target.general_name not in ["史蒂芬·彼特先斯", "大卫·法米尔", "克莉丝汀·艾", "里奥·普利威尔", "凯文·罗本", "彼得·伊茨·朗·欧弗·约尔·欧耳·麦·彼茨尼兹", "布鲁斯·萨维奇", "稻草人"]:
+	if not _has_character_body(target) or target.general_name not in ["史蒂芬·彼特先斯", "大卫·法米尔", "克莉丝汀·艾", "里奥·普利威尔", "凯文·罗本", "彼得·伊茨·朗·欧弗·约尔·欧耳·麦·彼茨尼兹", "布鲁斯·萨维奇", "杰基·斯特朗", "稻草人"]:
 		return 0
 	var revision = turn_manager.get_context_revision()
 	var generation = _dying_lifecycle_generation
@@ -11611,6 +11611,8 @@ func _benny_supported_skill_losses(target: Player) -> Array[String]:
 		candidates.assign(["关我屁事", "关你屁事"])
 	elif target.general_name == "布鲁斯·萨维奇":
 		candidates.append("下跪")
+	elif target.general_name == "杰基·斯特朗":
+		candidates.append("校园霸主")
 	return candidates.filter(func(skill_id): return not _benny_has_skill_loss(target, skill_id))
 
 func _commit_benny_slander_choice(source: Player, target: Player, lost_skill: String) -> bool:
@@ -12717,7 +12719,7 @@ func _on_campus_skill_clicked(p: Player) -> void:
 	if p != _local_player() or not _is_human(p):
 		_update_debug("只能对自己使用【校园霸主】")
 		return
-	if p.general_name != "杰基·斯特朗":
+	if p.general_name != "杰基·斯特朗" or _benny_has_skill_loss(p, "校园霸主"):
 		return
 	if turn_manager.current_phase != TurnManager.Phase.PLAY:
 		_show_toast("【校园霸主】只能在你的出牌阶段发动")
@@ -12792,7 +12794,7 @@ func _execute_campus_dominator(p: Player, target: Player) -> void:
 func _execute_campus_pending(p: Player, target: Player, owner: int) -> void:
 	if not _can_use_play_skill(p):
 		return
-	if not p.has_general_skill("杰基·斯特朗") or not p.is_alive():
+	if not p.has_general_skill("杰基·斯特朗") or not p.is_alive() or _benny_has_skill_loss(p, "校园霸主"):
 		return
 	var revision = turn_manager.get_context_revision()
 	var selection = _play_skill_selection_generation
@@ -12800,7 +12802,8 @@ func _execute_campus_pending(p: Player, target: Player, owner: int) -> void:
 		return _campus_execution_owner == owner and _campus_execution_generation == owner \
 			and selection == _play_skill_selection_generation \
 			and _has_character_body(p) and _has_character_body(target) and target != p \
-			and p.has_general_skill("杰基·斯特朗") and _paid_skill_rps_valid(p, target, revision)
+			and p.has_general_skill("杰基·斯特朗") and not _benny_has_skill_loss(p, "校园霸主") \
+			and _paid_skill_rps_valid(p, target, revision)
 	if not valid.call():
 		return
 	if not target.is_alive() or target.hand_size() <= 0:
