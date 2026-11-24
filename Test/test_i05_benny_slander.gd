@@ -76,6 +76,7 @@ func run():
 	await check_zero_max_hp(fixture)
 	await check_facedown_expiration(fixture)
 	await check_optional_reaction_losses(fixture)
+	await check_spent_kneel_loss(fixture)
 	print("RESULT: %d asserts, %d failures" % [checks, failures])
 	quit(int(failures > 0))
 
@@ -582,4 +583,35 @@ func check_optional_reaction_losses(fixture):
 	check(game._apply_benny_skill_loss(peter, "关你屁事"), "BN-Q5 third-party restriction is independently selectable")
 	await game._choose_peter_exclusions(peter, others, "test", "nullification", allowed)
 	check(seen.peter_exclude == 2, "BN-Q5 Peter cannot restrict third parties while the skill is absent")
+	await fixture.dispose(self, game)
+
+func check_spent_kneel_loss(fixture):
+	var game: GameManager = fixture.fixture(self)
+	var benny: Player = game.players[0]
+	var bruce: Player = game.players[1]
+	benny.general_name = "本尼·康绸尔"
+	benny.benny_slander_enabled = true
+	bruce.general_name = "布鲁斯·萨维奇"
+	bruce.kneel_used = true
+	bruce.kneeling = false
+	bruce.hp = 4
+	bruce.hand.clear()
+	await game._deal_damage_result(benny, bruce, 1, PHYSICAL)
+	var bridge = LanGameBridge.new()
+	root.add_child(bridge)
+	bridge.game = game
+	var controls = load("res://Test/i05_sally_smoking_action_cases.gd").new()
+	var outcomes: Array = []
+	start_slander_damage(game, benny, bruce, outcomes)
+	check(bridge.submit(0, controls.token(bridge, 0, "发动"))
+		and bridge.submit(1, controls.token(bridge, 1, "暂失【下跪】")) and outcomes.size() == 1,
+		"BN-Q5 the actual mandatory choice includes the already-spent Kneel")
+	check(game._benny_has_skill_loss(bruce, "下跪") and bruce.max_hp == 5 and bruce.kneel_used
+		and game._rage_bonus(bruce) == 3, "BN-Q5 losing spent Kneel preserves max HP and the locked Rage")
+	game.turn_manager.turn_id += 1
+	game._expire_benny_skill_losses(benny)
+	check(not game._benny_has_skill_loss(bruce, "下跪") and bruce.kneel_used
+		and not game._kneel_conditions_met(bruce), "BN-Q5 expiry does not refresh the spent limited use")
+	bridge.game = null
+	bridge.queue_free()
 	await fixture.dispose(self, game)

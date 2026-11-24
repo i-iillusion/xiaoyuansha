@@ -2791,7 +2791,7 @@ func _rage_bonus(p: Player) -> int:
 
 # 【下跪】发动条件：回合外 + 没有手牌 + 已经受伤（且未下跪、限定技未使用）
 func _kneel_conditions_met(p: Player) -> bool:
-	if not p.has_general_skill("布鲁斯·萨维奇"):
+	if not p.has_general_skill("布鲁斯·萨维奇") or _benny_has_skill_loss(p, "下跪"):
 		return false
 	if p.kneeling or p.kneel_used:
 		return false
@@ -11550,7 +11550,7 @@ func _try_benny_slander(record: DamageRecord) -> int:
 		return 0
 	# The private window currently supports the complete choices for these
 	# targets. Do not offer a narrowed mandatory menu for the rest of the roster.
-	if not _has_character_body(target) or target.general_name not in ["史蒂芬·彼特先斯", "大卫·法米尔", "克莉丝汀·艾", "里奥·普利威尔", "凯文·罗本", "彼得·伊茨·朗·欧弗·约尔·欧耳·麦·彼茨尼兹", "稻草人"]:
+	if not _has_character_body(target) or target.general_name not in ["史蒂芬·彼特先斯", "大卫·法米尔", "克莉丝汀·艾", "里奥·普利威尔", "凯文·罗本", "彼得·伊茨·朗·欧弗·约尔·欧耳·麦·彼茨尼兹", "布鲁斯·萨维奇", "稻草人"]:
 		return 0
 	var revision = turn_manager.get_context_revision()
 	var generation = _dying_lifecycle_generation
@@ -11609,6 +11609,8 @@ func _benny_supported_skill_losses(target: Player) -> Array[String]:
 		candidates.append("你个壊货")
 	elif target.general_name == "彼得·伊茨·朗·欧弗·约尔·欧耳·麦·彼茨尼兹":
 		candidates.assign(["关我屁事", "关你屁事"])
+	elif target.general_name == "布鲁斯·萨维奇":
+		candidates.append("下跪")
 	return candidates.filter(func(skill_id): return not _benny_has_skill_loss(target, skill_id))
 
 func _commit_benny_slander_choice(source: Player, target: Player, lost_skill: String) -> bool:
