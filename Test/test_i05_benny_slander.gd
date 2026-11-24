@@ -307,6 +307,16 @@ func check_speech(fixture):
 		follower.hp = 3
 		for index in [1, 2]:
 			game._benny_followers[game.players[index]] = benny
+		var dragon: Player
+		if outcome == "loss":
+			var chris: Player = game.players[2]
+			chris.general_name = "克里斯·西弗"
+			dragon = FireDragonState.create_body()
+			var dragon_id: String = game._register_unit_body(UnitRegistry.Kind.FIRE_DRAGON, dragon, chris)
+			var revealed_to: Array[Player] = [benny]
+			check(game.fire_dragon_state.attach(dragon_id) and game.fire_dragon_state.record_use(dragon_id, 1, revealed_to)
+				and game._paid_skill_target_allowed(benny, dragon), "BN-Q13 the dragon is visible, legal for general targeting")
+			game._benny_followers[dragon] = benny
 		var bridge = LanGameBridge.new()
 		root.add_child(bridge)
 		bridge.game = game
@@ -327,6 +337,9 @@ func check_speech(fixture):
 		var token = controls.token(bridge, 0, "科学演讲")
 		check(not token.is_empty() and not bridge.submit(1, token) and bridge.submit(0, token),
 			"BN-Q9 three other players unlock the host's actor-owned speech")
+		if dragon != null:
+			check(controls.token(bridge, 0, "对%s发动【科学演讲】" % dragon.player_name).is_empty(),
+				"BN-Q13 a revealed follower dragon is excluded from the actual host choice")
 		var selected = controls.token(bridge, 0, "对%s发动【科学演讲】" % follower.player_name)
 		check(not selected.is_empty() and bridge.submit(0, selected), "I05m selecting the follower commits the speech")
 		check(count[0] == 4 and game.turn_manager.phase_skill_used("benny_speech", benny.seat_index),

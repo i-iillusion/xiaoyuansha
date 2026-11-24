@@ -1,5 +1,11 @@
 # 校园杀开发 QA
 
+## 2026-11-24 / QA-T452 火龙信徒与科学演讲
+
+I05m-4b 按 BN-Q13 去除火龙信徒对演讲窗口的阻断。已显形并有标记的火龙既不帮助两名玩家信徒达到门槛，也不阻止三名玩家信徒打开窗口；房主菜单没有火龙。快照 benny-speech-dragon-26605eb7 导入、本尼 94、火龙 1083、通用结算 5993、联机桥接 86 条通过。
+
+已同步 BN-Q12、Q13 以及 Q6、Q7 的补充裁决。下个代码任务从 GameManager._do_start_pending 与 _resolve_dying 验翻面到期和零上限，再从 _benny_strike_orders 和 get_trick_targets 接回合外顺手。本尼仍为资料武将。
+
 ## 2026-11-24 / QA-T451 克莉丝汀单技能暂失
 
 I05m-2b-4 按 BN-Q5 扩展克莉丝汀。暂失【有容】时不再询问是否多摸，仍可发动【èi】；暂失【èi】时不进入拦截窗口，【有容】仍可发动。已验 _ask_christine_yourong 和 _check_christine_ei 的实际资格。快照 benny-christine-2cb603bb 导入、本尼 92 条、克莉丝汀 56 条、通用结算 5993 条、联机桥接 86 条通过。

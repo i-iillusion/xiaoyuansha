@@ -11704,10 +11704,7 @@ func _benny_speech_candidates(source: Player) -> Array[Player]:
 	var others = players.filter(func(body): return body != source and body.is_alive())
 	var followers = others.filter(func(body): return _benny_followers.has(body))
 	if 2 * followers.size() <= others.size(): return []
-	# Keep the private prompt closed when the unresolved unit option would matter.
-	for body in _benny_followers:
-		if not players.has(body) and _paid_skill_target_allowed(source, body):
-			return []
+	# BN-Q13: only living player followers can be selected for Speech.
 	return followers.filter(func(body): return _paid_skill_target_allowed(source, body))
 
 func _perform_benny_speech(source: Player) -> int:
