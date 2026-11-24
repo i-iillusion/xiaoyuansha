@@ -80,6 +80,7 @@ func run():
 	await check_smoking_slander(fixture)
 	await check_campus_loss(fixture)
 	await check_mountain_skill_losses()
+	await check_bill_skill_losses(fixture)
 	print("RESULT: %d asserts, %d failures" % [checks, failures])
 	quit(int(failures > 0))
 
@@ -694,3 +695,42 @@ func check_mountain_skill_losses():
 		check(other == 1 and jim.hand_size() == hand_size - 1,
 			"BN-Q5 a different mountain skill can still pay and resolve: " + lost)
 		await fixture.dispose(self, game)
+
+func check_bill_skill_losses(fixture):
+	var game: GameManager = fixture.fixture(self)
+	var bill: Player = game.players[0]
+	var target: Player = game.players[1]
+	bill.general_name = "比尔·盖伊"
+	bill.gender = target.gender
+	bill.hp = 2
+	target.hp = 3
+	bill.shensu_penalty = 1
+	game._gay_x_override = func(): return 1
+	var offered = [0]
+	game._shensu_override = func(): offered[0] += 1; return false
+	check(game._benny_supported_skill_losses(bill) == ["神速", "Gay"]
+		and game._apply_benny_skill_loss(bill, "神速"), "BN-Q5 Bill may lose either non-locked skill")
+	game.turn_manager.current_phase = TurnManager.Phase.START
+	check(await game._maybe_shensu(bill) == 0 and offered[0] == 0, "BN-Q5 a lost Speed cannot open the START prompt")
+	game.turn_manager.current_phase = TurnManager.Phase.DRAW
+	check(await game._draw_phase_cards(bill) and bill.hand_size() == 3 and bill.shensu_penalty == 1,
+		"BN-Q5 Speed debt waits while locked extra draw still works")
+	game.turn_manager.current_phase = TurnManager.Phase.PLAY
+	await game._execute_gay(bill, target)
+	check(bill.hand_size() == 2 and bill.hp == 3 and target.hp == 4, "BN-Q5 Gay still resolves during a Speed loss")
+	game.turn_manager.turn_id += 1
+	game._expire_benny_skill_losses(bill)
+	game.turn_manager.current_phase = TurnManager.Phase.START
+	game._shensu_override = func(): return true
+	game._shensu_option_override = func(): return 2
+	check(await game._maybe_shensu(bill) == 1 and bill.shensu_penalty == 2,
+		"BN-Q5 restored Speed can create a new debt before drawing")
+	game.turn_manager.current_phase = TurnManager.Phase.DRAW
+	check(await game._draw_phase_cards(bill) and bill.hand_size() == 4 and bill.shensu_penalty == 1
+		and bill.shensu_postponed_penalty == 0, "BN-Q5 the first restored draw pays only the deferred debt")
+	check(game._apply_benny_skill_loss(bill, "Gay"), "BN-Q5 Gay can be lost independently")
+	game._gay_used = false
+	game.turn_manager.current_phase = TurnManager.Phase.PLAY
+	await game._execute_gay(bill, target)
+	check(bill.hand_size() == 4 and target.hp == 4, "BN-Q5 losing Gay prevents payment and healing")
+	await fixture.dispose(self, game)

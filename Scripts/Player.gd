@@ -306,7 +306,7 @@ const GENERAL_STATE_FIELDS = ["general_name", "gender", "awoken", "sally_first_d
 	"sally_female_end_turn", "sally_smoke_last_start", "sally_smoke_last_end", "sally_surgery_pending", "sally_surgery_active",
 	"sally_surgery_due_round",
 	"awake_choice", "awaken_effects_applied", "kneeling", "kneel_used", "facedown", "shensu_penalty",
-	"shensu_used_this_turn", "prep_tokens", "fire_dragon_eggs", "jim_mountains_started", "jim_rebuild_pending",
+	"shensu_used_this_turn", "shensu_postponed_penalty", "prep_tokens", "fire_dragon_eggs", "jim_mountains_started", "jim_rebuild_pending",
 	"farm_empty_fields", "farm_good_fields", "farm_action_turn", "farm_hand_actions", "wrestle_round", "spy_used", "good_deed_marks", "tuanfei_extra_draws", "heinrich_meme_uses",
 	"philipp_han_marks", "philipp_han_pending_marks", "philipp_han_paid_turn", "philipp_english_round", "nathaniel_slim", "nathaniel_extra_draw",
 	"nathaniel_wine_loss_turn", "nathaniel_wine_rescue_pending", "nathaniel_auto_wine_bonus",
@@ -397,6 +397,7 @@ var sage_activated: bool = false
 
 # 【神速】（比尔·盖伊）：选项2 的摸牌减益欠账层数（每选一次 +1，非发动回合的摸牌阶段一次扣清归零）
 var shensu_penalty: int = 0
+var shensu_postponed_penalty: int = 0
 # 【神速】本回合是否已选择选项2（选2 的当回合摸牌阶段不扣减益，顺延到下个未发动的回合）
 var shensu_used_this_turn: bool = false
 

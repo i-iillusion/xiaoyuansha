@@ -1596,11 +1596,16 @@ func _draw_phase_cards(p: Player, apply_supply: bool = true) -> bool:
 		_update_debug("【兵粮寸断】生效，摸牌阶段少摸一张")
 	# 【神速】（比尔·盖伊）选项2 的减益结算：非发动回合的摸牌阶段按累计欠账扣减后清零
 	# （选2 的当回合摸牌不受影响，减益顺延到之后第一个未发动的回合，一次扣清；下限 0 张）
-	if p.general_name == "比尔·盖伊" and not p.shensu_used_this_turn and p.shensu_penalty > 0:
-		var owed = p.shensu_penalty
-		p.shensu_penalty = 0
-		draw_count = maxi(draw_count - owed, 0)
-		_update_debug("%s 的【神速】摸牌减益结算：少摸 %d 张（实际摸 %d 张）" % [p.player_name, owed, draw_count])
+	if p.general_name == "比尔·盖伊" and p.shensu_penalty > 0:
+		if _benny_has_skill_loss(p, "神速"):
+			p.shensu_postponed_penalty = p.shensu_penalty
+		else:
+			var owed = p.shensu_postponed_penalty if p.shensu_used_this_turn else p.shensu_penalty
+			if owed > 0:
+				p.shensu_penalty -= owed
+				p.shensu_postponed_penalty = 0
+				draw_count = maxi(draw_count - owed, 0)
+				_update_debug("%s 的【神速】摸牌减益结算：少摸 %d 张（实际摸 %d 张）" % [p.player_name, owed, draw_count])
 	_draw_blank_cards(p, draw_count, ExtraDrawBatch.Context.DRAW_PHASE)
 	_update_debug("%s 摸了 %d 张牌（手牌 %d 张）" % [p.player_name, draw_count, p.hand_size()])
 	return true
@@ -11550,7 +11555,7 @@ func _try_benny_slander(record: DamageRecord) -> int:
 		return 0
 	# The private window currently supports the complete choices for these
 	# targets. Do not offer a narrowed mandatory menu for the rest of the roster.
-	if not _has_character_body(target) or target.general_name not in ["史蒂芬·彼特先斯", "大卫·法米尔", "克莉丝汀·艾", "里奥·普利威尔", "凯文·罗本", "彼得·伊茨·朗·欧弗·约尔·欧耳·麦·彼茨尼兹", "布鲁斯·萨维奇", "杰基·斯特朗", "吉姆·芒顿", "稻草人"]:
+	if not _has_character_body(target) or target.general_name not in ["史蒂芬·彼特先斯", "大卫·法米尔", "克莉丝汀·艾", "里奥·普利威尔", "凯文·罗本", "彼得·伊茨·朗·欧弗·约尔·欧耳·麦·彼茨尼兹", "布鲁斯·萨维奇", "杰基·斯特朗", "吉姆·芒顿", "比尔·盖伊", "稻草人"]:
 		return 0
 	var revision = turn_manager.get_context_revision()
 	var generation = _dying_lifecycle_generation
@@ -11615,6 +11620,8 @@ func _benny_supported_skill_losses(target: Player) -> Array[String]:
 		candidates.append("校园霸主")
 	elif target.general_name == "吉姆·芒顿":
 		candidates.assign(["护山", "移山", "聚山"])
+	elif target.general_name == "比尔·盖伊":
+		candidates.assign(["神速", "Gay"])
 	return candidates.filter(func(skill_id): return not _benny_has_skill_loss(target, skill_id))
 
 func _commit_benny_slander_choice(source: Player, target: Player, lost_skill: String) -> bool:
@@ -12852,6 +12859,7 @@ func _execute_campus_pending(p: Player, target: Player, owner: int) -> void:
 
 # 回合开始询问：是否发动（玩家0弹窗 / 测试钩子；AI 暂不主动发动）
 func _maybe_shensu(p: Player) -> int:
+	if _benny_has_skill_loss(p, "神速"): return 0
 	if _shensu_execution_owner != -1: return CHOICE_INVALID
 	_shensu_execution_generation += 1
 	var owner = _shensu_execution_generation
@@ -12864,6 +12872,7 @@ func _maybe_shensu_pending(p: Player, owner: int) -> int:
 	var revision = turn_manager.get_context_revision()
 	var valid = func():
 		return not _game_over and _has_character_body(p) and p.is_alive() and p.has_general_skill("比尔·盖伊") \
+			and not _benny_has_skill_loss(p, "神速") \
 			and _shensu_execution_owner == owner and _shensu_execution_generation == owner \
 			and turn_manager.same_effect_context(revision) and turn_manager.current_player_idx == p.seat_index \
 			and turn_manager.current_phase == TurnManager.Phase.START and not turn_manager.skip_full_turn
@@ -13007,7 +13016,7 @@ func _on_shensu_target_click(target: Player):
 
 # 神速杀：视为使用普通【杀】（无距离限制）；不耗手牌、不占杀次数；酒/武器/防具正常结算
 func _execute_shensu_strike(p: Player, target: Player) -> void:
-	if not p.has_general_skill("比尔·盖伊") or not p.is_alive() or not target.is_alive():
+	if not p.has_general_skill("比尔·盖伊") or not p.is_alive() or not target.is_alive() or _benny_has_skill_loss(p, "Gay"):
 		return
 	if _awake_blocks(target, 1): return
 	var declared: Array[Player] = [target]
@@ -13405,7 +13414,7 @@ func _on_gay_skill_clicked(p: Player) -> void:
 	if p != _local_player() or not _is_human(p):
 		_update_debug("只能对自己使用【Gay】")
 		return
-	if p.general_name != "比尔·盖伊":
+	if p.general_name != "比尔·盖伊" or _benny_has_skill_loss(p, "Gay"):
 		return
 	if turn_manager.current_phase != TurnManager.Phase.PLAY:
 		_update_debug("【Gay】只能在出牌阶段发动")
@@ -13479,7 +13488,7 @@ func _execute_gay(p: Player, target: Player) -> void:
 func _execute_gay_pending(p: Player, target: Player, owner: int) -> void:
 	if not _can_use_play_skill(p):
 		return
-	if not p.has_general_skill("比尔·盖伊") or not p.is_alive() or not target.is_alive():
+	if not p.has_general_skill("比尔·盖伊") or not p.is_alive() or not target.is_alive() or _benny_has_skill_loss(p, "Gay"):
 		return
 	if _gay_used:
 		return
@@ -13489,7 +13498,8 @@ func _execute_gay_pending(p: Player, target: Player, owner: int) -> void:
 		return _gay_execution_owner == owner and _gay_execution_generation == owner \
 			and selection == _play_skill_selection_generation \
 			and _can_use_play_skill(p) and turn_manager.same_effect_context(revision) \
-			and p.has_general_skill("比尔·盖伊") and _has_character_body(target) and target != p \
+			and p.has_general_skill("比尔·盖伊") and not _benny_has_skill_loss(p, "Gay") \
+			and _has_character_body(target) and target != p \
 			and target.is_alive() and target.gender == p.gender and target.hp < target.max_hp \
 			and _gay_target_valid(p, target) and (not check_unused or not _gay_used)
 	if not valid.call():
