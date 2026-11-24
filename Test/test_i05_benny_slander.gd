@@ -79,6 +79,7 @@ func run():
 	await check_spent_kneel_loss(fixture)
 	await check_smoking_slander(fixture)
 	await check_campus_loss(fixture)
+	await check_mountain_skill_losses()
 	print("RESULT: %d asserts, %d failures" % [checks, failures])
 	quit(int(failures > 0))
 
@@ -666,3 +667,30 @@ func check_campus_loss(fixture):
 	check(jackie.hand_size() == 1 and target.hand_size() == 1 and target.hp == 4,
 		"BN-Q6 Campus Dominator pays and resolves normally after expiry")
 	await fixture.dispose(self, game)
+
+func check_mountain_skill_losses():
+	var fixture = load("res://Test/i04_gather_cases.gd").new()
+	for lost in ["护山", "移山", "聚山"]:
+		var game: GameManager = fixture.fixture(self)
+		var jim: Player = game.players[0]
+		jim.hp = 5
+		game._jim_mountain_target_override = func(_p,_t,_v): return 0
+		game._jim_mountain_destination_override = func(_p,_b,_o,_v): return 0
+		var hills = game.unit_registry.active_units()
+		hills[0].hp = 3
+		var hand_size = jim.hand_size()
+		var markers = game.mountain_space.markers()
+		check(game._benny_supported_skill_losses(jim) == ["护山", "移山", "聚山"]
+			and game._apply_benny_skill_loss(jim, lost), "BN-Q5 Jim may choose a single optional mountain skill: " + lost)
+		var failed: int
+		match lost:
+			"护山": failed = await game._activate_hushan(jim)
+			"移山": failed = await game._activate_yishan(jim)
+			"聚山": failed = await game._activate_jushan(jim)
+		check(failed == 0 and jim.hand_size() == hand_size and jim.jim_mountains_started
+			and game.mountain_space.markers() == markers and hills[0].hp == 3,
+			"BN-Q5 a lost mountain skill does not pay or change the terrain: " + lost)
+		var other = await game._activate_hushan(jim) if lost == "聚山" else await game._activate_jushan(jim)
+		check(other == 1 and jim.hand_size() == hand_size - 1,
+			"BN-Q5 a different mountain skill can still pay and resolve: " + lost)
+		await fixture.dispose(self, game)

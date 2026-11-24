@@ -11550,7 +11550,7 @@ func _try_benny_slander(record: DamageRecord) -> int:
 		return 0
 	# The private window currently supports the complete choices for these
 	# targets. Do not offer a narrowed mandatory menu for the rest of the roster.
-	if not _has_character_body(target) or target.general_name not in ["史蒂芬·彼特先斯", "大卫·法米尔", "克莉丝汀·艾", "里奥·普利威尔", "凯文·罗本", "彼得·伊茨·朗·欧弗·约尔·欧耳·麦·彼茨尼兹", "布鲁斯·萨维奇", "杰基·斯特朗", "稻草人"]:
+	if not _has_character_body(target) or target.general_name not in ["史蒂芬·彼特先斯", "大卫·法米尔", "克莉丝汀·艾", "里奥·普利威尔", "凯文·罗本", "彼得·伊茨·朗·欧弗·约尔·欧耳·麦·彼茨尼兹", "布鲁斯·萨维奇", "杰基·斯特朗", "吉姆·芒顿", "稻草人"]:
 		return 0
 	var revision = turn_manager.get_context_revision()
 	var generation = _dying_lifecycle_generation
@@ -11613,6 +11613,8 @@ func _benny_supported_skill_losses(target: Player) -> Array[String]:
 		candidates.append("下跪")
 	elif target.general_name == "杰基·斯特朗":
 		candidates.append("校园霸主")
+	elif target.general_name == "吉姆·芒顿":
+		candidates.assign(["护山", "移山", "聚山"])
 	return candidates.filter(func(skill_id): return not _benny_has_skill_loss(target, skill_id))
 
 func _commit_benny_slander_choice(source: Player, target: Player, lost_skill: String) -> bool:
@@ -12234,7 +12236,7 @@ func _activate_hushan(p: Player) -> int:
 		return not _game_over and generation == _dying_lifecycle_generation and registry_generation == unit_registry.generation() \
 			and revision == turn_manager.get_context_revision() and is_same(_jim_mountain_skill_pending,lease) \
 			and _can_use_play_skill(p) and p.general_name == "吉姆·芒顿" and p.awakening_revision == general \
-			and not turn_manager.phase_skill_used("hushan",p.seat_index)
+			and not _benny_has_skill_loss(p, "护山") and not turn_manager.phase_skill_used("hushan",p.seat_index)
 	var choice_valid = func(): return authorized.call() and original_hand.hand == p.hand and original_hand.determined == p.determined_cards \
 		and targets.all(func(body): return is_instance_valid(body) and body.is_alive() and _has_damage_target_body(body))
 	var selected: int
@@ -12303,7 +12305,7 @@ func _activate_yishan(p: Player) -> int:
 		return not _game_over and generation == _dying_lifecycle_generation and registry_generation == unit_registry.generation() \
 			and revision == turn_manager.get_context_revision() and is_same(_jim_mountain_skill_pending,lease) \
 			and _can_use_play_skill(p) and p.general_name == "吉姆·芒顿" and p.awakening_revision == general \
-			and not turn_manager.phase_skill_used("yishan",p.seat_index) \
+			and not _benny_has_skill_loss(p, "移山") and not turn_manager.phase_skill_used("yishan",p.seat_index) \
 			and space == mountain_space.markers() and live == _mountain_live_seats()
 	var choice_valid = func(): return authorized.call() and original_hand.hand == p.hand and original_hand.determined == p.determined_cards \
 		and targets.all(func(body): return is_instance_valid(body) and body.is_alive() and _has_damage_target_body(body))
@@ -12378,7 +12380,7 @@ func _activate_jushan(p: Player) -> int:
 		and is_same(_jim_mountain_skill_pending,lease) and players.has(p)
 	var authorized = func(): return frame_valid.call() and _can_use_play_skill(p) \
 		and p.general_name == "吉姆·芒顿" and p.awakening_revision == general \
-		and not turn_manager.phase_skill_used("jushan",p.seat_index) \
+		and not _benny_has_skill_loss(p, "聚山") and not turn_manager.phase_skill_used("jushan",p.seat_index) \
 		and space == mountain_space.markers() and live == _mountain_live_seats()
 	var choice_valid = func(): return authorized.call() and original_hand.hand == p.hand and original_hand.determined == p.determined_cards
 	var selected: int
