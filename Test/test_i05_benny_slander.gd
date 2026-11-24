@@ -70,6 +70,7 @@ func run():
 	await check_follower_dodge_order(fixture)
 	await check_follower_strike_order(fixture)
 	await check_speech(fixture)
+	await check_david_skill_loss(fixture)
 	print("RESULT: %d asserts, %d failures" % [checks, failures])
 	quit(int(failures > 0))
 
@@ -340,4 +341,26 @@ func check_speech(fixture):
 				check(benny.hand_size() == 3, "BN-Q7 Benny receives the identity-mode kill reward")
 		bridge.game = null
 		bridge.queue_free()
+		await fixture.dispose(self, game)
+
+func check_david_skill_loss(fixture):
+	for lost in ["种田", "我要跟你摔角"]:
+		var game = fixture.fixture(self, 1)
+		var david: Player = game.players[1]
+		david.general_name = "大卫·法米尔"
+		david.capture_game_start_state()
+		david.farm_empty_fields = 1
+		david.hand.assign([null, null])
+		check(game._benny_supported_skill_losses(david) == ["种田", "我要跟你摔角"]
+			and game._apply_benny_skill_loss(david, lost), "BN-Q5 David can choose either of his two skills")
+		check(game._wrestling_ready(david) == (lost != "我要跟你摔角"),
+			"BN-Q5 only loss of Wrestling disables its reaction")
+		check(game._ai_farming_upgrade_eligible(david) == (lost != "种田"),
+			"BN-Q5 only loss of Farming disables conversion")
+		var actions: Array[CardActionEvent] = []
+		for i in 2:
+			actions.append(game._record_card_action(david, CardBase.create(CardData.CardSubType.STRIKE)))
+		game._complete_card_actions(actions)
+		check(david.farm_empty_fields == (1 if lost == "种田" else 2),
+			"BN-Q5 disabled Farming does not earn fields from committed card actions")
 		await fixture.dispose(self, game)

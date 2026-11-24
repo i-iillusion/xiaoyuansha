@@ -2051,7 +2051,7 @@ func _ai_farming_upgrade_eligible(p: Player) -> bool:
 	# Conservative strategy: keep one good field, rather than converting every
 	# remaining hand. The shared skill entry still owns payment and legality.
 	return _david_rules_enabled and _can_use_play_skill(p) and players.has(p) \
-		and p.has_general_skill("大卫·法米尔") and p.farm_empty_fields > 0 \
+		and p.has_general_skill("大卫·法米尔") and _skill_active_for_turn(p, "种田") and p.farm_empty_fields > 0 \
 		and p.farm_good_fields == 0 and p.hand_size() >= 2 and not _play_skill_execution_busy()
 
 func _ai_sunny_targets(p: Player, skill: String) -> Array[Player]:
@@ -3819,6 +3819,7 @@ func _apply_farming_card_action(p: Player, event: CardActionEvent) -> void:
 	# Q1: committed, before responses, rather than Leo's completion boundary.
 	# This hook is invoked once by _record_card_action, never by completion/replay.
 	if not _david_rules_enabled or not p.has_general_skill("大卫·法米尔") or p.is_dead() or not _has_character_body(p): return
+	if not _skill_active_for_turn(p, "种田"): return
 	if event.actor_body != p or typeof(event.actor_key) != TYPE_INT or typeof(event.turn_owner_key) != TYPE_INT: return
 	if event.actor_key != p.seat_index or event.actor_key != event.turn_owner_key: return
 	if not event.from_hand or event.is_virtual: return
@@ -5918,7 +5919,7 @@ func _before_external_card_loss(source: Player, reason: String, losses: Array[Di
 
 func _wrestling_ready(owner: Player) -> bool:
 	return _david_rules_enabled and _wrestling_rules_enabled and _has_character_body(owner) \
-		and owner.is_alive() and owner.has_general_skill("大卫·法米尔") and not _is_kneeling(owner) \
+		and owner.is_alive() and owner.has_general_skill("大卫·法米尔") and _skill_active_for_turn(owner, "我要跟你摔角") and not _is_kneeling(owner) \
 		and turn_manager.rounds != null and turn_manager.rounds.round_id > 0 \
 		and owner.wrestle_round != turn_manager.rounds.round_id
 
@@ -11538,7 +11539,7 @@ func _try_benny_slander(record: DamageRecord) -> int:
 		return 0
 	# The private window currently supports the complete choices for these
 	# targets at positive max HP. Do not offer a narrowed mandatory menu.
-	if not _has_character_body(target) or target.general_name not in ["史蒂芬·彼特先斯", "稻草人"]:
+	if not _has_character_body(target) or target.general_name not in ["史蒂芬·彼特先斯", "大卫·法米尔", "稻草人"]:
 		return 0
 	var revision = turn_manager.get_context_revision()
 	var generation = _dying_lifecycle_generation
@@ -11585,6 +11586,8 @@ func _benny_supported_skill_losses(target: Player) -> Array[String]:
 		candidates.append("装逼")
 		if target.awoken and STEPHEN_AWAKENED_IMMUNITIES.has(target.awake_choice):
 			candidates.append(STEPHEN_AWAKENED_IMMUNITIES[target.awake_choice])
+	elif target.general_name == "大卫·法米尔":
+		candidates.assign(["种田", "我要跟你摔角"])
 	return candidates.filter(func(skill_id): return not _benny_has_skill_loss(target, skill_id))
 
 func _commit_benny_slander_choice(source: Player, target: Player, lost_skill: String) -> bool:
@@ -12145,7 +12148,7 @@ func _activate_farming_upgrade(p: Player) -> int:
 	var valid = func():
 		return _david_rules_enabled and generation == _dying_lifecycle_generation \
 			and revision == turn_manager.get_context_revision() and is_same(_farming_upgrade_pending, lease) \
-			and _can_use_play_skill(p) and p.general_name == "大卫·法米尔" \
+			and _can_use_play_skill(p) and p.general_name == "大卫·法米尔" and _skill_active_for_turn(p, "种田") \
 			and p.awakening_revision == general and p.farm_empty_fields == empty and p.farm_good_fields == good
 	var paid = await _select_hand_discard_result(p, 2, false, valid)
 	var result = 0
