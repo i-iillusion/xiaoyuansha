@@ -8596,7 +8596,7 @@ func _try_kaiwen_ping(victim: Player, source: Player, amount: int, is_receive: b
 		return 0
 	if _is_mountain_body(kaiwen) or _is_mountain_body(opponent):
 		return 0 # I04-Q14: not eligible, not an invalidated paid action.
-	if not kaiwen.has_general_skill("凯文·罗本"):
+	if not kaiwen.has_general_skill("凯文·罗本") or _benny_has_skill_loss(kaiwen, "你个壊货"):
 		return 0
 	if not kaiwen.is_alive() or not opponent.is_alive():
 		return 0
@@ -8605,7 +8605,8 @@ func _try_kaiwen_ping(victim: Player, source: Player, amount: int, is_receive: b
 	var valid = func():
 		return not _game_over and generation == _dying_lifecycle_generation and turn_manager.same_effect_context(revision) \
 			and players.has(kaiwen) and _has_character_body(opponent) \
-			and kaiwen.is_alive() and opponent.is_alive() and kaiwen.has_general_skill("凯文·罗本")
+			and kaiwen.is_alive() and opponent.is_alive() and kaiwen.has_general_skill("凯文·罗本") \
+			and not _benny_has_skill_loss(kaiwen, "你个壊货")
 	for i in amount:
 		if not valid.call():
 			return CHOICE_INVALID
@@ -10329,7 +10330,7 @@ func _show_awaken_pick(allowed: Callable = Callable()) -> int:
 enum PaixiongOutcome { NOT_USED, PAID, PREVENTED, INVALIDATED }
 
 func _try_paixiong_block(victim: Player, source: Player) -> PaixiongOutcome:
-	if not victim.has_general_skill("史蒂芬·彼特先斯") or not victim.is_alive():
+	if not victim.has_general_skill("史蒂芬·彼特先斯") or not victim.is_alive() or _benny_has_skill_loss(victim, "拍胸脯"):
 		return PaixiongOutcome.NOT_USED
 	if source == null:
 		# 无伤害来源（闪电/火烧连营）：没有来源可弃牌 → 不能发动
@@ -10341,6 +10342,7 @@ func _try_paixiong_block(victim: Player, source: Player) -> PaixiongOutcome:
 	var valid = func():
 		return not _game_over and turn_manager.same_effect_context(action_revision) \
 			and _has_character_body(victim) and victim.is_alive() and victim.has_general_skill("史蒂芬·彼特先斯") \
+			and not _benny_has_skill_loss(victim, "拍胸脯") \
 			and _has_character_body(source) and source.is_alive()
 	var use = 0
 	if _paixiong_override.is_valid():
@@ -11548,7 +11550,7 @@ func _try_benny_slander(record: DamageRecord) -> int:
 		return 0
 	# The private window currently supports the complete choices for these
 	# targets. Do not offer a narrowed mandatory menu for the rest of the roster.
-	if not _has_character_body(target) or target.general_name not in ["史蒂芬·彼特先斯", "大卫·法米尔", "克莉丝汀·艾", "里奥·普利威尔", "稻草人"]:
+	if not _has_character_body(target) or target.general_name not in ["史蒂芬·彼特先斯", "大卫·法米尔", "克莉丝汀·艾", "里奥·普利威尔", "凯文·罗本", "彼得·伊茨·朗·欧弗·约尔·欧耳·麦·彼茨尼兹", "稻草人"]:
 		return 0
 	var revision = turn_manager.get_context_revision()
 	var generation = _dying_lifecycle_generation
@@ -11594,7 +11596,7 @@ func _benny_has_skill_loss(target: Player, skill_id: String) -> bool:
 func _benny_supported_skill_losses(target: Player) -> Array[String]:
 	var candidates: Array[String] = []
 	if target.general_name == "史蒂芬·彼特先斯":
-		candidates.append("装逼")
+		candidates.assign(["装逼", "拍胸脯"])
 		if target.awoken and STEPHEN_AWAKENED_IMMUNITIES.has(target.awake_choice):
 			candidates.append(STEPHEN_AWAKENED_IMMUNITIES[target.awake_choice])
 	elif target.general_name == "大卫·法米尔":
@@ -11603,6 +11605,10 @@ func _benny_supported_skill_losses(target: Player) -> Array[String]:
 		candidates.assign(["有容", "èi"])
 	elif target.general_name == "里奥·普利威尔":
 		candidates.append("预习")
+	elif target.general_name == "凯文·罗本":
+		candidates.append("你个壊货")
+	elif target.general_name == "彼得·伊茨·朗·欧弗·约尔·欧耳·麦·彼茨尼兹":
+		candidates.assign(["关我屁事", "关你屁事"])
 	return candidates.filter(func(skill_id): return not _benny_has_skill_loss(target, skill_id))
 
 func _commit_benny_slander_choice(source: Player, target: Player, lost_skill: String) -> bool:
@@ -16144,13 +16150,15 @@ func _do_sage_save(p: Player):
 # The declaration size is not the number still affected/alive. Q4 excludes
 # Borrowed Sword itself, but its later Fangtian Strike has its own audience.
 func _peter_ignore_effect(target: Player, audience: Array[Player], effect: String, allowed: Callable, harmful: bool = true) -> int:
-	if not _peter_owner_allowed(target) or _is_kneeling(target) or audience.size()<2 or not audience.has(target) or effect in ["borrowed_sword","spy"]: return 0
+	if not _peter_owner_allowed(target) or _benny_has_skill_loss(target, "关我屁事") \
+			or _is_kneeling(target) or audience.size()<2 or not audience.has(target) or effect in ["borrowed_sword","spy"]: return 0
 	var generation = _dying_lifecycle_generation
 	var revision = turn_manager.get_context_revision()
 	var general_revision = target.awakening_revision
 	var registry_generation = unit_registry.generation()
 	var space = terrain_markers()
 	var valid = func(): return not _game_over and _peter_owner_allowed(target) and generation==_dying_lifecycle_generation \
+		and not _benny_has_skill_loss(target, "关我屁事") \
 		and turn_manager.same_effect_context(revision) and general_revision==target.awakening_revision \
 		and registry_generation==unit_registry.generation() and space==terrain_markers() \
 		and (not allowed.is_valid() or allowed.call())
@@ -16191,6 +16199,7 @@ func _choose_peter_exclusions(owner: Player, candidates: Array[Player], title: S
 	var offered: Array[Player] = candidates.duplicate()
 	var valid = func():
 		return not _game_over and _peter_owner_allowed(owner) and generation == _dying_lifecycle_generation \
+			and not _benny_has_skill_loss(owner, "关你屁事") \
 			and turn_manager.same_effect_context(revision) and owner.awakening_revision == general_revision \
 			and registry_generation == unit_registry.generation() and space == terrain_markers() \
 			and (not allowed.is_valid() or allowed.call()) \
@@ -16292,7 +16301,8 @@ func _choose_peter_peach_restriction(context: DyingContext, allowed: Callable) -
 			and context.stage == DyingContext.Stage.RESCUE and victim.is_dying() \
 			and space == terrain_markers() and registry_generation == unit_registry.generation() \
 			and _has_character_body(source) and source.is_alive() and source.awakening_revision == general_revision \
-			and source.has_general_skill("彼得·伊茨·朗·欧弗·约尔·欧耳·麦·彼茨尼兹")
+			and source.has_general_skill("彼得·伊茨·朗·欧弗·约尔·欧耳·麦·彼茨尼兹") \
+			and not _benny_has_skill_loss(source, "关你屁事")
 	var choice: int = 0
 	if _peter_peach_override.is_valid():
 		choice = await _peter_peach_override.call(source,victim,valid)

@@ -75,6 +75,7 @@ func run():
 	await check_christine_skill_loss(fixture)
 	await check_zero_max_hp(fixture)
 	await check_facedown_expiration(fixture)
+	await check_optional_reaction_losses(fixture)
 	print("RESULT: %d asserts, %d failures" % [checks, failures])
 	quit(int(failures > 0))
 
@@ -88,7 +89,7 @@ func check_skill_loss(fixture):
 	stephen.awake_choice = 1
 	stephen.awaken_effects_applied = true
 	var immunity = GameManager.STEPHEN_AWAKENED_IMMUNITIES[1]
-	check(game._benny_supported_skill_losses(stephen) == ["装逼", immunity] and not game._apply_benny_skill_loss(stephen, "觉醒"),
+	check(game._benny_supported_skill_losses(stephen) == ["装逼", "拍胸脯", immunity] and not game._apply_benny_skill_loss(stephen, "觉醒"),
 		"BN-Q5 targets may select learned immunity or Showing Off but never Awakening itself")
 	check(game._awake_blocks(stephen, 1) and game._apply_benny_skill_loss(stephen, immunity)
 		and not game._awake_blocks(stephen, 1) and game._skill_active_for_turn(stephen, "装逼")
@@ -541,4 +542,44 @@ func check_follower_snatch_order(fixture):
 		"BN-Q12 a renewed mark cannot bypass the follower's exhausted Snatch quota")
 	bridge.game = null
 	bridge.queue_free()
+	await fixture.dispose(self, game)
+
+func check_optional_reaction_losses(fixture):
+	var game: GameManager = fixture.fixture(self, 3)
+	var stephen: Player = game.players[0]
+	var kevin: Player = game.players[1]
+	var peter: Player = game.players[2]
+	var source: Player = game.players[3]
+	stephen.general_name = "史蒂芬·彼特先斯"
+	kevin.general_name = "凯文·罗本"
+	peter.general_name = "彼得·伊茨·朗·欧弗·约尔·欧耳·麦·彼茨尼兹"
+	var seen = {"stephen": 0, "kevin": 0, "peter_ignore": 0, "peter_exclude": 0}
+	game._paixiong_override = func(): seen.stephen += 1; return false
+	game._kaiwen_override = func(): seen.kevin += 1; return false
+	game._peter_ignore_override = func(_a, _b, _c, _d): seen.peter_ignore += 1; return 0
+	game._peter_exclusion_override = func(_a, _b, _c, _d): seen.peter_exclude += 1; return []
+	var audience: Array[Player] = [peter, source]
+	var others: Array[Player] = [source]
+	var allowed = func(): return true
+	await game._try_paixiong_block(stephen, source)
+	await game._try_kaiwen_receive(kevin, source, 1)
+	await game._peter_ignore_effect(peter, audience, "duel", allowed)
+	await game._choose_peter_exclusions(peter, others, "test", "nullification", allowed)
+	check(seen == {"stephen": 1, "kevin": 1, "peter_ignore": 1, "peter_exclude": 1},
+		"BN-Q5 the baseline can offer each optional reaction")
+	check(game._apply_benny_skill_loss(stephen, "拍胸脯") and game._skill_active_for_turn(stephen, "装逼"),
+		"BN-Q5 suppressing Pat Chest leaves Showing Off")
+	check(game._apply_benny_skill_loss(kevin, "你个壊货") and not game._apply_benny_skill_loss(kevin, "裸奔")
+		and not game._get_strike_targets(stephen).has(kevin), "BN-Q5 Kevin keeps his locked targeting immunity")
+	check(game._apply_benny_skill_loss(peter, "关我屁事"), "BN-Q5 Peter can lose his own immunity")
+	await game._try_paixiong_block(stephen, source)
+	await game._try_kaiwen_receive(kevin, source, 1)
+	await game._try_kaiwen_deal(kevin, source, 1)
+	await game._peter_ignore_effect(peter, audience, "duel", allowed)
+	await game._choose_peter_exclusions(peter, others, "test", "nullification", allowed)
+	check(seen == {"stephen": 1, "kevin": 1, "peter_ignore": 1, "peter_exclude": 2},
+		"BN-Q5 lost reactions are not offered and Peter can still exclude third parties")
+	check(game._apply_benny_skill_loss(peter, "关你屁事"), "BN-Q5 third-party restriction is independently selectable")
+	await game._choose_peter_exclusions(peter, others, "test", "nullification", allowed)
+	check(seen.peter_exclude == 2, "BN-Q5 Peter cannot restrict third parties while the skill is absent")
 	await fixture.dispose(self, game)
