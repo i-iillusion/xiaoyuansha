@@ -43,6 +43,28 @@ var jack_angle_enabled := false
 var jack_prestige := 0
 var jack_revenge_source_id := 0
 var jack_gang_serial := 0
+var benny_slander_enabled := false
+var _benny_damage_counts: Dictionary = {}
+
+func has_benny_slander() -> bool:
+	return benny_slander_enabled and has_general_skill("本尼·康绸尔") and not is_dead() and not unit_disappeared
+
+func benny_damage_count(target: Player) -> int:
+	return int(_benny_damage_counts.get(target.get_instance_id(), 0))
+
+func note_benny_damage_to(target: Player) -> void:
+	if not has_benny_slander(): return
+	var count = benny_damage_count(target)
+	if count >= 2: return
+	# Keep the opening snapshot intact for Sage restoration.
+	_benny_damage_counts = _benny_damage_counts.duplicate()
+	_benny_damage_counts[target.get_instance_id()] = count + 1
+
+func consume_benny_slander(target: Player) -> bool:
+	if not has_benny_slander() or benny_damage_count(target) < 2: return false
+	_benny_damage_counts = _benny_damage_counts.duplicate()
+	_benny_damage_counts.erase(target.get_instance_id())
+	return true
 
 func has_jack_angle_skills() -> bool:
 	return jack_angle_enabled and has_general_skill("杰克·安格") and not is_dead() and not unit_disappeared
@@ -283,7 +305,7 @@ const GENERAL_STATE_FIELDS = ["general_name", "gender", "awoken", "sally_first_d
 	"farm_empty_fields", "farm_good_fields", "farm_action_turn", "farm_hand_actions", "wrestle_round", "spy_used", "good_deed_marks", "tuanfei_extra_draws", "heinrich_meme_uses",
 	"philipp_han_marks", "philipp_han_pending_marks", "philipp_han_paid_turn", "philipp_english_round", "nathaniel_slim", "nathaniel_extra_draw",
 	"nathaniel_wine_loss_turn", "nathaniel_wine_rescue_pending", "nathaniel_auto_wine_bonus",
-	"jack_prestige", "jack_revenge_source_id",
+	"jack_prestige", "jack_revenge_source_id", "_benny_damage_counts",
 	"basketball_marks", "playing_basketball", "tony_match_round",
 	"christine_yourong_turn", "christine_ei_used_turn", "ei_disabled_skills",
 	"sunny_time_phase_dive_mode", "sunny_time_phase_dive_turn"]

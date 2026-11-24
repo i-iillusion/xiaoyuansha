@@ -80,7 +80,9 @@ func commit() -> bool:
 		return true
 	# SA-Q10/Q11: count actual damage, including propagation/transfers; a
 	# prevented original never commits. Do this before any nested HP reactions.
-	if source != null: source.note_sally_damage_to(target)
+	if source != null:
+		source.note_sally_damage_to(target)
+		source.note_benny_damage_to(target)
 	target.note_sally_damage_taken()
 	# JA-Q2: only committed damage with a valid source replaces Revenge.
 	if source != null and target.has_jack_angle_skills():
