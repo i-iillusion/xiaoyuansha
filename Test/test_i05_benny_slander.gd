@@ -69,7 +69,10 @@ func run():
 	await check_follower_placement(fixture)
 	await check_follower_dodge_order(fixture)
 	await check_follower_strike_order(fixture)
-	await check_follower_snatch_order(fixture)
+	await check_follower_snatch_order(fixture, false)
+	await check_follower_snatch_order(fixture, true)
+	for mode in ["manual", "partial_timeout", "both_timeout"]:
+		await check_follower_spy_order(mode)
 	await check_speech(fixture)
 	await check_david_skill_loss(fixture)
 	await check_christine_skill_loss(fixture)
@@ -495,7 +498,7 @@ func check_facedown_expiration(fixture):
 	check(game._skill_active_for_turn(stephen, "装逼"), "BN-Q6 D's following normal START restores Showing Off")
 	await fixture.dispose(self, game)
 
-func check_follower_snatch_order(fixture):
+func check_follower_snatch_order(fixture, timeout: bool):
 	var game: GameManager = fixture.fixture(self, 3)
 	var benny: Player = game.players[0]
 	var follower: Player = game.players[1]
@@ -529,14 +532,19 @@ func check_follower_snatch_order(fixture):
 	var card_choice = controls.token(bridge, 1, "护甲：八卦阵")
 	check(not card_choice.is_empty() and not bridge.submit(0, card_choice) and not bridge.submit(3, card_choice)
 		and controls.token(bridge, 1, "取消").is_empty(), "BN-Q12 only the follower can choose; no cancel action is issued")
-	game._process(120.0)
-	check(bridge.input_owner() == follower.seat_index and not game._countdown_active and target.hand_size() == 2
+	game._process(1.0)
+	check(bridge.input_owner() == follower.seat_index and game._countdown_active and target.hand_size() == 2
 		and target.get_equipment_card("armor") == armor and not game._end_play_btn.visible,
-		"BN-Q12 time passing leaves the choice pending without automatically taking a card")
-	card_choice = controls.token(bridge, 1, "护甲：八卦阵")
-	check(bridge.submit(1, card_choice) and not bridge.submit(1, card_choice)
-		and target.get_equipment_card("armor") == null and follower.determined_cards.has(armor)
-		and follower.hand.size() == 1 and target.hand_size() == 2, "BN-Q12 only the chosen card moves using the follower's own payment")
+		"BN-Q12 Snatch waits for the follower under the active countdown")
+	if timeout:
+		game._countdown_on_timeout.call()
+		check(target.hand_size() == 1 and target.get_equipment_card("armor") == armor and follower.hand.size() == 2,
+			"BN-Q12 on timeout the system takes the first legal choice")
+	else:
+		card_choice = controls.token(bridge, 1, "护甲：八卦阵")
+		check(bridge.submit(1, card_choice) and not bridge.submit(1, card_choice)
+			and target.get_equipment_card("armor") == null and follower.determined_cards.has(armor)
+			and follower.hand.size() == 1 and target.hand_size() == 2, "BN-Q12 the follower can choose a different legal card")
 	check(bridge.input_owner() == active.seat_index and game._play_actor() == active and game._step_remaining == 17.0,
 		"BN-Q12 the original actor and exact play timer resume")
 	check(game.turn_manager._get_turn_count("steal", follower.seat_index) == 2
@@ -734,3 +742,68 @@ func check_bill_skill_losses(fixture):
 	await game._execute_gay(bill, target)
 	check(bill.hand_size() == 4 and target.hp == 4, "BN-Q5 losing Gay prevents payment and healing")
 	await fixture.dispose(self, game)
+
+func check_follower_spy_order(mode: String):
+	var fixture = load("res://Test/h02_integration_cases.gd").new()
+	var game: GameManager = fixture.fixture(self, 5, GameModes.CLASSIC)
+	game.lan_enabled = true
+	var benny: Player = game.players[0]
+	var follower: Player = game.players[1]
+	var active: Player = game.players[3]
+	benny.general_name = "本尼·康绸尔"
+	benny.benny_follower_enabled = true
+	follower.general_name = "桑尼·斯派"
+	var roles = ["主公", "反贼", "忠臣", "内奸", "反贼"]
+	for i in roles.size():
+		game.players[i].identity = roles[i]
+		game.players[i].hand.clear()
+	game.turn_manager.current_player_idx = active.seat_index
+	game.turn_manager.play_actor_idx = active.seat_index
+	game.turn_manager.current_phase = TurnManager.Phase.PLAY
+	game._set_input_player(active)
+	game._benny_followers[follower] = benny
+	game._restore_play_skill_buttons()
+	game._start_play_countdown(17.0)
+	var bridge = LanGameBridge.new()
+	root.add_child(bridge)
+	bridge.game = game
+	var controls = load("res://Test/i05_sally_smoking_action_cases.gd").new()
+	var token: String = bridge.snapshot(0).benny_strike
+	check(not game._spy_eligible(follower) and not token.is_empty() and bridge.submit(0, token),
+		"BN-Q8 Benny opens Spy during someone else's PLAY: " + mode)
+	var order = controls.token(bridge, 0, "令%s发动【间谍】" % follower.player_name)
+	check(not order.is_empty() and bridge.submit(0, order) and bridge.input_owner() == 1
+		and game._play_actor() == active and not game._benny_followers.has(follower),
+		"BN-Q8 the follower owns the choice while the real PLAY actor stays fixed: " + mode)
+	check(controls.token(bridge, 1, benny.player_name).is_empty()
+		and controls.token(bridge, 1, "取消").is_empty(),
+		"BN-Q8 the lord is excluded and confirmed Spy cannot be cancelled: " + mode)
+	var first = 1
+	var second = 2
+	if mode == "both_timeout":
+		game._countdown_on_timeout.call()
+	else:
+		first = 3
+		second = 2 if mode == "manual" else 1
+		var first_pick = controls.token(bridge, 1, active.player_name)
+		game._process(4.0)
+		check(not first_pick.is_empty() and not bridge.submit(0, first_pick) and bridge.submit(1, first_pick)
+			and not follower.spy_used and game._step_remaining == GameManager.STEP_SECONDS - 4.0,
+			"BN-Q8 Benny cannot select targets and both picks share the countdown: " + mode)
+		if mode == "manual":
+			var second_pick = controls.token(bridge, 1, game.players[second].player_name)
+			check(not second_pick.is_empty() and bridge.submit(1, second_pick), "BN-Q8 the follower confirms two valid targets")
+		else:
+			game._countdown_on_timeout.call()
+	check(follower.spy_used and game.players[first].identity == roles[second]
+		and game.players[second].identity == roles[first] and benny.identity == "主公",
+		"BN-Q8 Spy swaps only the selected or system-filled pair: " + mode)
+	check(bridge.input_owner() == active.seat_index and game._play_actor() == active and game._step_remaining == 17.0,
+		"BN-Q8 the original actor and play clock resume: " + mode)
+	game._benny_followers[follower] = benny
+	check(bridge.snapshot(0).benny_strike.is_empty(), "BN-Q8 Spy cannot be ordered again after its limited use")
+	bridge.game = null
+	bridge.queue_free()
+	game._game_over = true
+	game.queue_free()
+	await process_frame

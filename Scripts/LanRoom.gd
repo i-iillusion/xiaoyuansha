@@ -284,7 +284,7 @@ func _state_changed(state: Dictionary) -> void:
 	if not str(state.kneel).is_empty(): _button(body, "下跪 / 解除下跪", func(): _send(state.kneel))
 	if not str(state.get("gang", "")).is_empty(): _button(body, "杠", func(): _send(state.gang))
 	if not str(state.get("benny_dodge", "")).is_empty(): _button(body, "命令信徒出闪", func(): _send(state.benny_dodge))
-	if not str(state.get("benny_strike", "")).is_empty(): _button(body, "命令信徒用牌", func(): _send(state.benny_strike))
+	if not str(state.get("benny_strike", "")).is_empty(): _button(body, "命令信徒行动", func(): _send(state.benny_strike))
 	for text in state.labels: _label(body, str(text))
 	var actions = GridContainer.new()
 	actions.columns = 3

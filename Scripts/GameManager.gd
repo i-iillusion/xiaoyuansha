@@ -6086,7 +6086,7 @@ func _resolve_forced_steal_pick(attacker: Player, target: Player, is_snatch: boo
 		if _is_human(attacker):
 			_set_input_player(attacker)
 			selected = await _show_choice_popup("【顺手牵羊】请选择 %s 的一张牌" % target.player_name,
-				labels, valid, false, STEP_SECONDS, [], true, false)
+				labels, valid, false, STEP_SECONDS, [], true)
 		else:
 			selected = 0
 	elif _prep_steal_pick_override.is_valid():
@@ -6098,7 +6098,8 @@ func _resolve_forced_steal_pick(attacker: Player, target: Player, is_snatch: boo
 	else:
 		selected = ai_driver.rng.randi_range(0, choices.size() - 1)
 	if selected == CHOICE_INVALID or not valid.call(): return CHOICE_INVALID
-	if selected == -1 and not must_choose: selected = ai_driver.rng.randi_range(0, choices.size() - 1)
+	if selected == -1:
+		selected = 0 if must_choose else ai_driver.rng.randi_range(0, choices.size() - 1)
 	if selected < 0 or selected >= choices.size(): return CHOICE_INVALID
 	var choice: Dictionary = choices[selected]
 	var atoms: Array[Dictionary] = []
@@ -10019,7 +10020,7 @@ func _perform_jack_gang_rescue(jack: Player) -> void:
 	_finish_jack_gang(frame)
 
 # 通用按钮选择弹窗（锚点居中）：返回选中索引，取消返回 -1
-func _show_choice_popup(title: String, buttons: Array, allowed: Callable = Callable(), include_cancel: bool = true, initial_step: float = STEP_SECONDS, remaining_out: Array = [], scroll_options: bool = false, timed: bool = true) -> int:
+func _show_choice_popup(title: String, buttons: Array, allowed: Callable = Callable(), include_cancel: bool = true, initial_step: float = STEP_SECONDS, remaining_out: Array = [], scroll_options: bool = false) -> int:
 	if _game_over:
 		return CHOICE_INVALID
 	if buttons.is_empty():
@@ -10082,7 +10083,7 @@ func _show_choice_popup(title: String, buttons: Array, allowed: Callable = Calla
 	else:
 		cancel_btn.free()
 
-	return await _wait_choice_prompt(overlay, answer, allowed, timed, initial_step, remaining_out)
+	return await _wait_choice_prompt(overlay, answer, allowed, true, initial_step, remaining_out)
 
 # 明置具体装备选择弹窗（网格布局，装备多）：返回选中索引，取消返回 -1
 func _show_sao_reveal_picker(texts: Array, allowed: Callable = Callable(), title: String = "选择明置为哪件装备：", include_cancel: bool = true, initial_step: float = STEP_SECONDS, remaining_out: Array = []) -> int:
@@ -11827,6 +11828,8 @@ func _benny_strike_orders(source: Player) -> Array[Dictionary]:
 			continue
 		var actor_key = ActorIdentity.key_for(players, unit_registry, body)
 		if actor_key == null: continue
+		if _spy_available(body) and players.filter(func(target): return _spy_target_valid(body,target)).size() >= 2:
+			options.append({"body": body, "skill": "间谍"})
 		var snatch = CardData.CardSubType.SNATCH
 		if turn_manager.can_use("steal", -1, actor_key) and HandPayment.has_card(body, snatch):
 			for target in get_trick_targets(body, snatch):
@@ -11860,16 +11863,20 @@ func _perform_benny_strike_order(source: Player) -> void:
 	_halt_countdown()
 	_set_input_player(source)
 	var labels = options.map(func(option):
+		if option.has("skill"):
+			return "令%s发动【%s】" % [option.body.player_name, option.skill]
 		return "令%s对%s使用【%s】" % [option.body.player_name, option.target.player_name, CardData.get_type_name(option.sub)])
-	var pick = await _show_choice_popup("【信徒】选择用牌命令", labels, can_choose, true, STEP_SECONDS, [], true)
+	var pick = await _show_choice_popup("【信徒】选择命令", labels, can_choose, true, STEP_SECONDS, [], true)
 	if pick >= 0 and can_choose.call() and _benny_strike_orders(source).has(options[pick]):
 		var chosen = options[pick]
 		var intercepted = await _check_christine_ei(source, "信徒")
 		if intercepted == 0 and can_choose.call() and _benny_followers.get(chosen.body) == source:
 			_benny_followers.erase(chosen.body)
-			_public_result("%s 命令 %s 使用【%s】" % [source.player_name, chosen.body.player_name, CardData.get_type_name(chosen.sub)])
+			_public_result("%s：%s" % [source.player_name, labels[pick]])
 			if not chosen.body.philipp_sealed and _paid_skill_target_allowed(source, chosen.body):
-				if chosen.sub == CardData.CardSubType.SNATCH:
+				if chosen.get("skill", "") == "间谍":
+					await _resolve_benny_spy(chosen.body, same_play)
+				elif chosen.sub == CardData.CardSubType.SNATCH:
 					await _resolve_benny_snatch(chosen.body, chosen.target, same_play, revision)
 				else:
 					await _resolve_borrowed_strike(chosen.body, [chosen.target], chosen.sub, same_play, false, true)
@@ -11880,6 +11887,35 @@ func _perform_benny_strike_order(source: Player) -> void:
 	_restore_play_skill_buttons()
 	_start_play_countdown(remaining)
 	_sync_all_ui()
+
+func _resolve_benny_spy(body: Player, same_play: Callable) -> void:
+	var reset = body.general_reset_revision
+	var current = func():
+		return same_play.call() and _spy_available(body) and body.general_reset_revision == reset
+	var candidates = players.filter(func(target): return _spy_target_valid(body, target))
+	if not current.call() or candidates.size() < 2: return
+	var recipients: Array[Player] = []
+	var remaining = [STEP_SECONDS]
+	var choose_manually = _is_human(body)
+	for i in 2:
+		var valid = func():
+			return current.call() and candidates.all(func(target): return _spy_target_valid(body, target)) \
+				and recipients.all(func(target): return _spy_target_valid(body, target))
+		if not valid.call(): return
+		var selected := 0
+		if choose_manually:
+			_set_input_player(body)
+			var names = candidates.map(func(target): return target.player_name)
+			selected = await _show_choice_popup("【间谍】选择第 %d 名角色" % (i + 1),
+				names, valid, false, remaining[0], remaining, true)
+			if selected == CHOICE_INVALID or not valid.call(): return
+			if selected == -1:
+				# Both picks share this prompt budget. Fill only the missing targets.
+				choose_manually = false
+				selected = 0
+		recipients.append(candidates.pop_at(selected))
+	if current.call():
+		_commit_spy(body, recipients)
 
 func _resolve_benny_snatch(body: Player, target: Player, same_play: Callable, revision: int) -> void:
 	var sub = CardData.CardSubType.SNATCH
@@ -13056,9 +13092,13 @@ func _spy_target_valid(actor: Player, target: Player) -> bool:
 		and target.identity in ["忠臣","反贼","内奸","奸雄"] and not _is_kneeling(target) \
 		and _can_target_body(actor,target) and _mountain_effect_reaches(_retained_effect_anchor(actor),target)
 
+func _spy_available(p: Player) -> bool:
+	return _spy_rules_enabled and not _game_over and game_mode in [MODE_CLASSIC_IDENTITY,MODE_AMBITIOUS_IDENTITY] \
+		and players.has(p) and p.is_alive() and not _is_kneeling(p) and not p.philipp_sealed \
+		and p.general_name == "桑尼·斯派" and not p.spy_used and not _benny_has_skill_loss(p, "间谍")
+
 func _spy_eligible(p: Player) -> bool:
-	return _spy_rules_enabled and game_mode in [MODE_CLASSIC_IDENTITY,MODE_AMBITIOUS_IDENTITY] \
-		and _can_use_play_skill(p) and players.has(p) and p.general_name == "桑尼·斯派" and not p.spy_used
+	return _spy_available(p) and _can_use_play_skill(p)
 
 func _clear_spy_selection():
 	_is_spy_targeting=false
@@ -13114,7 +13154,11 @@ func _on_confirm_spy():
 	_execute_spy(actor,recipients)
 
 func _execute_spy(p: Player, recipients: Array[Player]) -> int:
-	if not _spy_eligible(p) or _play_skill_execution_busy() or recipients.size()!=2 or recipients[0]==recipients[1] \
+	if not _spy_eligible(p) or _play_skill_execution_busy(): return 0
+	return _commit_spy(p, recipients)
+
+func _commit_spy(p: Player, recipients: Array[Player]) -> int:
+	if not _spy_available(p) or recipients.size()!=2 or recipients[0]==recipients[1] \
 			or not recipients.all(func(target): return _spy_target_valid(p,target)): return 0
 	var first=recipients[0]
 	var second=recipients[1]
