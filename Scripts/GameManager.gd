@@ -8481,7 +8481,7 @@ func _on_chain_trigger(chain: EffectChain, event_name: String, subject: Player, 
 				if await _try_soul_blade(subject, chain.target_player) == CHOICE_INVALID:
 					chain.continuation_invalid = true
 					return true
-		if await _try_kaiwen_deal(subject, chain.target_player, data["damage"]) == CHOICE_INVALID:
+		if not record.smoking_hp_protected and await _try_kaiwen_deal(subject, chain.target_player, data["damage"]) == CHOICE_INVALID:
 			chain.continuation_invalid = true
 			return true
 		if await _try_benny_slander(record) == CHOICE_INVALID:
@@ -11543,7 +11543,7 @@ func _skill_active_for_turn(p: Player, skill_id: String) -> bool:
 	return not p.is_skill_disabled_by_ei(skill_id, turn_manager.turn_id) and not _benny_has_skill_loss(p, skill_id)
 
 func _try_benny_slander(record: DamageRecord) -> int:
-	if not record.dealt_damage(): return 0
+	if not record.dealt_damage() or record.smoking_hp_protected: return 0
 	var source = record.source
 	var target = record.target
 	if not _has_character_body(source) or not source.has_benny_slander() or not _is_human(source):

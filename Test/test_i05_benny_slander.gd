@@ -77,6 +77,7 @@ func run():
 	await check_facedown_expiration(fixture)
 	await check_optional_reaction_losses(fixture)
 	await check_spent_kneel_loss(fixture)
+	await check_smoking_slander(fixture)
 	print("RESULT: %d asserts, %d failures" % [checks, failures])
 	quit(int(failures > 0))
 
@@ -614,4 +615,28 @@ func check_spent_kneel_loss(fixture):
 		and not game._kneel_conditions_met(bruce), "BN-Q5 expiry does not refresh the spent limited use")
 	bridge.game = null
 	bridge.queue_free()
+	await fixture.dispose(self, game)
+
+func check_smoking_slander(fixture):
+	var game: GameManager = fixture.fixture(self)
+	var benny: Player = game.players[0]
+	var sally: Player = game.players[1]
+	benny.general_name = "本尼·康绸尔"
+	benny.benny_slander_enabled = true
+	sally.general_name = "萨利·赛克斯"
+	sally.sally_lieqi_enabled = true
+	sally.sally_smoking_enabled = true
+	sally.sally_smoke_active = true
+	await game._deal_damage_result(benny, sally, 1, PHYSICAL)
+	check(benny.benny_damage_count(sally) == 0 and sally.hp == 5 and sally.sally_first_taken,
+		"BN-Q5 smoking prevents slander credit but still consumes first damage received")
+	sally.sally_smoke_active = false
+	await game._deal_damage_result(benny, sally, 1, PHYSICAL)
+	check(benny.benny_damage_count(sally) == 1 and sally.hp == 4,
+		"BN-Q5 ordinary damage after protection expires counts again without a repeated Hunt Oddity bonus")
+	benny.note_benny_damage_to(sally)
+	sally.sally_smoke_active = true
+	await game._deal_damage_result(benny, sally, 1, PHYSICAL)
+	check(benny.benny_damage_count(sally) == 2 and sally.hp == 4,
+		"BN-Q5 a protected hit preserves stored slander eligibility")
 	await fixture.dispose(self, game)

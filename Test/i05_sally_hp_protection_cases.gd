@@ -50,7 +50,11 @@ func run(t):
 	game._kaiwen_override = func(): asks.append(true); return true
 	game._rps_override = func(_p): return GameManager.RPS_ROCK
 	await damage.hit(game,source,owner)
-	t.check(asks.size() == 2 and source.hand_size() == 0 and owner.hp == 3, "I05e4b2 protected two damage offers Kevin two opportunities; ties do not replay")
+	t.check(asks.is_empty() and source.hand_size() == 0 and owner.hp == 3 and owner.sally_first_taken,
+		"SA-Q7 Kevin gets no RPS offer through smoking protection, but Sally spends her received-first bonus")
+	owner.sally_smoke_active = false
+	await damage.hit(game,source,owner)
+	t.check(asks.size() == 1 and owner.hp == 2, "SA-Q7 ordinary damage still offers one RPS per applied point")
 	await helper.dispose(t,game)
 	game = helper.fixture(t); owner = protect(game); owner.hp = 2
 	owner.equip_card_to_slot("armor",CardBase.create(CardData.CardSubType.LIEHUO_SHIELD))
