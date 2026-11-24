@@ -72,6 +72,7 @@ func run():
 	await check_speech(fixture)
 	await check_david_skill_loss(fixture)
 	await check_christine_skill_loss(fixture)
+	await check_zero_max_hp(fixture)
 	print("RESULT: %d asserts, %d failures" % [checks, failures])
 	quit(int(failures > 0))
 
@@ -397,4 +398,60 @@ func check_christine_skill_loss(fixture):
 			"BN-Q5 only loss of Yourong hides the extra-draw offer")
 		check(await game._check_christine_ei(game.players[0], "装逼") == 0
 			and offered[0] == (0 if lost == "èi" else 1), "BN-Q5 only loss of ei skips the interruption offer")
+		await fixture.dispose(self, game)
+
+func check_zero_max_hp(fixture):
+	for mode in ["sage", "leo", "reward"]:
+		var game: GameManager = fixture.fixture(self)
+		var benny: Player = game.players[0]
+		var target: Player = game.players[1]
+		var rescuer: Player = game.players[4]
+		benny.general_name = "本尼·康绸尔"
+		benny.benny_slander_enabled = true
+		benny.hand.clear()
+		if mode == "reward":
+			game.game_mode = GameModes.CLASSIC
+			benny.identity = "主公"
+			target.identity = "反贼"
+			game.players[2].identity = "反贼"
+			game.players[3].identity = "忠臣"
+			rescuer.identity = "内奸"
+		if mode == "leo":
+			target.general_name = "里奥·普利威尔"
+			game.players[2].hp = 2
+		target.capture_game_start_state()
+		var restore_max = target.max_hp
+		var ordinary = []
+		game._rescue_choice_override = func(body, dying, _options):
+			if dying == target and body == rescuer:
+				ordinary.append(target.max_hp)
+				return CardData.CardSubType.PEACH
+			return -1
+		await game._deal_damage_result(benny, target, 1, PHYSICAL)
+		target.max_hp = 1
+		target.hp = 1
+		rescuer.hand.assign([null, null])
+		if mode == "sage":
+			target.equip_card_to_slot("armor", CardBase.create(CardData.CardSubType.SAGE_PROTECTION))
+			target.sage_activated = true
+			game._sage_save_override = func(): return true
+		var bridge = LanGameBridge.new()
+		root.add_child(bridge)
+		bridge.game = game
+		var controls = load("res://Test/i05_sally_smoking_action_cases.gd").new()
+		var outcomes: Array = []
+		start_slander_damage(game, benny, target, outcomes)
+		check(bridge.submit(0, controls.token(bridge, 0, "发动"))
+			and bridge.submit(1, controls.token(bridge, 1, "失去1点体力上限")), "BN-Q7 paid Peach followed by confirmed max HP loss")
+		check(ordinary == [1], "BN-Q7 zero max HP does not make a second ordinary rescue offer")
+		match mode:
+			"sage":
+				check(target.max_hp == restore_max and target.is_alive(), "BN-Q7 Sage can restore from zero max HP")
+			"leo":
+				check(target.is_dead() and target.hp == 0 and game.players[2].is_dead() and not game.yudaxi.results.is_empty()
+					and game.yudaxi.results.back().deaths == 1, "BN-Q7 zero-max-HP Leo still runs Yudaxi without healing")
+			"reward":
+				check(target.is_dead() and benny.hand_size() == 3, "BN-Q7 Benny receives the zero-max-HP kill reward")
+		bridge.game = null
+		bridge.queue_free()
 		await fixture.dispose(self, game)

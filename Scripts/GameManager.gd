@@ -3877,7 +3877,7 @@ func _abandon_card_actions(events: Array):
 			_history_event("invalidated", "已支付的用牌结算中断（上下文失效）", null, [], {"action": event.id})
 
 func _apply_prep_card_action(p: Player, event: CardActionEvent):
-	if not p.has_general_skill("里奥·普利威尔") or p.is_dead() or not _has_character_body(p): return
+	if not p.has_general_skill("里奥·普利威尔") or p.is_dead() or not _has_character_body(p) or not _skill_active_for_turn(p, "预习"): return
 	if typeof(event.actor_key) != TYPE_INT or typeof(event.turn_owner_key) != TYPE_INT: return
 	if event.actor_key != p.seat_index or event.actor_key != event.turn_owner_key: return
 	if not event.from_hand or event.is_virtual: return
@@ -5757,7 +5757,7 @@ func _maybe_prep_fixed_effect(attacker: Player, target: Player, original_sub: in
 		return CHOICE_INVALID
 	var leo: Player = null
 	for p in players:
-		if p.has_general_skill("里奥·普利威尔") and p.is_alive() and not _is_kneeling(p) and p.prep_tokens > 0:
+		if p.has_general_skill("里奥·普利威尔") and p.is_alive() and not _is_kneeling(p) and p.prep_tokens > 0 and not _benny_has_skill_loss(p, "预习"):
 			leo = p
 			break
 	if leo == null:
@@ -5766,13 +5766,13 @@ func _maybe_prep_fixed_effect(attacker: Player, target: Player, original_sub: in
 		return generation == _dying_lifecycle_generation and allowed.call() \
 			and attacker.is_alive() and not _is_kneeling(attacker) \
 			and players.has(leo) and leo.is_alive() and not _is_kneeling(leo) \
-			and leo.has_general_skill("里奥·普利威尔") and leo.prep_tokens > 0
+			and leo.has_general_skill("里奥·普利威尔") and leo.prep_tokens > 0 and not _benny_has_skill_loss(leo, "预习")
 	var current_sub = original_sub
 	while true:
 		if generation != _dying_lifecycle_generation or not allowed.call():
 			return CHOICE_INVALID
 		if leo.prep_tokens <= 0 or not players.has(leo) or not leo.is_alive() \
-				or _is_kneeling(leo) or not leo.has_general_skill("里奥·普利威尔"):
+				or _is_kneeling(leo) or not leo.has_general_skill("里奥·普利威尔") or _benny_has_skill_loss(leo, "预习"):
 			return current_sub
 		var current_target = _prep_other_single(attacker, roster) if current_sub in GLOBAL_TRICKS else target
 		var candidates = _prep_effect_candidates(attacker, current_target, current_sub, group_origin and replacements.is_empty(), roster, quota_actor)
@@ -11538,8 +11538,8 @@ func _try_benny_slander(record: DamageRecord) -> int:
 	if not _has_character_body(source) or not source.has_benny_slander() or not _is_human(source):
 		return 0
 	# The private window currently supports the complete choices for these
-	# targets at positive max HP. Do not offer a narrowed mandatory menu.
-	if not _has_character_body(target) or target.general_name not in ["史蒂芬·彼特先斯", "大卫·法米尔", "克莉丝汀·艾", "稻草人"]:
+	# targets. Do not offer a narrowed mandatory menu for the rest of the roster.
+	if not _has_character_body(target) or target.general_name not in ["史蒂芬·彼特先斯", "大卫·法米尔", "克莉丝汀·艾", "里奥·普利威尔", "稻草人"]:
 		return 0
 	var revision = turn_manager.get_context_revision()
 	var generation = _dying_lifecycle_generation
@@ -11550,7 +11550,7 @@ func _try_benny_slander(record: DamageRecord) -> int:
 			and _has_character_body(source) and source.is_alive() and source.general_reset_revision == source_reset \
 			and source.has_benny_slander() and _skill_active_for_turn(source, "恶意中伤他人") \
 			and _has_character_body(target) and target.is_alive() and target.general_reset_revision == target_reset \
-			and target.max_hp > 1 and source.benny_damage_count(target) >= 2
+			and target.max_hp > 0 and source.benny_damage_count(target) >= 2
 	if not valid.call(): return 0
 	_set_input_player(source)
 	var confirm = await _show_choice_popup("【恶意中伤他人】是否对 %s 发动？" % target.player_name, ["发动"], valid)
@@ -11575,6 +11575,8 @@ func _try_benny_slander(record: DamageRecord) -> int:
 	if not _commit_benny_slander_choice(source, target, lost): return CHOICE_INVALID
 	var outcome = "失去1点体力上限" if lost.is_empty() else "暂失【%s】" % lost
 	_public_result("%s 发动【恶意中伤他人】，%s %s" % [source.player_name, target.player_name, outcome])
+	if target.max_hp == 0 and await _resolve_dying(target, source, "benny_zero_max_hp") == CHOICE_INVALID:
+		return CHOICE_INVALID
 	return 1
 
 func _benny_has_skill_loss(target: Player, skill_id: String) -> bool:
@@ -11590,6 +11592,8 @@ func _benny_supported_skill_losses(target: Player) -> Array[String]:
 		candidates.assign(["种田", "我要跟你摔角"])
 	elif target.general_name == "克莉丝汀·艾":
 		candidates.assign(["有容", "èi"])
+	elif target.general_name == "里奥·普利威尔":
+		candidates.append("预习")
 	return candidates.filter(func(skill_id): return not _benny_has_skill_loss(target, skill_id))
 
 func _commit_benny_slander_choice(source: Player, target: Player, lost_skill: String) -> bool:
@@ -11599,8 +11603,7 @@ func _commit_benny_slander_choice(source: Player, target: Player, lost_skill: St
 			or not source.has_benny_slander() or source.benny_damage_count(target) < 2:
 		return false
 	if lost_skill.is_empty():
-		# At zero max HP, route through the dedicated rescue rules once confirmed.
-		if target.max_hp <= 1: return false
+		if target.max_hp <= 0: return false
 	elif not _apply_benny_skill_loss(target, lost_skill):
 		return false
 	source.consume_benny_slander(target)
@@ -15423,7 +15426,7 @@ func _resolve_dying(victim: Player, killer: Player, cause: String, chain: Effect
 			victim.heal(2)
 			_complete_nathaniel_automatic_wine(victim)
 			_public_result("%s 发动【酒池】：濒死自救，回复2点体力" % victim.player_name)
-	var rescue = await _check_dying(victim)
+	var rescue = await _check_dying(victim, cause == "benny_zero_max_hp")
 	if rescue == CHOICE_INVALID or not valid.call():
 		return _invalidate_dying_context(victim, context)
 	if not _game_over and victim.is_dying():
@@ -15504,7 +15507,7 @@ func _on_yudaxi_limit():
 # 阵亡管线（阶段划分，按朋友要求顺序）：
 #   濒死结算（本函数）→ 自救【桃/酒】→ 阵亡效果·【装傻】（濒死拼点回血，阻止阵亡）→ 阵亡效果·【贤者的加护】（弃所有牌复原，阻止阵亡）
 #   → 调用方完成死亡前规则后判 is_dying()：仍濒死才进入 _handle_death（确认死亡 → 翻开身份 → 清牌 → 击杀奖惩 → 胜负判定）
-func _check_dying(dying: Player) -> int:
+func _check_dying(dying: Player, sage_only := false) -> int:
 	if not dying.is_dying():
 		return 0
 
@@ -15519,24 +15522,25 @@ func _check_dying(dying: Player) -> int:
 		return not _game_over and generation == _dying_lifecycle_generation and _has_character_body(dying) \
 			and turn_manager.get_context_revision() == revision and _dying_contexts.get(dying) == context
 
-	if await _try_reclaim_good_deeds(dying, valid) == CHOICE_INVALID: return CHOICE_INVALID
-	if not valid.call(): return CHOICE_INVALID
-	if dying.is_alive(): return 0
-
-	if await _choose_peter_peach_restriction(context, valid) == CHOICE_INVALID: return CHOICE_INVALID
-	if not valid.call(): return CHOICE_INVALID
-
-	# 经典基线：从当前回合角色开始轮询，含濒死本人；放弃后本窗口不回头。
-	# 普通求救全部结束后，才进入既有装傻/贤者及死亡前规则。
-	if await _run_rescue_round(dying) == CHOICE_INVALID: return CHOICE_INVALID
-	if not valid.call(): return CHOICE_INVALID
-
-	# 桃/酒自救后仍处于濒死 → 阵亡效果·【装傻】（安普提·斯丢皮得，锁定技）：与所有存活玩家拼点，赢至少一半（向上取整）回复至 1 点体力
-	if dying.is_dying() and dying.has_general_skill("安普提·斯丢皮得"):
-		if await _try_zhuangsha(dying) == CHOICE_INVALID: return CHOICE_INVALID
+	if not sage_only:
+		if await _try_reclaim_good_deeds(dying, valid) == CHOICE_INVALID: return CHOICE_INVALID
 		if not valid.call(): return CHOICE_INVALID
-		if dying.is_alive():
-			_sync_all_ui()
+		if dying.is_alive(): return 0
+
+		if await _choose_peter_peach_restriction(context, valid) == CHOICE_INVALID: return CHOICE_INVALID
+		if not valid.call(): return CHOICE_INVALID
+
+		# 经典基线：从当前回合角色开始轮询，含濒死本人；放弃后本窗口不回头。
+		# 普通求救全部结束后，才进入既有装傻/贤者及死亡前规则。
+		if await _run_rescue_round(dying) == CHOICE_INVALID: return CHOICE_INVALID
+		if not valid.call(): return CHOICE_INVALID
+
+		# 桃/酒自救后仍处于濒死 → 阵亡效果·【装傻】（安普提·斯丢皮得，锁定技）：与所有存活玩家拼点，赢至少一半（向上取整）回复至 1 点体力
+		if dying.is_dying() and dying.has_general_skill("安普提·斯丢皮得"):
+			if await _try_zhuangsha(dying) == CHOICE_INVALID: return CHOICE_INVALID
+			if not valid.call(): return CHOICE_INVALID
+			if dying.is_alive():
+				_sync_all_ui()
 
 	# 桃/酒自救/装傻后仍处于濒死 → 阵亡效果·【贤者的加护】（激活后）：即将死亡时可弃置所有牌，复原武将牌至游戏开始时的状态，摸四张牌
 	if dying.is_dying() and dying.effective_armor() == CardData.CardSubType.SAGE_PROTECTION and dying.sage_activated:

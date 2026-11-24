@@ -64,7 +64,8 @@ func resolve(owner: Player, targets_for: Callable, settle_dying: Callable,
 					break
 		if generation != _generation: return # 旧await不能修改新局计数/结果/结算栈。
 		if _step(stop, on_limit) and deaths > 0 and not owner.is_dead():
-			owner.hp = deaths # 回复至 X，不叠加旧负体力，也不按普通回复封顶。
+			if owner.max_hp > 0:
+				owner.hp = deaths # 回复至 X，不叠加旧负体力，也不按普通回复封顶。
 			draw_cards.call(owner, deaths)
 			if generation != _generation: return # A synchronous draw observer can also reset the rule.
 	results.append({"owner": owner, "deaths": deaths, "aborted": aborted})
