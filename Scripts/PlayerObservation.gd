@@ -67,6 +67,8 @@ static func capture(players: Array, actor: Player, phase: int, revision: int) ->
 		if not disabled_skills.is_empty(): visible.back()["ei_disabled_skills"] = disabled_skills
 		if p.sunny_time_phase_dive_mode > 0 and p.has_sunny_time_phase_dive():
 			visible.back()["phase_dive_mode"] = p.sunny_time_phase_dive_mode
+		if p.jack_angle_enabled and p.general_name == "杰克·安格":
+			visible.back()["jack_prestige"] = p.jack_prestige
 		var status = sally_status(p)
 		if not status.is_empty(): visible.back()["sally"] = status
 		var form = nathaniel_status(p)

@@ -20,6 +20,8 @@ signal turn_ended(player_idx: int)
 signal standalone_play_finished(frame: Dictionary)
 signal extra_turn_restored(old_revision: int, new_revision: int)
 
+const INDEPENDENT_CARD_USE := &"independent_card_use"
+
 @export var player_count: int = 4
 @export var debug_log: bool = true
 
@@ -443,6 +445,7 @@ func strikes_used() -> int:
 # 查询是否还能使用（key: duel / aoe / steal / peach_garden / harvest）
 # limit 可选：为决斗或南蛮／万箭指定上限（默认 -1 = 用内置上限）
 func can_use(card_key: String, limit: int = -1, seat: Variant = -1) -> bool:
+	if typeof(seat) == TYPE_STRING_NAME and seat == INDEPENDENT_CARD_USE: return true
 	var limits = {"duel": 2 if limit < 0 else limit, "aoe": 2 if limit < 0 else limit, "steal": 2,
 		"peach_garden": 1, "harvest": 1, "disarm": 1, "borrowed_sword": 2}
 	return not limits.has(card_key) or _get_turn_count(card_key, seat) < int(limits[card_key])
@@ -450,6 +453,7 @@ func can_use(card_key: String, limit: int = -1, seat: Variant = -1) -> bool:
 # Explicit actor is needed for an established reaction card outside that actor's
 # play phase. It does not change the active turn/phase or its actual PLAY actor.
 func use_card(card_key: String, seat: Variant = -1):
+	if typeof(seat) == TYPE_STRING_NAME and seat == INDEPENDENT_CARD_USE: return
 	if card_key in ["wine", "duel", "aoe", "steal", "peach_garden", "harvest", "disarm", "borrowed_sword", "indulgence", "supply_shortage"]:
 		_set_turn_count(card_key, _get_turn_count(card_key, seat) + 1, seat)
 

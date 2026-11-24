@@ -18,6 +18,7 @@ func run():
 	await check_ei_1hp_rescue_death_and_sage(fixture)
 	await check_ei_scope_heinrich_tony_and_mountains(fixture)
 	await check_ei_remote_lan_multiple_and_ai_privacy(fixture)
+	await check_ei_vs_jack_angle(fixture)
 	await load("res://Test/i05_christine_public_opening_cases.gd").new().run(self)
 	print("RESULT: %d asserts, %d failures" % [checks, failures])
 	quit(1 if failures else 0)
@@ -424,3 +425,82 @@ func check_ei_remote_lan_multiple_and_ai_privacy(fixture):
 
 func _launch_paipian(game, p: Player, targets: Array[Player], out: Array):
 	out.append(await game._execute_paipian(p, targets))
+
+func check_ei_vs_jack_angle(fixture):
+	var game = fixture.fixture(self, 0)
+	game.lan_enabled = false
+	var chr: Player = game.players[0]
+	var jack: Player = game.players[1]
+	var attacker: Player = game.players[2]
+	var victim: Player = game.players[3]
+	set_christine(chr)
+	chr.hand.append(CardBase.create(CardData.CardSubType.DODGE))
+	chr.hand.append(CardBase.create(CardData.CardSubType.DODGE))
+	jack.general_name = "杰克·安格"; jack.jack_angle_enabled = true
+	jack.max_hp = 4; jack.hp = 4; jack.jack_prestige = 0
+	jack.capture_game_start_state()
+	jack.hand.clear(); jack.determined_cards.clear()
+	jack.hand.append(CardBase.create(CardData.CardSubType.STRIKE))
+	attacker.max_hp = 4; attacker.hp = 4
+	victim.max_hp = 4; victim.hp = 4
+	var ei_seen: Array[String] = []
+	game._christine_ei_override = func(_c, _a, sk, _v):
+		ei_seen.append(sk)
+		return "discard"
+	game._hand_discard_override = func(_s, cnt, _m):
+		var idx: Array[int] = []
+		for i in cnt: idx.append(i)
+		return idx
+	game._ai_response_override = func(_v, kind, opts):
+		if kind == "jack_speak_up" and not opts.is_empty():
+			return opts[0]
+		return -1
+	game._rescue_choice_override = func(_r, _d, _o): return -1
+
+	# 1. 【出头】: Christine èi intercepts BEFORE Strike payment and prestige gain, and disables 【出头】 for this turn!
+	var jack_hand_before = jack.hand_size()
+	var attacker_hp_before = attacker.hp
+	await game._deal_damage_result(attacker, victim, 1, EffectChain.DamageType.PHYSICAL)
+	var dummy_rec = DamageRecord.new(attacker, victim, null, 1)
+	dummy_rec.committed = true
+	check(ei_seen == ["出头"] and jack.hand_size() == jack_hand_before
+		and jack.jack_prestige == 0 and attacker.hp == attacker_hp_before
+		and jack.is_skill_disabled_by_ei("出头", game.turn_manager.turn_id)
+		and game._jack_speak_up_choices(jack, dummy_rec).is_empty(),
+		"I05k-Jack èi blocks Jack 【出头】 before Strike payment/prestige and disables it this turn")
+
+	# 2. 【杠】: Christine èi intercepts BEFORE 4-prestige payment/draw, disables 【杠】 & hides LAN button, and restores paused play!
+	ei_seen.clear()
+	jack.jack_prestige = 4
+	var bridge = LanGameBridge.new()
+	root.add_child(bridge)
+	bridge.game = game
+	game.turn_manager.current_player_idx = 0
+	game.turn_manager.play_actor_idx = 0
+	game.turn_manager.current_phase = TurnManager.Phase.PLAY
+	game._end_play_btn.visible = true
+	game._play_btn.visible = true
+	game._start_play_countdown(10.0)
+	var snap_before = bridge.snapshot(1)
+	var jack_hand_before_gang = jack.hand_size()
+	var serial_before = jack.jack_gang_serial
+	await game._perform_jack_gang(jack)
+	var snap_after = bridge.snapshot(1)
+	check(not snap_before.gang.is_empty() and ei_seen == ["杠"]
+		and jack.jack_prestige == 4 and jack.hand_size() == jack_hand_before_gang
+		and jack.jack_gang_serial == serial_before
+		and jack.is_skill_disabled_by_ei("杠", game.turn_manager.turn_id)
+		and not game._can_start_jack_gang(jack) and snap_after.gang.is_empty()
+		and game._end_play_btn.visible and game._countdown_active,
+		"I05k-Jack èi blocks Jack 【杠】 before 4-prestige payment/draw, hides LAN button, and restores paused play")
+	bridge.queue_free()
+
+	# 3. 【复仇】 (锁定技): NEVER triggers èi!
+	ei_seen.clear()
+	jack.jack_revenge_source_id = attacker.get_instance_id()
+	jack.jack_prestige = 0
+	chr.hand.append(CardBase.create(CardData.CardSubType.DODGE))
+	await game._deal_damage_result(jack, attacker, 1, EffectChain.DamageType.PHYSICAL)
+	check(ei_seen.is_empty() and attacker.hp == attacker_hp_before - 2 and jack.jack_prestige == 1,
+		"I05k-Jack locked skill 【复仇】 never triggers èi (doubles damage and grants prestige)")
+	await fixture.dispose(self, game)

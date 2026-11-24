@@ -42,6 +42,7 @@ var nathaniel_auto_wine_bonus := 0
 var jack_angle_enabled := false
 var jack_prestige := 0
 var jack_revenge_source_id := 0
+var jack_gang_serial := 0
 
 func has_jack_angle_skills() -> bool:
 	return jack_angle_enabled and has_general_skill("杰克·安格") and not is_dead() and not unit_disappeared

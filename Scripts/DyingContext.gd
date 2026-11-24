@@ -11,6 +11,7 @@ var cause: String
 var effect_chain: EffectChain
 var stage: Stage = Stage.RESCUE
 var invalidated: bool = false
+var jack_gang_rescue_serial := 0
 # SI-Q5b: once this victim is rescued, retire its rescue frame before
 # processing the reclaimed target. The recovered owner is not immune to a
 # nested Yudaxi merely because its old caller has not returned yet.

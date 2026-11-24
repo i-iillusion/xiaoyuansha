@@ -51,7 +51,7 @@ func _root() -> Node:
 	if not game._choice_prompt_stack.is_empty():
 		return game._choice_prompt_stack.back().overlay
 	for child in game.get_node("UI").get_children():
-		if child is CardSelector and not child.is_queued_for_deletion(): return child
+		if child is CardSelector and child.visible and not child.is_queued_for_deletion(): return child
 	if game._detail_popup_root.visible:
 		for child in game._detail_popup_root.get_children():
 			if not child.is_queued_for_deletion(): return child
@@ -118,6 +118,8 @@ func _refresh_commands() -> void:
 	# Timing text deliberately excluded: a ticking clock must not expire a click.
 	var shape: Array = [input_owner(), game.turn_manager.get_context_revision(),
 		root.get_instance_id() if root != null else 0, _targeting(), game._game_over]
+	if not game._choice_prompt_stack.is_empty():
+		shape.append(game._choice_prompt_stack.back().answer.input_revision)
 	var selector_busy = root is CardSelector and root._confirm_pending
 	shape.append(selector_busy)
 	shape.append(acting_unit())
@@ -147,6 +149,10 @@ func _refresh_commands() -> void:
 				tony_actions.append("篮球比赛")
 	shape.append(philipp_actions)
 	shape.append(tony_actions)
+	var gang_seats: Array[int] = []
+	for p in game.players:
+		if game._can_start_jack_gang(p): gang_seats.append(p.seat_index)
+	shape.append(gang_seats)
 	var signature = var_to_str(shape)
 	if signature == _signature: return
 	_signature = signature
@@ -174,6 +180,8 @@ func _refresh_commands() -> void:
 	for p in game.players:
 		if p.general_name == "布鲁斯·萨维奇" and p.is_alive() and (p.kneeling or game._kneel_conditions_met(p)):
 			_add_command(p.seat_index, "kneel", p.seat_index)
+	for seat in gang_seats:
+		_add_command(seat, "jack_gang", seat)
 
 func _add_command(seat: int, kind: String, value: Variant) -> String:
 	var token = "%d:%d" % [_epoch, _commands.size()]
@@ -206,11 +214,13 @@ func snapshot(seat: int, after_log: int = 0) -> Dictionary:
 	state["units"] = UnitObservation.capture(game.unit_registry, p)
 	state["targets"] = {}
 	state["kneel"] = ""
+	state["gang"] = ""
 	for token in _commands:
 		var command: Dictionary = _commands[token]
 		if command.seat != seat: continue
 		if command.kind == "target": state.targets[str(command.value)] = token
 		if command.kind == "kneel": state.kneel = token
+		if command.kind == "jack_gang": state.gang = token
 	for row in state.players:
 		var subject: Player = game.players[row.seat]
 		row["name"] = subject.player_name
@@ -230,7 +240,7 @@ func submit(seat: int, token: String) -> bool:
 	if not _commands.has(token): return false
 	var command: Dictionary = _commands[token]
 	if int(command.seat) != seat: return false
-	if command.kind != "kneel" and seat != input_owner(): return false
+	if command.kind not in ["kneel", "jack_gang"] and seat != input_owner(): return false
 	# Consume the whole view before invoking callbacks (including synchronous ones).
 	_commands.clear()
 	_signature = ""
@@ -262,6 +272,8 @@ func submit(seat: int, token: String) -> bool:
 			game._on_detail_skill_clicked(command.value, game.players[seat])
 		"kneel":
 			game._on_kneel_skill_clicked(game.players[seat])
+		"jack_gang":
+			game._perform_jack_gang(game.players[seat])
 	return true
 
 func abort() -> void:

@@ -12,6 +12,7 @@ var amount: int = 0
 var applied_amount: int = 0
 var from_strike: bool = false
 var is_chain: bool = false
+var is_transferred: bool = false
 var committed: bool = false
 var converted_to_hp_loss := false
 var smoking_hp_protected := false
@@ -54,15 +55,27 @@ func refresh_source():
 	if source != null and (not is_instance_valid(source) or source.is_dead() or source.unit_disappeared):
 		source = null
 
+func amount_with_jack_revenge(value: int) -> int:
+	if value > 0 and not is_chain and not is_transferred \
+			and is_instance_valid(source) and source.has_jack_angle_skills() \
+			and source.jack_revenge_source_id == target.get_instance_id():
+		return value * 2
+	return value
+
 func commit() -> bool:
 	refresh_source()
 	if committed or target == null or target.is_dead() or amount <= 0:
 		return false
 	committed = true
 	hp_before = target.hp
-	applied_amount = amount
+	# JA-Q4–Q6: spend Revenge when its result commits, including conversion by Meat Forest.
+	applied_amount = amount_with_jack_revenge(amount)
+	if applied_amount > amount:
+		source.jack_revenge_source_id = 0
+		source.jack_prestige += 1
+		events.append("jack_revenge")
 	if converted_to_hp_loss:
-		target.lose_hp(amount)
+		target.lose_hp(applied_amount)
 		hp_after = target.hp
 		return true
 	# SA-Q10/Q11: count actual damage, including propagation/transfers; a
@@ -75,6 +88,6 @@ func commit() -> bool:
 	if smoking_hp_protected:
 		events.append("smoking_hp_protected")
 	else:
-		target.take_damage(amount)
+		target.take_damage(applied_amount)
 	hp_after = target.hp
 	return true

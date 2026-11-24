@@ -211,6 +211,7 @@ func _state_changed(state: Dictionary) -> void:
 		if player.has("han"): text += "\n番：%d（待到账%d）" % [player.han, player.han_pending]
 		if int(player.get("good_deed_marks", 0)) > 0: text += "\n好事：%d" % player.good_deed_marks
 		if int(player.get("basketball_marks", 0)) > 0: text += "\n篮球：%d" % player.basketball_marks
+		if player.has("jack_prestige"): text += "\n威望：%d" % player.jack_prestige
 		if player.get("playing_basketball", false): text += "\n打球中"
 		var ei_disabled: Array = player.get("ei_disabled_skills", [])
 		if not ei_disabled.is_empty(): text += "\n本回合失效：" + "、".join(ei_disabled)
@@ -281,6 +282,7 @@ func _state_changed(state: Dictionary) -> void:
 		else: _label(body, "等待房主返回房间；也可离开返回主菜单。")
 		return
 	if not str(state.kneel).is_empty(): _button(body, "下跪 / 解除下跪", func(): _send(state.kneel))
+	if not str(state.get("gang", "")).is_empty(): _button(body, "杠", func(): _send(state.gang))
 	for text in state.labels: _label(body, str(text))
 	var actions = GridContainer.new()
 	actions.columns = 3
