@@ -73,6 +73,7 @@ func run():
 	await check_david_skill_loss(fixture)
 	await check_christine_skill_loss(fixture)
 	await check_zero_max_hp(fixture)
+	await check_facedown_expiration(fixture)
 	print("RESULT: %d asserts, %d failures" % [checks, failures])
 	quit(int(failures > 0))
 
@@ -455,3 +456,34 @@ func check_zero_max_hp(fixture):
 		bridge.game = null
 		bridge.queue_free()
 		await fixture.dispose(self, game)
+
+func check_facedown_expiration(fixture):
+	var game: GameManager = fixture.fixture(self, 3)
+	var stephen: Player = game.players[1]
+	var anchor: Player = game.players[3]
+	stephen.general_name = "史蒂芬·彼特先斯"
+	check(game._apply_benny_skill_loss(stephen, "装逼"), "BN-Q6 D's turn anchors the temporary loss")
+	var turns = game.turn_manager
+	# Drive START through GameManager while keeping this fixture in control of rotation.
+	turns.phase_changed.disconnect(game._on_phase_changed)
+	var applied_turn = turns.turn_id
+	turns.turn_id = applied_turn + 5
+	turns.current_phase = TurnManager.Phase.START
+	anchor.facedown = true
+	await game._do_start(anchor.seat_index)
+	check(not anchor.facedown and not game._skill_active_for_turn(stephen, "装逼"),
+		"BN-Q6 D flipping face-up and skipping does not release the temporary loss")
+	turns.current_player_idx = 4
+	turns.current_phase = TurnManager.Phase.START
+	turns.turn_id += 1
+	var gift = turns.begin_standalone_play(stephen.seat_index)
+	check(game._play_actor() == stephen and not game._skill_active_for_turn(stephen, "装逼"),
+		"BN-Q6 Stephen is still blocked in the granted play after D's skipped turn")
+	turns.cancel_standalone_play(gift)
+	turns.current_player_idx = anchor.seat_index
+	turns.current_phase = TurnManager.Phase.START
+	turns.turn_id = applied_turn + 10
+	turns.skip_full_turn = false
+	await game._do_start(anchor.seat_index)
+	check(game._skill_active_for_turn(stephen, "装逼"), "BN-Q6 D's following normal START restores Showing Off")
+	await fixture.dispose(self, game)
