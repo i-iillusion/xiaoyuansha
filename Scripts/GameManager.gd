@@ -22,6 +22,7 @@ var _choice_prompt_stack: Array[Dictionary] = []
 var _jack_gang_frames: Array[Dictionary] = []
 var _active_character_judgments: Array[Dictionary] = []
 var _benny_skill_losses: Dictionary = {}
+var _benny_followers: Dictionary[Player, Player] = {}
 var _countdown_generation: int = 0
 var _countdown_display_state: String = ""
 
@@ -1189,6 +1190,7 @@ func _remove_summoner_units(summoner: Player) -> void:
 		mountain_space.remove(entry.id)
 		var body: Player = entry.body
 		if is_instance_valid(body):
+			_benny_followers.erase(body)
 			body.unit_disappeared = true
 			_discard_all_cards(body, true, false)
 		_history_event("unit_removed", "附属单位随召唤者消失", null, [], {"unit": entry.id, "reason": "summoner_lost"})
@@ -1200,6 +1202,7 @@ func _retire_final_unit(body: Player) -> bool:
 	var id = unit_registry.id_for(body)
 	var entry = unit_registry.retire_dead(id)
 	if entry.is_empty(): return false
+	_benny_followers.erase(body)
 	mountain_space.remove(id)
 	_discard_all_cards(body, true)
 	_history_event("unit_death", "单位最终死亡", null, [], {"unit": id, "reason": "normal_death"})
@@ -11574,6 +11577,54 @@ func _expire_benny_skill_losses(actor: Player) -> void:
 			if reached: skills.erase(skill_id)
 		if skills.is_empty(): _benny_skill_losses.erase(target)
 
+func _benny_follower_candidates(source: Player) -> Array[Player]:
+	if not _can_use_play_skill(source) or not source.has_benny_follower_skill() \
+			or not _skill_active_for_turn(source, "信徒") or source.hand_size() < 1:
+		return []
+	return _character_targets(source).filter(func(target): return _paid_skill_target_allowed(source, target))
+
+func _perform_benny_follower(source: Player) -> int:
+	if _play_skill_execution_busy(): return 0
+	var candidates = _benny_follower_candidates(source)
+	if candidates.is_empty(): return 0
+	var lifecycle = _dying_lifecycle_generation
+	var revision = turn_manager.get_context_revision()
+	var source_reset = source.general_reset_revision
+	var valid = func():
+		return _can_use_play_skill(source) and source.has_benny_follower_skill() \
+			and _skill_active_for_turn(source, "信徒") and lifecycle == _dying_lifecycle_generation \
+			and revision == turn_manager.get_context_revision() and source.general_reset_revision == source_reset
+	for child in _detail_popup_root.get_children(): child.queue_free()
+	_detail_popup_root.hide()
+	_set_input_player(source)
+	var labels = candidates.map(func(target): return "对%s施加【信徒】" % target.player_name)
+	var selected = await _show_choice_popup("【信徒】选择一名角色", labels, valid, true, STEP_SECONDS, [], true)
+	if selected == CHOICE_INVALID or not valid.call(): return CHOICE_INVALID
+	if selected < 0: return 0
+	var target: Player = candidates[selected]
+	if not _paid_skill_target_allowed(source, target): return CHOICE_INVALID
+	var target_reset = target.general_reset_revision
+	var current = func():
+		return valid.call() and _paid_skill_target_allowed(source, target) and target.general_reset_revision == target_reset
+	var intercepted = await _check_christine_ei(source, "信徒")
+	if intercepted == CHOICE_INVALID or not current.call(): return CHOICE_INVALID
+	if intercepted == 1: return 0
+	var paid = await _select_hand_discard_result(source, 1, false, current)
+	if paid != HandDiscardOutcome.PAID:
+		return 0 if paid == HandDiscardOutcome.DECLINED else CHOICE_INVALID
+	if not _benny_followers.has(target):
+		_benny_followers[target] = source
+		_public_result("%s 使 %s 进入【信徒】状态" % [source.player_name, target.player_name])
+	else:
+		_public_result("%s 已是【信徒】，本次施加无效果" % target.player_name)
+	_sync_all_ui()
+	return 1
+
+func _clear_benny_followers_for_death(body: Player) -> void:
+	_benny_followers.erase(body)
+	for follower in _benny_followers.keys():
+		if _benny_followers[follower] == body: _benny_followers.erase(follower)
+
 func _ask_christine_yourong(p: Player, is_granted_draw: bool) -> int:
 	if not is_instance_valid(p) or not p.has_christine_yourong() or not p.is_alive():
 		return 0
@@ -15304,6 +15355,7 @@ func _handle_death(victim: Player, killer: Player):
 	var death_generation = _dying_lifecycle_generation
 	victim.mark_dead()
 	_dead_processed.append(victim)
+	_clear_benny_followers_for_death(victim)
 	_on_tony_final_death(victim)
 	_public_result("%s 阵亡！" % victim.player_name)
 	_remove_summoner_units(victim)
@@ -15655,6 +15707,7 @@ func reset_game_over_state():
 	_dying_lifecycle_generation += 1
 	_active_character_judgments.clear()
 	_benny_skill_losses.clear()
+	_benny_followers.clear()
 	for frame in _jack_gang_frames:
 		if not frame.pending.is_empty():
 			frame.pending.answer.paused = false # The old match's watcher will invalidate its prompt.
@@ -15810,6 +15863,7 @@ func _do_sage_save(p: Player):
 		unit_removed.emit(entry.id,UnitRegistry.Removal.SAGE_RESTORE)
 	# 清理全部区域；不是把旧手牌/装备重新发回。
 	_discard_all_cards(p, true)
+	_benny_followers.erase(p)
 	p.restore_game_start_state()
 	p.chained = false
 	p.consume_wine_bonus()
@@ -16614,6 +16668,9 @@ func _on_detail_popup_closed():
 # 详情弹窗技能点击：目前有【下跪】（布鲁斯·萨维奇）/【苕】（安普提·斯丢皮得）/【装逼】（史蒂芬·彼特先斯）/【校园霸主】（杰基·斯特朗）可交互
 func _on_detail_skill_clicked(skill_key: String, owner_player: Player):
 	if owner_player != _local_player(): return
+	if skill_key == "信徒":
+		await _perform_benny_follower(owner_player)
+		return
 	if skill_key == "九莲宝灯":
 		await _perform_philipp_lantern(owner_player)
 		return

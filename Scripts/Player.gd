@@ -44,7 +44,11 @@ var jack_prestige := 0
 var jack_revenge_source_id := 0
 var jack_gang_serial := 0
 var benny_slander_enabled := false
+var benny_follower_enabled := false
 var _benny_damage_counts: Dictionary = {}
+
+func has_benny_follower_skill() -> bool:
+	return benny_follower_enabled and has_general_skill("本尼·康绸尔") and not is_dead() and not unit_disappeared
 
 func has_benny_slander() -> bool:
 	return benny_slander_enabled and has_general_skill("本尼·康绸尔") and not is_dead() and not unit_disappeared

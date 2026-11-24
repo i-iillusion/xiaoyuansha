@@ -65,6 +65,7 @@ func run():
 	await fixture.dispose(self, game)
 	await check_skill_loss(fixture)
 	await check_max_hp_choice(fixture)
+	await check_follower_placement(fixture)
 	print("RESULT: %d asserts, %d failures" % [checks, failures])
 	quit(int(failures > 0))
 
@@ -121,4 +122,51 @@ func check_max_hp_choice(fixture):
 	check(target.hp == 4 and game._commit_benny_slander_choice(benny, target, "") \
 		and target.hp == 3 and target.max_hp == 3 and benny.benny_damage_count(target) == 0,
 		"BN-Q7 confirmed max HP loss reduces 4/4 to 3/3 and consumes the earned use")
+	await fixture.dispose(self, game)
+
+func check_follower_placement(fixture):
+	var game = fixture.fixture(self)
+	var benny: Player = game.players[0]
+	var target: Player = game.players[1]
+	var chris: Player = game.players[2]
+	benny.general_name = "本尼·康绸尔"
+	benny.benny_follower_enabled = true
+	benny.hand.assign([null, null, null])
+	chris.general_name = "克里斯·西弗"
+	var dragon = FireDragonState.create_body()
+	var dragon_id: String = game._register_unit_body(UnitRegistry.Kind.FIRE_DRAGON, dragon, chris)
+	check(not dragon_id.is_empty() and game.fire_dragon_state.attach(dragon_id)
+		and not game._benny_follower_candidates(benny).has(dragon)
+		and not game._benny_follower_candidates(benny).has(benny),
+		"BN-Q8 a hidden dragon and Benny himself cannot be marked")
+	var revealed_to: Array[Player] = [benny]
+	check(game.fire_dragon_state.record_use(dragon_id, 1, revealed_to) and game._benny_follower_candidates(benny).has(dragon),
+		"BN-Q8 a dragon revealed to Benny is a valid follower target")
+	var bridge = LanGameBridge.new()
+	root.add_child(bridge)
+	bridge.game = game
+	var controls = load("res://Test/i05_sally_smoking_action_cases.gd").new()
+	var label = "对%s施加【信徒】" % target.player_name
+	var open = controls.token(bridge, 0, "施加信徒")
+	check(not open.is_empty() and not bridge.submit(1, open) and bridge.submit(0, open),
+		"I05m only the active follower skill holder can open the LAN choice")
+	check(bridge.submit(0, controls.token(bridge, 0, label)) and benny.hand_size() == 2
+		and game._benny_followers.get(target) == benny, "BN-Q10 the placement pays one card and records the owner")
+	var next = controls.token(bridge, 0, "施加信徒")
+	check(not bridge.submit(0, open) and bridge.submit(0, next)
+		and bridge.submit(0, controls.token(bridge, 0, label)) and benny.hand_size() == 1
+		and game._benny_followers.size() == 1 and game._benny_followers.get(target) == benny,
+		"BN-Q10 a new application pays again without changing the existing marker")
+	check(bridge.submit(0, controls.token(bridge, 0, "施加信徒"))
+		and bridge.submit(0, controls.token(bridge, 0, "对火龙施加【信徒】"))
+		and benny.hand_size() == 0 and game._benny_followers.get(dragon) == benny,
+		"BN-Q8 a revealed dragon can actually receive the status through the LAN choice")
+	await game._do_sage_save(target)
+	check(not game._benny_followers.has(target) and game._benny_followers.has(dragon),
+		"BN-Q10 Sage clears only the restored player's incoming follower marker")
+	benny.hp = 0
+	await game._resolve_dying(benny, null, "follower_owner_death")
+	check(benny.is_dead() and game._benny_followers.is_empty(), "BN-Q10 final death removes the owner's followers")
+	bridge.game = null
+	bridge.queue_free()
 	await fixture.dispose(self, game)

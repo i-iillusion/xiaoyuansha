@@ -136,9 +136,11 @@ func _refresh_commands() -> void:
 	var owner = input_owner()
 	var philipp_actions: Array[String] = []
 	var tony_actions: Array[String] = []
+	var benny_can_place := false
 	if owner >= 0 and root == null and not _targeting():
 		var actor: Player = game.players[owner]
 		if game._can_use_play_skill(actor) and not game._play_skill_execution_busy():
+			benny_can_place = not game._benny_follower_candidates(actor).is_empty()
 			if actor.has_philipp_han() and game._skill_active_for_turn(actor, "下番") and (actor.hand_size() > 0 or actor.philipp_han_marks > 0):
 				philipp_actions.append("下番")
 			if actor.has_philipp_lantern() and game._skill_active_for_turn(actor, "九莲宝灯") and not game._philipp_lantern_targets(actor).is_empty():
@@ -149,6 +151,7 @@ func _refresh_commands() -> void:
 				tony_actions.append("篮球比赛")
 	shape.append(philipp_actions)
 	shape.append(tony_actions)
+	shape.append(benny_can_place)
 	var gang_seats: Array[int] = []
 	for p in game.players:
 		if game._can_start_jack_gang(p): gang_seats.append(p.seat_index)
@@ -171,6 +174,9 @@ func _refresh_commands() -> void:
 	for skill in tony_actions:
 		var token = _add_command(owner, "tony_skill", skill)
 		_controls.append({"id": token, "text": skill, "disabled": false, "toggle": false, "pressed": false, "hint": ""})
+	if benny_can_place:
+		var token = _add_command(owner, "benny_follower", "信徒")
+		_controls.append({"id": token, "text": "施加信徒", "disabled": false, "toggle": false, "pressed": false, "hint": ""})
 	if root == null or game._is_meiyong_targeting:
 		for p in game.players:
 			if _declaration_target_allowed(p): _add_command(owner, "target", p.seat_index)
@@ -268,7 +274,7 @@ func submit(seat: int, token: String) -> bool:
 			event.button_index = MOUSE_BUTTON_LEFT
 			game._on_player_panel_click(event, panel)
 			panel.free()
-		"philipp_skill", "tony_skill":
+		"philipp_skill", "tony_skill", "benny_follower":
 			game._on_detail_skill_clicked(command.value, game.players[seat])
 		"kneel":
 			game._on_kneel_skill_clicked(game.players[seat])
