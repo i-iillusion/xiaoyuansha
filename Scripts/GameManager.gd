@@ -11557,7 +11557,7 @@ func _try_benny_slander(record: DamageRecord) -> int:
 		return 0
 	# The private window currently supports the complete choices for these
 	# targets. Do not offer a narrowed mandatory menu for the rest of the roster.
-	if not _has_character_body(target) or target.general_name not in ["史蒂芬·彼特先斯", "大卫·法米尔", "克莉丝汀·艾", "里奥·普利威尔", "凯文·罗本", "彼得·伊茨·朗·欧弗·约尔·欧耳·麦·彼茨尼兹", "布鲁斯·萨维奇", "杰基·斯特朗", "吉姆·芒顿", "比尔·盖伊", "桑尼·斯派", "稻草人"]:
+	if not _has_character_body(target) or target.general_name not in ["史蒂芬·彼特先斯", "大卫·法米尔", "克莉丝汀·艾", "里奥·普利威尔", "凯文·罗本", "彼得·伊茨·朗·欧弗·约尔·欧耳·麦·彼茨尼兹", "布鲁斯·萨维奇", "杰基·斯特朗", "吉姆·芒顿", "比尔·盖伊", "桑尼·斯派", "麦克斯·欧尼斯特", "稻草人"]:
 		return 0
 	var revision = turn_manager.get_context_revision()
 	var generation = _dying_lifecycle_generation
@@ -11626,6 +11626,8 @@ func _benny_supported_skill_losses(target: Player) -> Array[String]:
 		candidates.assign(["神速", "Gay"])
 	elif target.general_name == "桑尼·斯派":
 		candidates.assign(["拍片", "间谍", "贪污"])
+	elif target.general_name == "麦克斯·欧尼斯特":
+		candidates.assign(["没用", "烂忠厚"])
 	return candidates.filter(func(skill_id): return not _benny_has_skill_loss(target, skill_id))
 
 func _commit_benny_slander_choice(source: Player, target: Player, lost_skill: String) -> bool:
@@ -13624,7 +13626,7 @@ func _on_lanzhonghou_skill_clicked(p: Player) -> void:
 	if p != _local_player() or not _is_human(p):
 		_update_debug("只能对自己使用【没用】")
 		return
-	if p.general_name != "麦克斯·欧尼斯特":
+	if p.general_name != "麦克斯·欧尼斯特" or _benny_has_skill_loss(p, "没用"):
 		return
 	if turn_manager.current_phase != TurnManager.Phase.PLAY:
 		_show_toast("【没用】只能在你的出牌阶段发动")
@@ -13713,6 +13715,7 @@ func _run_lanzhonghou_pending(a: Player, b: Player, owner: int) -> void:
 		return _lanzhonghou_execution_owner == owner and _lanzhonghou_execution_generation == owner \
 			and selection == _play_skill_selection_generation and turn_manager.same_effect_context(revision) \
 			and _can_use_play_skill(p) and p.general_name == "麦克斯·欧尼斯特" \
+			and (_lanzhonghou_used or not _benny_has_skill_loss(p, "没用")) \
 			and _has_character_body(a) and _has_character_body(b) and a != b and a.is_alive() and b.is_alive() \
 			and _equipment_swap_target_valid(p, a) and _equipment_swap_target_valid(p, b) \
 			and not _is_kneeling(a) and not _is_kneeling(b)
@@ -14172,6 +14175,7 @@ func _swap_equip_slot(pA: Player, slot_a: String, pB: Player, slot_b: String) ->
 
 # 回合开始阶段询问：是否发动 + 三选一 + 选择目标（由 _do_start 调用）
 func _maybe_meiyong(p: Player) -> int:
+	if _benny_has_skill_loss(p, "烂忠厚"): return 0
 	if _meiyong_execution_owner != -1: return CHOICE_INVALID
 	_meiyong_execution_generation += 1
 	var owner = _meiyong_execution_generation
@@ -14187,7 +14191,8 @@ func _maybe_meiyong_pending(p: Player, owner: int) -> int:
 			and _meiyong_execution_owner == owner and _meiyong_execution_generation == owner \
 			and turn_manager.same_effect_context(revision) and turn_manager.current_player_idx == p.seat_index \
 			and turn_manager.current_phase == TurnManager.Phase.START and not turn_manager.skip_full_turn
-	if not valid.call(): return CHOICE_INVALID
+	var available = func(): return valid.call() and not _benny_has_skill_loss(p, "烂忠厚")
+	if not available.call(): return CHOICE_INVALID
 	# AI策略暂不主动发动此技能；获得的出牌阶段仍正常决策。
 	if not _is_human(p) and not _meiyong_override.is_valid():
 		return 0
@@ -14199,19 +14204,20 @@ func _maybe_meiyong_pending(p: Player, owner: int) -> int:
 		activate = CHOICE_INVALID if typeof(reply) == TYPE_INT and reply == CHOICE_INVALID else (1 if reply else 0)
 	else:
 		_set_input_player(p)
-		activate = await _show_meiyong_activate_prompt(valid, remaining)
-	if activate == CHOICE_INVALID or not valid.call(): return CHOICE_INVALID
+		activate = await _show_meiyong_activate_prompt(available, remaining)
+	if activate == CHOICE_INVALID or not available.call(): return CHOICE_INVALID
 	if activate != 1: return 0
 	# 最终选定合法目标及阶段之前不摸牌、不跳过阶段。
-	var chosen = await _choose_meiyong_phase_target(p, valid, float(remaining[0]))
+	var chosen = await _choose_meiyong_phase_target(p, available, float(remaining[0]))
 	if typeof(chosen) == TYPE_INT:
 		return CHOICE_INVALID if chosen == CHOICE_INVALID else 0
-	if not valid.call(): return CHOICE_INVALID
+	if not available.call(): return CHOICE_INVALID
 	var chosen_target: Player = chosen.target
 	var chosen_option: int = chosen.option
 	if not _meiyong_target_valid(p, chosen_target, chosen_option): return CHOICE_INVALID
 	var ei_lzh = await _check_christine_ei(p, "烂忠厚")
 	if ei_lzh != 0: return CHOICE_INVALID if ei_lzh == CHOICE_INVALID else 0
+	if not available.call(): return CHOICE_INVALID
 	var batch = _draw_blank_cards(p, 1)
 	if await _resolve_corruption_batch(batch) == CHOICE_INVALID or not valid.call(): return CHOICE_INVALID
 	match chosen_option:

@@ -85,6 +85,7 @@ func run():
 	await check_mountain_skill_losses()
 	await check_bill_skill_losses(fixture)
 	await check_sunny_spy_skill_losses(fixture)
+	await check_max_skill_losses(fixture)
 	print("RESULT: %d asserts, %d failures" % [checks, failures])
 	quit(int(failures > 0))
 
@@ -860,4 +861,38 @@ func check_sunny_spy_skill_losses(fixture):
 		var batch = game._draw_blank_cards(drawer, 2)
 		check(await game._resolve_corruption_batch(batch) == 0 and offers[0] == (0 if lost == "贪污" else 1)
 			and drawer.hand_size() == 2, "BN-Q5 only Corruption loss suppresses the extra draw prompt: " + lost)
+		await fixture.dispose(self, game)
+
+func check_max_skill_losses(fixture):
+	for lost in ["没用", "烂忠厚"]:
+		var game: GameManager = fixture.fixture(self)
+		var max_player: Player = game.players[0]
+		var first: Player = game.players[1]
+		var second: Player = game.players[2]
+		max_player.general_name = "麦克斯·欧尼斯特"
+		max_player.hand.assign([null, null])
+		var weapon = CardBase.create(CardData.CardSubType.LIANNU)
+		first.equip_card_to_slot("weapon", weapon)
+		var zones = ["weapon", "done"]
+		game._lanzhonghou_zone_override = func(): return zones.pop_front()
+		check(game._benny_supported_skill_losses(max_player) == ["没用", "烂忠厚"]
+			and game._apply_benny_skill_loss(max_player, lost), "BN-Q5 Max may lose either skill: " + lost)
+		if lost == "没用":
+			game._on_lanzhonghou_skill_clicked(max_player)
+			check(not game._is_lanzhonghou_targeting, "BN-Q5 temporarily lost exchange cannot open its target picker")
+		await game._run_lanzhonghou(first, second)
+		var exchanged = lost != "没用"
+		check(second.get_equipment_card("weapon") == (weapon if exchanged else null)
+			and max_player.hand_size() == (1 if exchanged else 2), "BN-Q5 only exchange loss prevents equipment movement")
+		var before = max_player.hand_size()
+		game.turn_manager.current_phase = TurnManager.Phase.START
+		var offers = [0]
+		game._meiyong_override = func(): offers[0] += 1; return true
+		game._meiyong_option_override = func(): return 1
+		game._meiyong_target_override = func(): return first
+		var donated = lost != "烂忠厚"
+		check(await game._maybe_meiyong(max_player) == (1 if donated else 0)
+			and offers[0] == (1 if donated else 0)
+			and first.hand_size() == (2 if donated else 0) and max_player.hand_size() == before + (1 if donated else 0),
+			"BN-Q5 only gift loss prevents the start prompt and draw")
 		await fixture.dispose(self, game)
