@@ -33,13 +33,15 @@ static func valid(rows: Variant, count: int, viewer: int) -> bool:
 	var dragon_owners: Array = []
 	var mountains := 0
 	for row in rows:
-		if typeof(row) != TYPE_DICTIONARY or not row.has_all(FIELDS) or not row.keys().all(func(key): return key in FIELDS or key in ["good_deed_marks", "basketball_marks", "playing_basketball"]): return false
+		if typeof(row) != TYPE_DICTIONARY or not row.has_all(FIELDS) or not row.keys().all(func(key): return key in FIELDS or key in ["good_deed_marks", "basketball_marks", "playing_basketball", "benny_follower_owner"]): return false
 		if row.has("good_deed_marks") and (typeof(row.good_deed_marks) != TYPE_INT or row.good_deed_marks <= 0): return false
 		if row.has("basketball_marks") and (typeof(row.basketball_marks) != TYPE_INT or row.basketball_marks <= 0): return false
 		if row.has("playing_basketball") and (typeof(row.playing_basketball) != TYPE_BOOL or not row.playing_basketball): return false
 		if typeof(row.id) != TYPE_STRING or not row.id.begins_with("unit:") or ids.has(row.id): return false
 		ids.append(row.id)
 		if typeof(row.kind) != TYPE_INT or row.kind not in [UnitRegistry.Kind.FIRE_DRAGON, UnitRegistry.Kind.MOUNTAIN]: return false
+		if row.has("benny_follower_owner") and (row.kind != UnitRegistry.Kind.FIRE_DRAGON \
+				or typeof(row.benny_follower_owner) != TYPE_INT or row.benny_follower_owner < 0 or row.benny_follower_owner >= count): return false
 		if row.name != NAMES[row.kind] or typeof(row.summoner) != TYPE_INT or row.summoner < 0 or row.summoner >= count: return false
 		if typeof(row.controller) != TYPE_INT or row.controller != (row.summoner if row.kind == UnitRegistry.Kind.FIRE_DRAGON else -1): return false
 		if row.kind == UnitRegistry.Kind.FIRE_DRAGON:

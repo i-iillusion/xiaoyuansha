@@ -233,7 +233,7 @@ func snapshot(seat: int, after_log: int = 0) -> Dictionary:
 	state["space"] = game.spatial_players().map(func(player): return player.seat_index)
 	state["terrain_space"] = game.terrain_markers()
 	state["round"] = game.turn_manager.rounds.round_id if game.turn_manager.rounds != null else 0
-	state["units"] = UnitObservation.capture(game.unit_registry, p)
+	state["units"] = game.observed_units(p)
 	state["targets"] = {}
 	state["kneel"] = ""
 	state["gang"] = ""
@@ -256,6 +256,8 @@ func snapshot(seat: int, after_log: int = 0) -> Dictionary:
 		row["eggs"] = subject.fire_dragon_eggs
 		row["empty_fields"] = subject.farm_empty_fields
 		row["good_fields"] = subject.farm_good_fields
+		var follower_owner = game.benny_follower_owner_seat(subject)
+		if follower_owner >= 0: row["benny_follower_owner"] = follower_owner
 	return state
 
 func submit(seat: int, token: String) -> bool:

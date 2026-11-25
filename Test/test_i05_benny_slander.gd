@@ -231,9 +231,18 @@ func check_follower_placement(fixture):
 		and bridge.submit(0, controls.token(bridge, 0, "对火龙施加【信徒】"))
 		and benny.hand_size() == 0 and game._benny_followers.get(dragon) == benny,
 		"BN-Q8 a revealed dragon can actually receive the status through the LAN choice")
+	var benny_view = bridge.snapshot(0)
+	var other_view = bridge.snapshot(1)
+	check(benny_view.players[1].benny_follower_owner == 0 and other_view.players[1].benny_follower_owner == 0,
+		"I05m-5c public player follower markers identify the owning seat")
+	check(benny_view.units[0].benny_follower_owner == 0 and not other_view.units[0].has("benny_follower_owner")
+		and UnitObservation.valid(benny_view.units, game.players.size(), 0),
+		"I05m-5c follower status on a dragon is visible only where its stealth allows")
 	await game._do_sage_save(target)
 	check(not game._benny_followers.has(target) and game._benny_followers.has(dragon),
 		"BN-Q10 Sage clears only the restored player's incoming follower marker")
+	check(not bridge.snapshot(0).players[1].has("benny_follower_owner"),
+		"I05m-5c removing a marker removes it from the next observation")
 	benny.hp = 0
 	await game._resolve_dying(benny, null, "follower_owner_death")
 	check(benny.is_dead() and game._benny_followers.is_empty(), "BN-Q10 final death removes the owner's followers")

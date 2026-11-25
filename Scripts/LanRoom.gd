@@ -210,6 +210,7 @@ func _state_changed(state: Dictionary) -> void:
 		if player.get("philipp_sealed", false): text += "\n九莲宝灯封锁"
 		if player.has("han"): text += "\n番：%d（待到账%d）" % [player.han, player.han_pending]
 		if int(player.get("good_deed_marks", 0)) > 0: text += "\n好事：%d" % player.good_deed_marks
+		if player.has("benny_follower_owner"): text += "\n信徒（%d号施加）" % (int(player.benny_follower_owner) + 1)
 		if int(player.get("basketball_marks", 0)) > 0: text += "\n篮球：%d" % player.basketball_marks
 		if player.has("jack_prestige"): text += "\n威望：%d" % player.jack_prestige
 		if player.get("playing_basketball", false): text += "\n打球中"
@@ -249,6 +250,7 @@ func _state_changed(state: Dictionary) -> void:
 			if unit.chained: text += "\n横置"
 			if unit.wine > 0: text += "\n酒：%d" % unit.wine
 			if int(unit.get("good_deed_marks", 0)) > 0: text += "\n好事：%d" % unit.good_deed_marks
+			if unit.has("benny_follower_owner"): text += "\n信徒（%d号施加）" % (int(unit.benny_follower_owner) + 1)
 			if int(unit.get("basketball_marks", 0)) > 0: text += "\n篮球：%d" % unit.basketball_marks
 			if unit.get("playing_basketball", false): text += "\n打球中"
 			if unit.gender == "none": text += "\n无性别"

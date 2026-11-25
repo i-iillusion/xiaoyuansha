@@ -26,7 +26,7 @@ func refresh(game: GameManager):
 	if game.lan_enabled:
 		visible=false
 		return
-	var rows = UnitObservation.capture(game.unit_registry, game._local_player())
+	var rows = game.observed_units(game._local_player())
 	visible = not rows.is_empty() and not game.lan_enabled
 	if not visible: return
 	var originals: Array = []
@@ -50,6 +50,7 @@ func refresh(game: GameManager):
 		if row.wine > 0: text += " 酒：%d" % row.wine
 		if int(row.get("basketball_marks", 0)) > 0: text += " 篮球：%d" % row.basketball_marks
 		if row.get("playing_basketball", false): text += " 打球中"
+		if row.has("benny_follower_owner"): text += " 信徒（%d号施加）" % (int(row.benny_follower_owner) + 1)
 		if row.kind != UnitRegistry.Kind.FIRE_DRAGON and not (game._selecting_strike_targets() and game._get_strike_targets(game._play_actor()).has(body)):
 			var label = _row(false)
 			label.text = text

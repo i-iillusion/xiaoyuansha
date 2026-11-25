@@ -997,6 +997,10 @@ func _update_player_panel(panel: Control, player: Player):
 	panel.tooltip_text = name_label.text
 	hp_label.text = "❤ %d/%d" % [player.hp, player.max_hp]
 	hand_label.text = "手牌：%d 张" % player.hand_size()
+	var follower_owner = benny_follower_owner_seat(player)
+	if follower_owner >= 0:
+		hand_label.text += " · 信徒"
+		panel.tooltip_text += "\n%d号施加的信徒" % (follower_owner + 1)
 	# 本人始终知道自己的身份；他人只显示已公开身份。
 	var viewer: Player = _local_player() if not players.is_empty() else null
 	var visible_identity := PlayerObservation.visible_identity(player, viewer)
@@ -11928,6 +11932,21 @@ func _clear_benny_followers_for_death(body: Player) -> void:
 	_benny_followers.erase(body)
 	for follower in _benny_followers.keys():
 		if _benny_followers[follower] == body: _benny_followers.erase(follower)
+
+func benny_follower_owner_seat(body: Player) -> int:
+	var owner = _benny_followers.get(body)
+	return owner.seat_index if is_instance_valid(owner) and players.has(owner) else -1
+
+func observed_units(viewer: Player) -> Array:
+	var rows = UnitObservation.capture(unit_registry, viewer)
+	if _benny_followers.is_empty(): return rows
+	for row in rows:
+		if row.kind != UnitRegistry.Kind.FIRE_DRAGON: continue
+		var unit: Player = unit_registry.entry(row.id).get("body")
+		var owner = benny_follower_owner_seat(unit)
+		if owner >= 0 and (row.controller == viewer.seat_index or _can_target_body(viewer, unit)):
+			row["benny_follower_owner"] = owner
+	return rows
 
 func _benny_dodge_order_target(source: Player) -> Player:
 	if _game_over or _benny_followers.is_empty() or _choice_prompt_stack.is_empty() \
