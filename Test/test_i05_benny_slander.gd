@@ -750,7 +750,8 @@ func check_follower_spy_order(mode: String):
 	game.lan_enabled = true
 	var benny: Player = game.players[0]
 	var follower: Player = game.players[1]
-	var active: Player = game.players[3]
+	var active: Player = follower
+	var other: Player = game.players[3]
 	benny.general_name = "本尼·康绸尔"
 	benny.benny_follower_enabled = true
 	follower.general_name = "桑尼·斯派"
@@ -769,9 +770,24 @@ func check_follower_spy_order(mode: String):
 	root.add_child(bridge)
 	bridge.game = game
 	var controls = load("res://Test/i05_sally_smoking_action_cases.gd").new()
+	for owner in [benny, other]:
+		game.turn_manager.current_player_idx = owner.seat_index
+		game.turn_manager.play_actor_idx = owner.seat_index
+		game._set_input_player(owner)
+		check(bridge.snapshot(0).benny_strike.is_empty(),
+			"BN-Q8 Spy cannot be ordered during a different player's PLAY: " + mode)
+	game.turn_manager.current_phase = TurnManager.Phase.START
+	var grant = game.turn_manager.begin_standalone_play(follower.seat_index)
+	game._set_input_player(follower)
+	check(not grant.is_empty() and bridge.snapshot(0).benny_strike.is_empty(),
+		"BN-Q8 a granted PLAY outside the follower's own turn does not authorize Spy: " + mode)
+	game.turn_manager.cancel_standalone_play(grant)
+	game.turn_manager.current_player_idx = active.seat_index
+	game.turn_manager.play_actor_idx = active.seat_index
+	game.turn_manager.current_phase = TurnManager.Phase.PLAY
 	var token: String = bridge.snapshot(0).benny_strike
-	check(not game._spy_eligible(follower) and not token.is_empty() and bridge.submit(0, token),
-		"BN-Q8 Benny opens Spy during someone else's PLAY: " + mode)
+	check(game._spy_eligible(follower) and not token.is_empty() and bridge.submit(0, token),
+		"BN-Q8 Benny can order Spy during Sunny's own PLAY: " + mode)
 	var order = controls.token(bridge, 0, "令%s发动【间谍】" % follower.player_name)
 	check(not order.is_empty() and bridge.submit(0, order) and bridge.input_owner() == 1
 		and game._play_actor() == active and not game._benny_followers.has(follower),
@@ -786,7 +802,7 @@ func check_follower_spy_order(mode: String):
 	else:
 		first = 3
 		second = 2 if mode == "manual" else 1
-		var first_pick = controls.token(bridge, 1, active.player_name)
+		var first_pick = controls.token(bridge, 1, other.player_name)
 		game._process(4.0)
 		check(not first_pick.is_empty() and not bridge.submit(0, first_pick) and bridge.submit(1, first_pick)
 			and not follower.spy_used and game._step_remaining == GameManager.STEP_SECONDS - 4.0,

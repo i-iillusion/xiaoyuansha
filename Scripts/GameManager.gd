@@ -11831,7 +11831,7 @@ func _benny_strike_orders(source: Player) -> Array[Dictionary]:
 			continue
 		var actor_key = ActorIdentity.key_for(players, unit_registry, body)
 		if actor_key == null: continue
-		if _spy_available(body) and players.filter(func(target): return _spy_target_valid(body,target)).size() >= 2:
+		if _benny_spy_order_available(body) and players.filter(func(target): return _spy_target_valid(body,target)).size() >= 2:
 			options.append({"body": body, "skill": "间谍"})
 		var snatch = CardData.CardSubType.SNATCH
 		if turn_manager.can_use("steal", -1, actor_key) and HandPayment.has_card(body, snatch):
@@ -11891,10 +11891,13 @@ func _perform_benny_strike_order(source: Player) -> void:
 	_start_play_countdown(remaining)
 	_sync_all_ui()
 
+func _benny_spy_order_available(body: Player) -> bool:
+	return _spy_eligible(body) and _phase_actor(turn_manager.current_player_idx) == body
+
 func _resolve_benny_spy(body: Player, same_play: Callable) -> void:
 	var reset = body.general_reset_revision
 	var current = func():
-		return same_play.call() and _spy_available(body) and body.general_reset_revision == reset
+		return same_play.call() and _benny_spy_order_available(body) and body.general_reset_revision == reset
 	var candidates = players.filter(func(target): return _spy_target_valid(body, target))
 	if not current.call() or candidates.size() < 2: return
 	var recipients: Array[Player] = []
