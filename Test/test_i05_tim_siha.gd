@@ -64,6 +64,7 @@ func run():
 	await load("res://Test/i05_tim_public_opening_cases.gd").new().run(self)
 	await check_breath_scope_and_ei_order()
 	await check_paid_follower_and_woman_breath()
+	await check_paid_skill_after_breath_dying()
 	await check_woman_borrowed_sword_order()
 	await check_breath_paixiong_interaction()
 	await check_breath_win_cards()
@@ -178,6 +179,63 @@ func check_paid_follower_and_woman_breath():
 					"I05n-Q1/Q3 %s fee precedes Breath, the effect waits and an original target cannot start Breath" % label)
 				check(target_affected and tim_affected and tim.hp == 4 and tim.hand_size() == 0,
 					"I05n-Q3 %s legal Tim receives the effect without loss of HP or another fee" % label)
+			await dispose_game(game)
+
+func check_paid_skill_after_breath_dying():
+	for skill in ["信徒", "女人"]:
+		for rescued in [false, true]:
+			var game: GameManager = tim_fixture(self)
+			game.lan_enabled = false
+			var tim: Player = game.players[1]
+			var actor: Player = game.players[2]
+			var target: Player = game.players[3]
+			var helper: Player = game.players[4]
+			var follower_skill = skill == "信徒"
+			actor.general_name = "本尼·康绸尔" if follower_skill else "萨利·赛克斯"
+			actor.benny_follower_enabled = follower_skill
+			actor.sally_woman_enabled = not follower_skill
+			actor.sally_lieqi_enabled = not follower_skill
+			actor.sally_first_taken = not follower_skill
+			actor.gender = "male" if follower_skill else "female"
+			actor.hp = 1
+			var fee = CardBase.create(CardData.CardSubType.PEACH)
+			var rescue = CardBase.create(CardData.CardSubType.PEACH)
+			actor.determined_cards.append(fee)
+			helper.determined_cards.append(rescue)
+			if follower_skill:
+				game._benny_followers[helper] = actor
+			game.turn_manager.current_player_idx = actor.seat_index
+			game.turn_manager.play_actor_idx = actor.seat_index
+			var breathing: Array[bool] = []
+			game._tim_breath_ask_override = func(_tim, _actor, skill_id, _valid):
+				if skill_id != skill: return false
+				breathing.append(game.deck._discard.count(fee) == 1)
+				return true
+			game._rps_override = func(p): return GameManager.RPS_ROCK if p == tim else GameManager.RPS_SCISSORS
+			var rescue_choices: Array[bool] = []
+			game._rescue_choice_override = func(rescuer, dying, options):
+				if rescuer != helper: return -1
+				rescue_choices.append(dying == actor and options.has(CardData.CardSubType.PEACH))
+				return CardData.CardSubType.PEACH if rescued else -1
+			var result: int
+			if follower_skill:
+				result = await game._perform_benny_follower(actor, target)
+			else:
+				result = await game._perform_sally_woman(actor, target)
+			var label = "%s, Peach %s" % [skill, "played" if rescued else "declined"]
+			check(breathing == [true] and rescue_choices == [true] and game.deck._discard.count(fee) == 1
+				and game.deck._discard.count(rescue) == int(rescued),
+				"I05n-Q8 %s pays once and enters an actual rescue window" % label)
+			check(actor.is_dead() == (not rescued) and not game._game_over and game._dying_contexts.is_empty()
+				and (not rescued or (result == 1 and actor.hp == 1)),
+				"I05n-Q8 %s resolves survival or final death while the game continues" % label)
+			if follower_skill:
+				check(game._benny_followers.has(target) == rescued and game._benny_followers.has(helper) == rescued
+					and (not rescued or (game._benny_followers[target] == actor and game._benny_followers[helper] == actor)),
+					"I05n-Q8 %s only a surviving Benny leaves his follower markers" % label)
+			else:
+				check(target.gender == ("female" if rescued else "male") and game._sally_woman_pending.is_empty(),
+					"I05n-Q8 %s only a surviving Sally changes the target's gender" % label)
 			await dispose_game(game)
 
 func check_woman_borrowed_sword_order():
