@@ -42,6 +42,7 @@ const BENNY_SKILL_LOSS_TARGETS = {
 	"托尼·巴斯基得博": ["篮球", "篮球比赛"],
 	"菲利普·霓虹": ["日式英语", "下番", "九莲宝灯"],
 	"安普提·斯丢皮得": ["苕", "是~啊~"],
+	"桑尼·泰姆": ["相位俯冲"],
 }
 var _benny_skill_losses: Dictionary = {}
 var _benny_followers: Dictionary[Player, Player] = {}

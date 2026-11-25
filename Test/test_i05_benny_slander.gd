@@ -95,6 +95,7 @@ func run():
 	await check_tony_match_dependency(fixture)
 	await check_philipp_han_skill_loss(fixture)
 	await check_native_sao_skill_loss(fixture)
+	await check_phase_dive_skill_loss(fixture)
 	print("RESULT: %d asserts, %d failures" % [checks, failures])
 	quit(int(failures > 0))
 
@@ -819,6 +820,57 @@ func check_native_sao_skill_loss(fixture):
 	bridge.game = null
 	bridge.queue_free()
 	await fixture.dispose(self, game)
+
+func check_phase_dive_skill_loss(fixture):
+	var game: GameManager = fixture.fixture(self)
+	var sunny: Player = game.players[0]
+	var benny: Player = game.players[1]
+	var opponent: Player = game.players[2]
+	sunny.general_name = "桑尼·泰姆"
+	sunny.sunny_time_phase_dive_enabled = true
+	benny.general_name = "本尼·康绸尔"
+	benny.benny_slander_enabled = true
+	game.turn_manager.current_player_idx = benny.seat_index
+	await game._deal_damage_result(benny, sunny, 1, PHYSICAL)
+	check(sunny.hp == 2 and benny.benny_damage_count(sunny) == 1,
+		"BN-Q5 Benny prepares one committed hit on Sunny")
+	game.turn_manager.current_player_idx = sunny.seat_index
+	game.turn_manager.current_phase = TurnManager.Phase.START
+	game._sunny_time_phase_dive_override = func(_p, _valid): return 2
+	var current = func(): return true
+	await game._run_sunny_time_phase_dive(sunny, current)
+	check(sunny.active_phase_dive_mode(game.turn_manager.turn_id) == 2
+		and game._benny_supported_skill_losses(sunny) == ["相位俯冲"],
+		"BN-Q5 only the non-locked Phase Dive may be temporarily lost")
+	game.turn_manager.current_phase = TurnManager.Phase.PLAY
+	sunny.hand.assign([null, null])
+	benny.hand.assign([null])
+	benny.equip_card_to_slot("weapon", CardBase.create(CardData.CardSubType.LIANNU))
+	game._borrowed_second_target_override = func(options): return options.find(sunny)
+	game._borrowed_strike_override = func(_p, _t, _options): return CardData.CardSubType.STRIKE
+	var bridge = LanGameBridge.new()
+	root.add_child(bridge)
+	bridge.game = game
+	var controls = load("res://Test/i05_sally_smoking_action_cases.gd").new()
+	var completed: Array = []
+	run_sunny_borrowed_sword(game, benny, completed)
+	check(sunny.hp == 1 and benny.benny_damage_count(sunny) == 2 and bridge.input_owner() == benny.seat_index,
+		"BN-Q5 Sunny can borrow a weapon against himself and Benny owns the second hit")
+	check(bridge.submit(1, controls.token(bridge, 1, "发动"))
+		and bridge.submit(0, controls.token(bridge, 0, "暂失【相位俯冲】")) and completed.size() == 1
+		and game._benny_has_skill_loss(sunny, "相位俯冲") and game._play_actor() == sunny,
+		"BN-Q5 the in-turn hit offers real slander and returns control to Sunny")
+	var before = opponent.hp
+	await game.execute_card_on_target(opponent, CardData.CardSubType.DUEL)
+	check(opponent.hp == before - 1 and sunny.hand_size() == 0,
+		"BN-Q5 the next paid Duel deals only one point after losing the selected boost")
+	bridge.game = null
+	bridge.queue_free()
+	await fixture.dispose(self, game)
+
+func run_sunny_borrowed_sword(game: GameManager, first: Player, completed: Array) -> void:
+	await game.execute_card_on_target(first, CardData.CardSubType.BORROWED_SWORD)
+	completed.append(true)
 
 func check_follower_spy_order(mode: String):
 	var fixture = load("res://Test/h02_integration_cases.gd").new()
