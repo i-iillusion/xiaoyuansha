@@ -84,6 +84,7 @@ func run():
 	await check_campus_loss(fixture)
 	await check_mountain_skill_losses()
 	await check_bill_skill_losses(fixture)
+	await check_sunny_spy_skill_losses(fixture)
 	print("RESULT: %d asserts, %d failures" % [checks, failures])
 	quit(int(failures > 0))
 
@@ -807,3 +808,40 @@ func check_follower_spy_order(mode: String):
 	game._game_over = true
 	game.queue_free()
 	await process_frame
+
+func check_sunny_spy_skill_losses(fixture):
+	for lost in ["拍片", "间谍", "贪污"]:
+		var game: GameManager = fixture.fixture(self)
+		var sunny: Player = game.players[0]
+		var first: Player = game.players[1]
+		var second: Player = game.players[2]
+		var drawer: Player = game.players[3]
+		sunny.general_name = "桑尼·斯派"
+		game.game_mode = GameModes.CLASSIC
+		sunny.identity = "主公"
+		first.identity = "反贼"
+		second.identity = "忠臣"
+		drawer.identity = "内奸"
+		game.players[4].identity = "反贼"
+		sunny.hand.assign([null])
+		first.hp = 3
+		second.hp = 3
+		var picked: Array[Player] = [first, second]
+		check(game._benny_supported_skill_losses(sunny) == ["拍片", "间谍", "贪污"]
+			and game._apply_benny_skill_loss(sunny, lost), "BN-Q5 Sunny can select one of three skills: " + lost)
+		var filming = await game._execute_paipian(sunny, picked)
+		check(filming == (0 if lost == "拍片" else 1)
+			and sunny.hand_size() == (1 if lost == "拍片" else 0)
+			and first.hp == (3 if lost == "拍片" else 4) and second.hp == first.hp,
+			"BN-Q5 only Filming loss suppresses payment and healing: " + lost)
+		check(game._execute_spy(sunny, picked) == (0 if lost == "间谍" else 1)
+			and sunny.spy_used == (lost != "间谍") and first.identity == ("反贼" if lost == "间谍" else "忠臣"),
+			"BN-Q5 only Spy loss suppresses identity exchange: " + lost)
+		var offers = [0]
+		game._corruption_choice_override = func(_actor,_batch,_stage,_valid):
+			offers[0] += 1
+			return -1
+		var batch = game._draw_blank_cards(drawer, 2)
+		check(await game._resolve_corruption_batch(batch) == 0 and offers[0] == (0 if lost == "贪污" else 1)
+			and drawer.hand_size() == 2, "BN-Q5 only Corruption loss suppresses the extra draw prompt: " + lost)
+		await fixture.dispose(self, game)

@@ -2657,7 +2657,7 @@ func _resolve_corruption_batch(batch: ExtraDrawBatch) -> int:
 	batch.reaction_started=true
 	var actor: Player
 	for p in players:
-		if p.has_general_skill("桑尼·斯派") and p.is_alive() and not _is_kneeling(p) and _corruption_target_allowed(p,batch):
+		if p.has_general_skill("桑尼·斯派") and p.is_alive() and not _is_kneeling(p) and not _benny_has_skill_loss(p, "贪污") and _corruption_target_allowed(p,batch):
 			actor=p
 			break # Non-placeholder generals cannot be duplicated.
 	if actor==null: return 0
@@ -2669,7 +2669,8 @@ func _resolve_corruption_batch(batch: ExtraDrawBatch) -> int:
 	var valid=func(): return _corruption_rules_enabled and not _game_over and generation==_dying_lifecycle_generation \
 		and turn_manager.same_effect_context(revision) and registry==unit_registry.generation() and space==terrain_markers() \
 		and actor.has_general_skill("桑尼·斯派") and actor.awakening_revision==general_revision and actor.is_alive() \
-		and not _is_kneeling(actor) and _corruption_target_allowed(actor,batch) and batch.valid()
+		and not _is_kneeling(actor) and not _benny_has_skill_loss(actor, "贪污") \
+		and _corruption_target_allowed(actor,batch) and batch.valid()
 	var input_before=_input_seat
 	var result=await _run_corruption_batch(actor,batch,valid)
 	if generation==_dying_lifecycle_generation and revision==turn_manager.get_context_revision(): _input_seat=input_before
@@ -11556,7 +11557,7 @@ func _try_benny_slander(record: DamageRecord) -> int:
 		return 0
 	# The private window currently supports the complete choices for these
 	# targets. Do not offer a narrowed mandatory menu for the rest of the roster.
-	if not _has_character_body(target) or target.general_name not in ["史蒂芬·彼特先斯", "大卫·法米尔", "克莉丝汀·艾", "里奥·普利威尔", "凯文·罗本", "彼得·伊茨·朗·欧弗·约尔·欧耳·麦·彼茨尼兹", "布鲁斯·萨维奇", "杰基·斯特朗", "吉姆·芒顿", "比尔·盖伊", "稻草人"]:
+	if not _has_character_body(target) or target.general_name not in ["史蒂芬·彼特先斯", "大卫·法米尔", "克莉丝汀·艾", "里奥·普利威尔", "凯文·罗本", "彼得·伊茨·朗·欧弗·约尔·欧耳·麦·彼茨尼兹", "布鲁斯·萨维奇", "杰基·斯特朗", "吉姆·芒顿", "比尔·盖伊", "桑尼·斯派", "稻草人"]:
 		return 0
 	var revision = turn_manager.get_context_revision()
 	var generation = _dying_lifecycle_generation
@@ -11623,6 +11624,8 @@ func _benny_supported_skill_losses(target: Player) -> Array[String]:
 		candidates.assign(["护山", "移山", "聚山"])
 	elif target.general_name == "比尔·盖伊":
 		candidates.assign(["神速", "Gay"])
+	elif target.general_name == "桑尼·斯派":
+		candidates.assign(["拍片", "间谍", "贪污"])
 	return candidates.filter(func(skill_id): return not _benny_has_skill_loss(target, skill_id))
 
 func _commit_benny_slander_choice(source: Player, target: Player, lost_skill: String) -> bool:
@@ -13192,14 +13195,16 @@ func _exit_paipian_mode():
 
 func _paipian_selection_current() -> bool:
 	if _play_skill_target_is_current() and _paipian_rules_enabled and _paipian_selection_actor == _local_player() \
-			and _local_player().general_name == "桑尼·斯派" and _local_player().awakening_revision == _paipian_selection_general:
+			and _local_player().general_name == "桑尼·斯派" and not _benny_has_skill_loss(_local_player(), "拍片") \
+			and _local_player().awakening_revision == _paipian_selection_general:
 		return true
 	_exit_paipian_mode()
 	return false
 
 func _on_paipian_skill_clicked(p: Player):
 	if not _paipian_rules_enabled or not _can_use_play_skill(p) or p.general_name != "桑尼·斯派" \
-			or p != _local_player() or not _is_human(p) or p.hand_size() < 1 or _play_skill_execution_busy(): return
+			or p != _local_player() or not _is_human(p) or p.hand_size() < 1 or _play_skill_execution_busy() \
+			or _benny_has_skill_loss(p, "拍片"): return
 	if _character_targets(p).filter(func(target): return _paipian_target_valid(p, target)).size() < 2: return
 	for child in _detail_popup_root.get_children(): child.queue_free()
 	_detail_popup_root.visible = false
@@ -13255,6 +13260,7 @@ func _execute_paipian(p: Player, targets: Array[Player]) -> int:
 	var valid = func(): return _paipian_rules_enabled and is_same(_paipian_pending,lease) \
 		and not _game_over and generation == _dying_lifecycle_generation and revision == turn_manager.get_context_revision() \
 		and _can_use_play_skill(p) and p.general_name == "桑尼·斯派" and general == p.awakening_revision \
+		and not _benny_has_skill_loss(p, "拍片") \
 		and registry_generation == unit_registry.generation() and space == terrain_markers() \
 		and audience.all(func(target): return _paipian_target_valid(p,target))
 	var paid = await _select_hand_discard_result(p,1,false,valid)
