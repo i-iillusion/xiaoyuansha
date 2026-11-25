@@ -72,6 +72,7 @@ func run():
 	await check_follower_strike_order(fixture)
 	await check_follower_snatch_order(fixture, false)
 	await check_follower_snatch_order(fixture, true)
+	await check_follower_duel_order(fixture)
 	for mode in ["manual", "partial_timeout", "both_timeout"]:
 		await check_follower_spy_order(mode)
 	for mode in ["partial_timeout", "region_timeout", "two_pairs_timeout"]:
@@ -525,6 +526,47 @@ func check_facedown_expiration(fixture):
 	turns.skip_full_turn = false
 	await game._do_start(anchor.seat_index)
 	check(game._skill_active_for_turn(stephen, "装逼"), "BN-Q6 D's following normal START restores Showing Off")
+	await fixture.dispose(self, game)
+
+func check_follower_duel_order(fixture):
+	var game: GameManager = fixture.fixture(self, 3)
+	var benny: Player = game.players[0]
+	var follower: Player = game.players[1]
+	var target: Player = game.players[2]
+	var other: Player = game.players[3]
+	var duel = CardBase.create(CardData.CardSubType.DUEL)
+	benny.general_name = "本尼·康绸尔"
+	benny.benny_follower_enabled = true
+	follower.determined_cards.append(duel)
+	game._benny_followers[follower] = benny
+	var is_duel = func(order): return order.get("sub", -1) == CardData.CardSubType.DUEL
+	check(not game._benny_strike_orders(benny).any(is_duel), "BN-Q8 another player's PLAY cannot authorize commanded Duel")
+	game.turn_manager.current_player_idx = follower.seat_index
+	game.turn_manager.play_actor_idx = follower.seat_index
+	game._set_input_player(follower)
+	game._restore_play_skill_buttons()
+	game._start_play_countdown(17.0)
+	game.turn_manager.use_card("duel", follower.seat_index)
+	var bridge = LanGameBridge.new()
+	root.add_child(bridge)
+	bridge.game = game
+	var controls = load("res://Test/i05_sally_smoking_action_cases.gd").new()
+	var token: String = bridge.snapshot(0).benny_strike
+	check(not bridge.submit(3, token) and bridge.submit(0, token), "BN-Q8 Benny can order during the follower's own PLAY")
+	var order = controls.token(bridge, 0, "令%s对%s使用【决斗】" % [follower.player_name, target.player_name])
+	check(bridge.submit(0, order) and target.hp == 4 and follower.hand_size() == 0
+		and game.deck._discard.count(duel) == 1 and not game._benny_followers.has(follower),
+		"BN-Q8 commanded Duel pays the follower's concrete card and deals normal damage")
+	check(game.turn_manager._get_turn_count("duel", follower.seat_index) == 2
+		and game.turn_manager._get_turn_count("duel", benny.seat_index) == 0
+		and game.turn_manager._get_turn_count("duel", other.seat_index) == 0
+		and bridge.input_owner() == follower.seat_index and game._step_remaining == 17.0,
+		"BN-Q8 commanded Duel uses the follower's normal quota and restores their timer")
+	follower.hand.append(null)
+	game._benny_followers[follower] = benny
+	check(not game._benny_strike_orders(benny).any(is_duel), "BN-Q8 exhausted normal Duel quota blocks the order")
+	bridge.game = null
+	bridge.queue_free()
 	await fixture.dispose(self, game)
 
 func check_follower_snatch_order(fixture, timeout: bool):

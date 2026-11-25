@@ -12026,6 +12026,10 @@ func _benny_strike_orders(source: Player) -> Array[Dictionary]:
 		if turn_manager.can_use("steal", -1, actor_key) and HandPayment.has_card(body, snatch):
 			for target in get_trick_targets(body, snatch):
 				options.append({"body": body, "target": target, "sub": snatch})
+		var duel = CardData.CardSubType.DUEL
+		if _can_use_play_skill(body) and turn_manager.can_use("duel", -1, actor_key) and HandPayment.has_card(body, duel):
+			for target in get_trick_targets(body, duel):
+				options.append({"body": body, "target": target, "sub": duel})
 		if not turn_manager.has_ordinary_strike_available(body.strike_limit(), actor_key): continue
 		var targets = _get_strike_targets(body)
 		for sub in [CardData.CardSubType.STRIKE, CardData.CardSubType.FIRE_STRIKE, CardData.CardSubType.THUNDER_STRIKE]:
@@ -12088,8 +12092,8 @@ func _perform_benny_strike_order(source: Player, solo_ai_turn: bool = false) -> 
 					await _resolve_benny_spy(chosen.body, same_play)
 				elif chosen.get("skill", "") == "没用":
 					await _resolve_benny_swap(chosen.body, same_play)
-				elif chosen.sub == CardData.CardSubType.SNATCH:
-					await _resolve_benny_snatch(chosen.body, chosen.target, same_play, revision)
+				elif chosen.sub in [CardData.CardSubType.SNATCH, CardData.CardSubType.DUEL]:
+					await _resolve_benny_trick_order(chosen.body, chosen.target, chosen.sub, same_play, revision)
 				else:
 					await _resolve_borrowed_strike(chosen.body, [chosen.target], chosen.sub, same_play, false, true)
 	if not same_play.call(): return issued
@@ -12229,10 +12233,12 @@ func _resolve_benny_spy(body: Player, same_play: Callable) -> void:
 	if current.call():
 		_commit_spy(body, recipients)
 
-func _resolve_benny_snatch(body: Player, target: Player, same_play: Callable, revision: int) -> void:
-	var sub = CardData.CardSubType.SNATCH
+func _resolve_benny_trick_order(body: Player, target: Player, sub: int, same_play: Callable, revision: int) -> void:
+	var is_snatch = sub == CardData.CardSubType.SNATCH
+	if not is_snatch and not _can_use_play_skill(body): return
 	var actor_key = ActorIdentity.key_for(players, unit_registry, body)
-	if actor_key == null or not turn_manager.can_use("steal", -1, actor_key) or not get_trick_targets(body, sub).has(target):
+	var quota = "steal" if is_snatch else "duel"
+	if actor_key == null or not turn_manager.can_use(quota, -1, actor_key) or not get_trick_targets(body, sub).has(target):
 		return
 	var card = HandPayment.take_card(body, sub)
 	if card == null: return
@@ -12246,7 +12252,7 @@ func _resolve_benny_snatch(body: Player, target: Player, same_play: Callable, re
 	var roster: Array[Player] = []
 	var effective = await _maybe_prep_fixed_effect(body, target, sub, same_play, replacements, false, roster, actor_key)
 	await _resolve_prep_effect(body, targets, effective, actions, replacements, same_play, revision,
-		"", roster, false, actor_key, true)
+		"", roster, false, actor_key, is_snatch)
 
 func _ask_christine_yourong(p: Player, is_granted_draw: bool) -> int:
 	if not is_instance_valid(p) or not p.has_christine_yourong() or not p.is_alive() or not _skill_active_for_turn(p, "有容"):
