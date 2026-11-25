@@ -4,6 +4,12 @@
 # ============================================================
 class_name GeneralData
 
+const BENNY_SKILLS = [
+	"【恶意中伤他人】对同一角色累计造成两次伤害后，可令其选择失去1点体力上限或暂失一个非锁定、非觉醒技能一轮。",
+	"【信徒】出牌阶段可弃1张手牌使另一名合法角色成为信徒。可命令自己的信徒执行一次合法行动，随后解除其信徒状态。",
+	"【科学演讲】出牌阶段限一次。除你外过半数存活玩家是信徒时，可解除一名信徒的状态并与其拼点。赢则目标降至0体力进入濒死，输则清除信徒状态。",
+]
+
 # 武将表：general_name -> 数据
 const GENERALS = {
 	"稻草人": {
@@ -234,7 +240,7 @@ const GENERALS = {
 const METADATA_ONLY_GENERALS = {
 	"卢卡斯·托克": {"max_hp": 5, "section": "6.11"},
 	"史蒂夫·UB": {"max_hp": 4, "section": "6.15"},
-	"本尼·康绸尔": {"max_hp": 3, "section": "6.17"},
+	"本尼·康绸尔": {"max_hp": 3, "section": "6.17", "skills": BENNY_SKILLS},
 	"泰瑞·谢尔": {"max_hp": -1, "section": "6.18"},
 	"杰克·伯德": {"max_hp": 4, "section": "6.20"},
 	"汤姆·伊茨弥": {"max_hp": 4, "section": "6.22"},
@@ -276,9 +282,7 @@ static func get_avatar(general_name: String) -> String:
 	return data.get("avatar", "🦊")
 
 static func get_skills(general_name: String) -> Array:
-	var data = GENERALS.get(general_name)
-	if data == null:
-		return []
+	var data = GENERALS.get(general_name, METADATA_ONLY_GENERALS.get(general_name, {}))
 	return data.get("skills", [])
 
 static func is_valid(general_name: String) -> bool:

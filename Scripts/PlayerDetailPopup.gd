@@ -157,6 +157,10 @@ func _populate():
 				_add_skill_btn("篮球", sk)
 			elif _viewer == _player and _player.has_tony_match() and sk.begins_with("【篮球比赛】"):
 				_add_skill_btn("篮球比赛", sk)
+			elif _viewer == _player and _player.has_benny_follower_skill() and sk.begins_with("【信徒】"):
+				_add_skill_btn("信徒", sk)
+			elif _viewer == _player and _player.has_benny_follower_skill() and sk.begins_with("【科学演讲】"):
+				_add_skill_btn("科学演讲", sk)
 			elif _viewer == _player and _player.simba_good_deeds_enabled and sk.begins_with("【做好事】"):
 				_add_skill_btn("做好事", sk)
 			elif _viewer == _player and _player.has_jiegui() and sk.begins_with("【姐贵】"):

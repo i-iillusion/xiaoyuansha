@@ -102,6 +102,7 @@ func run():
 	await check_sealed_slander_default(fixture)
 	await check_benny_ai_slander(fixture)
 	await check_benny_ai_active_skills(fixture)
+	await check_solo_benny_dodge_order(fixture)
 	print("RESULT: %d asserts, %d failures" % [checks, failures])
 	quit(int(failures > 0))
 
@@ -1043,6 +1044,43 @@ func check_benny_ai_active_skills(fixture):
 	check(game.players[0].is_dead() and not game._benny_followers.has(game.players[0])
 		and game.turn_manager.phase_skill_used("benny_speech", benny.seat_index) and game._choice_prompt_stack.is_empty(),
 		"I05m-5a AI Speech shares real target consumption, RPS and death settlement")
+	await fixture.dispose(self, game)
+
+func check_solo_benny_dodge_order(fixture):
+	var game: GameManager = fixture.fixture(self)
+	game.lan_enabled = false
+	var benny: Player = game.players[0]
+	var follower: Player = game.players[1]
+	benny.general_name = "本尼·康绸尔"
+	benny.benny_follower_enabled = true
+	benny.hand.assign([null, null])
+	game._open_player_detail(benny)
+	var skill_buttons = game._detail_popup_root.find_children("*", "Button", true, false)
+	var mark_buttons = skill_buttons.filter(func(button): return button.text.begins_with("· 【信徒】"))
+	check(mark_buttons.size() == 1
+		and skill_buttons.any(func(button): return button.text.begins_with("· 【科学演讲】")),
+		"I05m-5b solo detail supplies the two human action buttons")
+	if mark_buttons.size() == 1: mark_buttons[0].pressed.emit()
+	var bridge = LanGameBridge.new()
+	root.add_child(bridge)
+	bridge.game = game
+	var controls = load("res://Test/i05_sally_smoking_action_cases.gd").new()
+	check(bridge.submit(0, controls.token(bridge, 0, "对%s施加【信徒】" % follower.player_name))
+		and game._benny_followers.get(follower) == benny and benny.hand_size() == 1,
+		"I05m-5b solo detail action uses the regular Follower payment")
+	follower.hand.assign([null])
+	game._dodge_override = Callable()
+	game._ai_response_override = func(_view, _kind, _options): return -1
+	var original_hp = follower.hp
+	var finished: Array = []
+	run_benny_test_card(game, follower, CardData.CardSubType.STRIKE, finished)
+	check(finished.is_empty() and bridge.submit(0, controls.token(bridge, 0, "命令信徒出闪")),
+		"I05m-5b solo Benny can direct the AI follower before its ordinary Dodge decision")
+	check(finished == [true] and follower.hp == original_hp and follower.hand_size() == 0
+		and not game._benny_followers.has(follower) and game._choice_prompt_stack.is_empty(),
+		"I05m-5b the follower pays its own Dodge and the original Strike resumes")
+	bridge.game = null
+	bridge.queue_free()
 	await fixture.dispose(self, game)
 
 func check_follower_spy_order(mode: String):

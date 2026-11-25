@@ -5057,7 +5057,15 @@ func _ask_basic_card_response_result(p: Player, expected: CardData.CardSubType, 
 			return BasicResponseOutcome.INVALIDATED
 		accepted = bool(answer)
 	else:
-		accepted = await _choose_ai_response(p, "basic", [expected]) == expected
+		var ordered := 0
+		if expected == CardData.CardSubType.DODGE and not lan_enabled:
+			var current = func():
+				return not _game_over and generation == _dying_lifecycle_generation \
+					and revision == turn_manager.get_context_revision() and _has_character_body(p) \
+					and p.is_alive() and not _is_kneeling(p)
+			ordered = await _offer_solo_benny_dodge_order(p, current)
+			if ordered == CHOICE_INVALID: return BasicResponseOutcome.INVALIDATED
+		accepted = ordered == 1 or await _choose_ai_response(p, "basic", [expected]) == expected
 	if _game_over or generation != _dying_lifecycle_generation or not _has_character_body(p) or not p.is_alive() or _is_kneeling(p) or revision != turn_manager.get_context_revision():
 		return BasicResponseOutcome.INVALIDATED
 	if not accepted or p.philipp_sealed:
@@ -11912,10 +11920,34 @@ func _benny_dodge_order_target(source: Player) -> Player:
 	var pending = _choice_prompt_stack.back()
 	if pending.answer.settled or pending.answer.paused or not pending.answer.allowed.call(): return null
 	var target: Player = pending.overlay.get_meta("dodge_responder", null) if pending.overlay.has_meta("dodge_responder") else null
-	if target == null or _benny_followers.get(target) != source or not _paid_skill_target_allowed(source, target) \
-			or target.philipp_sealed or not HandPayment.has_response(target, CardData.CardSubType.DODGE):
-		return null
-	return target
+	return target if _benny_can_order_dodge(source, target) else null
+
+func _benny_can_order_dodge(source: Player, target: Player) -> bool:
+	return _benny_followers.get(target) == source and _paid_skill_target_allowed(source, target) \
+		and not target.philipp_sealed and HandPayment.has_response(target, CardData.CardSubType.DODGE)
+
+func _consume_benny_dodge_order(source: Player, target: Player) -> void:
+	_benny_followers.erase(target)
+	target.benny_dodge_order_serial += 1
+	_public_result("%s 命令 %s 打出【闪】" % [source.player_name, target.player_name])
+
+func _offer_solo_benny_dodge_order(target: Player, allowed: Callable) -> int:
+	var source = _local_player()
+	if not _can_command_benny_strike(source) or not _benny_can_order_dodge(source, target):
+		return 0
+	var reset = source.general_reset_revision
+	var current = func():
+		return allowed.call() and _can_command_benny_strike(source) and source.general_reset_revision == reset \
+			and _benny_followers.get(target) == source
+	var offered = func(): return current.call() and _benny_can_order_dodge(source, target)
+	var pick = await _show_choice_popup("【信徒】%s 可以出闪" % target.player_name, ["命令信徒出闪"], offered)
+	if not allowed.call(): return CHOICE_INVALID
+	if pick < 0 or not offered.call(): return 0
+	var intercepted = await _check_christine_ei(source, "信徒")
+	if intercepted == CHOICE_INVALID or not allowed.call(): return CHOICE_INVALID
+	if intercepted != 0 or not current.call(): return 0
+	_consume_benny_dodge_order(source, target)
+	return 1
 
 func _perform_benny_dodge_order(source: Player) -> void:
 	var target = _benny_dodge_order_target(source)
@@ -11931,11 +11963,9 @@ func _perform_benny_dodge_order(source: Player) -> void:
 			or source.general_reset_revision != reset or _benny_followers.get(target) != source:
 		_resume_choice_after_jack_gang(pending)
 		return
-	_benny_followers.erase(target)
-	_public_result("%s 命令 %s 打出【闪】" % [source.player_name, target.player_name])
+	_consume_benny_dodge_order(source, target)
 	_resume_choice_after_jack_gang(pending)
 	if pending.answer.settled: return
-	target.benny_dodge_order_serial += 1
 	# The resumed response owns payment and completion. If the required card
 	# was lost during interruption, it declines naturally after consuming the mark.
 	pending.answer.submit(1)
@@ -17239,6 +17269,8 @@ func _on_detail_popup_closed():
 func _on_detail_skill_clicked(skill_key: String, owner_player: Player):
 	if owner_player != _local_player(): return
 	if skill_key == "科学演讲":
+		for child in _detail_popup_root.get_children(): child.queue_free()
+		_detail_popup_root.hide()
 		await _perform_benny_speech(owner_player)
 		return
 	if skill_key == "信徒":
