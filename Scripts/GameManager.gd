@@ -21,6 +21,26 @@ const CHOICE_INVALID: int = -2
 var _choice_prompt_stack: Array[Dictionary] = []
 var _jack_gang_frames: Array[Dictionary] = []
 var _active_character_judgments: Array[Dictionary] = []
+const BENNY_SKILL_LOSS_TARGETS = {
+	"稻草人": [],
+	"史蒂芬·彼特先斯": ["装逼", "拍胸脯"],
+	"大卫·法米尔": ["种田", "我要跟你摔角"],
+	"克莉丝汀·艾": ["有容", "èi"],
+	"里奥·普利威尔": ["预习"],
+	"凯文·罗本": ["你个壊货"],
+	"彼得·伊茨·朗·欧弗·约尔·欧耳·麦·彼茨尼兹": ["关我屁事", "关你屁事"],
+	"布鲁斯·萨维奇": ["下跪"],
+	"杰基·斯特朗": ["校园霸主"],
+	"吉姆·芒顿": ["护山", "移山", "聚山"],
+	"比尔·盖伊": ["神速", "Gay"],
+	"桑尼·斯派": ["拍片", "间谍", "贪污"],
+	"麦克斯·欧尼斯特": ["没用", "烂忠厚"],
+	"杰克·安格": ["出头", "杠"],
+	"海因里希·迷因": ["玩烂梗"],
+	"克里斯·西弗": ["偷药品", "火龙", "恶龙咆哮"],
+	"辛巴·古德曼": ["做好事", "急救"],
+	"托尼·巴斯基得博": ["篮球", "篮球比赛"],
+}
 var _benny_skill_losses: Dictionary = {}
 var _benny_followers: Dictionary[Player, Player] = {}
 var _countdown_generation: int = 0
@@ -11575,7 +11595,7 @@ func _try_benny_slander(record: DamageRecord) -> int:
 		return 0
 	# The private window currently supports the complete choices for these
 	# targets. Do not offer a narrowed mandatory menu for the rest of the roster.
-	if not _has_character_body(target) or target.general_name not in ["史蒂芬·彼特先斯", "大卫·法米尔", "克莉丝汀·艾", "里奥·普利威尔", "凯文·罗本", "彼得·伊茨·朗·欧弗·约尔·欧耳·麦·彼茨尼兹", "布鲁斯·萨维奇", "杰基·斯特朗", "吉姆·芒顿", "比尔·盖伊", "桑尼·斯派", "麦克斯·欧尼斯特", "杰克·安格", "海因里希·迷因", "克里斯·西弗", "辛巴·古德曼", "托尼·巴斯基得博", "稻草人"]:
+	if not _has_character_body(target) or not BENNY_SKILL_LOSS_TARGETS.has(target.general_name):
 		return 0
 	var revision = turn_manager.get_context_revision()
 	var generation = _dying_lifecycle_generation
@@ -11620,42 +11640,9 @@ func _benny_has_skill_loss(target: Player, skill_id: String) -> bool:
 
 func _benny_supported_skill_losses(target: Player) -> Array[String]:
 	var candidates: Array[String] = []
-	if target.general_name == "史蒂芬·彼特先斯":
-		candidates.assign(["装逼", "拍胸脯"])
-		if target.awoken and STEPHEN_AWAKENED_IMMUNITIES.has(target.awake_choice):
-			candidates.append(STEPHEN_AWAKENED_IMMUNITIES[target.awake_choice])
-	elif target.general_name == "大卫·法米尔":
-		candidates.assign(["种田", "我要跟你摔角"])
-	elif target.general_name == "克莉丝汀·艾":
-		candidates.assign(["有容", "èi"])
-	elif target.general_name == "里奥·普利威尔":
-		candidates.append("预习")
-	elif target.general_name == "凯文·罗本":
-		candidates.append("你个壊货")
-	elif target.general_name == "彼得·伊茨·朗·欧弗·约尔·欧耳·麦·彼茨尼兹":
-		candidates.assign(["关我屁事", "关你屁事"])
-	elif target.general_name == "布鲁斯·萨维奇":
-		candidates.append("下跪")
-	elif target.general_name == "杰基·斯特朗":
-		candidates.append("校园霸主")
-	elif target.general_name == "吉姆·芒顿":
-		candidates.assign(["护山", "移山", "聚山"])
-	elif target.general_name == "比尔·盖伊":
-		candidates.assign(["神速", "Gay"])
-	elif target.general_name == "桑尼·斯派":
-		candidates.assign(["拍片", "间谍", "贪污"])
-	elif target.general_name == "麦克斯·欧尼斯特":
-		candidates.assign(["没用", "烂忠厚"])
-	elif target.general_name == "杰克·安格":
-		candidates.assign(["出头", "杠"])
-	elif target.general_name == "海因里希·迷因":
-		candidates.append("玩烂梗")
-	elif target.general_name == "克里斯·西弗":
-		candidates.assign(["偷药品", "火龙", "恶龙咆哮"])
-	elif target.general_name == "辛巴·古德曼":
-		candidates.assign(["做好事", "急救"])
-	elif target.general_name == "托尼·巴斯基得博":
-		candidates.assign(["篮球", "篮球比赛"])
+	candidates.assign(BENNY_SKILL_LOSS_TARGETS.get(target.general_name, []))
+	if target.general_name == "史蒂芬·彼特先斯" and target.awoken and STEPHEN_AWAKENED_IMMUNITIES.has(target.awake_choice):
+		candidates.append(STEPHEN_AWAKENED_IMMUNITIES[target.awake_choice])
 	return candidates.filter(func(skill_id): return not _benny_has_skill_loss(target, skill_id))
 
 func _commit_benny_slander_choice(source: Player, target: Player, lost_skill: String) -> bool:
