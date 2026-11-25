@@ -1,11 +1,15 @@
 extends SceneTree
 
 const TIM = "蒂姆·斯哈"
+const MAX = "麦克斯·欧尼斯特"
 
 var session: LanSession
 var barrier
 var child := false
 var host_controller := false
+var breath_case := false
+var breath_tokens: Dictionary = {}
+var probed_tim_token := ""
 var choose_general := "稻草人"
 var mode := ""
 var port := 0
@@ -74,13 +78,60 @@ func response(state: Dictionary, hero: Dictionary, victim: Dictionary) -> String
 		return token(state, "结束出牌")
 	return ""
 
+func breath_response(state: Dictionary, hero: Dictionary, owner: Dictionary, recipient: Dictionary) -> String:
+	if state.actor == hero.seat:
+		for label in ["发动【呼吸】", "石头", "对其使用一张牌", "乐不思蜀"]:
+			var selected = token(state, label)
+			if not selected.is_empty(): return selected
+	elif state.actor == owner.seat:
+		var rps = token(state, "剪刀")
+		if not rps.is_empty(): return rps
+		if state.labels.any(func(line): return "是否发动【烂忠厚】" in line):
+			return token(state, "确认")
+		if state.labels.any(func(line): return "先点击其他角色头像" in line):
+			var draw = token(state, "摸牌")
+			return draw if not draw.is_empty() else str(state.targets.get(str(recipient.seat), ""))
+	return ""
+
+func peer_for_seat(seat: int) -> int:
+	for peer in session.members:
+		if session.members[peer].seat == seat:
+			return peer
+	return 0
+
+func probe_breath_tokens(hero: Player, owner: Player, recipient: Player) -> void:
+	var view = session.bridge.snapshot(hero.seat_index)
+	for label in ["发动【呼吸】", "石头", "对其使用一张牌", "乐不思蜀"]:
+		var current_token = token(view, label)
+		if current_token.is_empty() or breath_tokens.has(label): continue
+		breath_tokens[label] = current_token
+		var other_view = session.bridge.snapshot(recipient.seat_index)
+		var wrong_peer = peer_for_seat(recipient.seat_index)
+		check(view.owner == hero.seat_index and other_view.controls.is_empty()
+			and not session._apply_action(wrong_peer, session.match_id, current_token),
+			"I05n only remote Tim receives and can submit %s" % label)
+		if label == "发动【呼吸】":
+			check(owner.hand_size() == 5 and recipient.hand_size() == 4,
+				"I05n Breath opens after Max draws his skill card and before the granted Draw")
+		session._remote_notice.rpc_id(peer_for_seat(hero.seat_index), "TIM_PROBED:" + current_token)
+
 func on_state(state: Dictionary):
 	if done:
 		return
-	var found = state.players.filter(func(row): return row.general == TIM)
+	var found = state.get("players", []).filter(func(row): return row.general == TIM)
 	if found.size() != 1:
 		return
 	var hero: Dictionary = found[0]
+	if breath_case:
+		if state.owner != state.actor: return
+		var owner: Dictionary = state.players.filter(func(row): return row.general == MAX)[0]
+		var recipient: Dictionary = state.players.filter(func(row): return row.general == "稻草人")[0]
+		var action = breath_response(state, hero, owner, recipient)
+		if state.actor == hero.seat and action != probed_tim_token: return
+		if not action.is_empty() and action != used_token:
+			used_token = action
+			session.act.call_deferred(action)
+		return
 	var victim_seat: int = (int(hero.seat) + 1) % state.players.size()
 	var victim: Dictionary = state.players[victim_seat]
 	if state.owner != state.actor:
@@ -103,19 +154,33 @@ func confirm_after_probe(selected: String):
 		session.act(selected)
 
 func digest(state: Dictionary) -> String:
-	return var_to_str(state.players.map(func(row): return [
-		row.general, row.hp, row.hand_count,
+	var public_rows = state.players.map(func(row): return [
+		row.general, row.hp, row.hand_count, row.judgments,
 		row.get("equipment", {}), row.get("tim_equip_nullified", false)
-	])).sha256_text()
+	])
+	return var_to_str([public_rows, state.turn, state.phase, state.owner]).sha256_text()
+
+func finish_match() -> void:
+	done = true
+	session._publish_states()
+	session.set_process(false)
+	for peer in session.members:
+		if peer != 1:
+			session._remote_notice.rpc_id(peer, "TIM_DONE")
 
 func run():
 	for arg in OS.get_cmdline_user_args():
 		if arg == "--lan-child": child = true
 		if arg == "--host-controller": host_controller = true
+		if arg == "--breath-case": breath_case = true
 		if arg.begins_with("--choose-general="): choose_general = arg.trim_prefix("--choose-general=")
 		if arg.begins_with("--mode="): mode = arg.trim_prefix("--mode=")
 		if arg.begins_with("--port="): port = int(arg.trim_prefix("--port="))
 		if arg.begins_with("--players="): size = int(arg.trim_prefix("--players="))
+	if breath_case and (size != 3 or host_controller):
+		push_error("--breath-case requires a three-player room with a remote Tim")
+		quit(1)
+		return
 	if mode.is_empty():
 		mode = GameModes.CLASSIC if size == 5 else GameModes.FREE_FOR_ALL
 	session = LanSession.new()
@@ -128,6 +193,10 @@ func run():
 	session.state_received.connect(on_state)
 	if child:
 		session.notice.connect(func(message):
+			if breath_case and message.begins_with("TIM_PROBED:"):
+				probed_tim_token = message.trim_prefix("TIM_PROBED:")
+				on_state(session.latest)
+				return
 			if message != "TIM_DONE":
 				return
 			done = true
@@ -142,7 +211,7 @@ func run():
 	else:
 		port = 26000 + randi_range(0, 10000)
 		check(session.host("Host", size, port, mode) == OK, "I05n real ENet host starts")
-		session.choose(TIM if host_controller else "稻草人", true)
+		session.choose(MAX if breath_case else (TIM if host_controller else "稻草人"), true)
 		var git_dir = ProjectSettings.globalize_path("res://.git")
 		var log_dir = git_dir.path_join("lan-tests") if DirAccess.dir_exists_absolute(git_dir) else OS.get_temp_dir().path_join("xiaoyuansha-lan-tests")
 		DirAccess.make_dir_recursive_absolute(log_dir)
@@ -154,6 +223,7 @@ func run():
 				ProjectSettings.globalize_path("res://"), "--script", "res://Test/test_i05_tim_network.gd",
 				"--", "--lan-child", "--port=" + str(port), "--players=" + str(size), "--mode=" + mode,
 				"--choose-general=" + pick])
+			if breath_case: args.append("--breath-case")
 			var pid = OS.create_process(OS.get_executable_path(), args)
 			check(pid > 0, "I05n independent client process starts")
 			if pid > 0:
@@ -163,6 +233,7 @@ func run():
 	var game: GameManager
 	var hero: Player
 	var victim: Player
+	var owner: Player
 	while Time.get_ticks_msec() < deadline and not done:
 		if not child and game == null and session.members.size() == size and session.members.values().all(func(member): return member.ready):
 			if session.begin_match():
@@ -172,13 +243,33 @@ func run():
 				if heroes.size() != 1:
 					break
 				hero = heroes[0]
-				victim = game.players[(hero.seat_index + 1) % game.players.size()]
-				victim.equip_card_to_slot("armor", CardBase.create(CardData.CardSubType.SILVER_LION))
+				if breath_case:
+					owner = game.players[0]
+					victim = game.players.filter(func(player): return player.general_name == "稻草人")[0]
+					check(owner.general_name == MAX and hero != owner and victim != owner,
+						"I05n lobby assigns Max to host, Tim to a remote seat and a separate phase recipient")
+				else:
+					victim = game.players[(hero.seat_index + 1) % game.players.size()]
+					victim.equip_card_to_slot("armor", CardBase.create(CardData.CardSubType.SILVER_LION))
 				check((hero.seat_index == 0) == host_controller and hero.has_tim_breath() and hero.has_tim_penalty()
 					and hero.gender == "male" and hero.hp == 4 + hero.identity_max_hp_bonus,
 					"I05n real room enables both Tim skills, male gender and correct HP on the chosen seat")
 				session._publish_states()
-		if game != null:
+		if game != null and breath_case:
+			probe_breath_tokens(hero, owner, victim)
+			if game.turn_manager.current_phase == TurnManager.Phase.JUDGE and game._phase_actor(game.turn_manager.current_player_idx) == owner:
+				check(breath_tokens.size() == 4, "I05n real ENet covers Breath, remote gesture, reward and card selection")
+				check(hero.hand_size() == 3 and owner.judgment_cards.size() == 1
+					and owner.judgment_cards[0].sub_type == CardData.CardSubType.INDULGENCE
+					and owner.judgment_cards[0].source_seat == hero.seat_index,
+					"I05n remote Tim pays one hand card to put Indulgence on Max")
+				check(owner.hand_size() == 5 and victim.hand_size() == 6,
+					"I05n Max grants one Draw and resumes his own Judgment after Breath")
+				var hero_peer = peer_for_seat(hero.seat_index)
+				check(breath_tokens.values().all(func(id): return not session._apply_action(hero_peer, session.match_id, id)),
+					"I05n Tim's settled Breath tokens cannot be replayed")
+				finish_match()
+		elif game != null:
 			var current_token = token(session.bridge.snapshot(hero.seat_index), "惩罚游戏")
 			if penalty_token.is_empty() and not current_token.is_empty():
 				penalty_token = current_token
@@ -190,12 +281,7 @@ func run():
 					"I05n real remote Penalty Game keeps physical equipment while nullifying effective armor")
 				check(not session.bridge.submit(hero.seat_index, penalty_token),
 					"I05n settled Penalty Game token cannot be replayed")
-				done = true
-				session._publish_states()
-				session.set_process(false)
-				for peer in session.members:
-					if peer != 1:
-						session._remote_notice.rpc_id(peer, "TIM_DONE")
+				finish_match()
 		await create_timer(0.02).timeout
 	if not done:
 		print("I05n last controls: ", session.latest.get("controls"), " labels: ", session.latest.get("labels"))
@@ -223,5 +309,5 @@ func run():
 				print(log.right(2000))
 	session.close()
 	await process_frame
-	print("RESULT: %d asserts, %d failures" % [checks, failures])
+	print("%sRESULT: %d asserts, %d failures" % ["CLIENT " if child else "", checks, failures])
 	quit(1 if failures else 0)
