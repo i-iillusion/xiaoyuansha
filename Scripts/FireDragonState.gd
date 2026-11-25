@@ -114,12 +114,12 @@ func note_skipped_turn(id: String, receipt_id: int) -> bool:
 
 # Positive receipt IDs from actual, non-skipped unit START, not the controller's
 # START or a WAITING->PLAY resume. Skipped receipts cannot later replay as START.
-func begin_turn(id: String, receipt_id: int) -> bool:
+func begin_turn(id: String, receipt_id: int, grant_egg := true) -> bool:
 	var entry = _live_entry(id)
 	if entry.is_empty() or not entry.body.is_alive() or receipt_id <= int(_dragons[id].last_turn): return false
 	_dragons[id].last_turn = receipt_id
 	_dragons[id].turn_count += 1
-	if _dragons[id].turn_count == 2 and not _dragons[id].egg_awarded:
+	if grant_egg and _dragons[id].turn_count == 2 and not _dragons[id].egg_awarded:
 		entry.summoner.fire_dragon_eggs += 1
 		_dragons[id].egg_awarded = true
 	return true

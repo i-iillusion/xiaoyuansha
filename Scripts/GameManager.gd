@@ -1289,7 +1289,8 @@ func _do_start_pending(pid: int, generation: int):
 		_expire_benny_skill_losses(p)
 	if not turn_manager.current_unit_id.is_empty():
 		var accepted = fire_dragon_state.note_skipped_turn(turn_manager.current_unit_id, turn_manager.turn_id) if turn_manager.skip_full_turn \
-			else fire_dragon_state.begin_turn(turn_manager.current_unit_id, turn_manager.turn_id)
+			else fire_dragon_state.begin_turn(turn_manager.current_unit_id, turn_manager.turn_id,
+				not _fire_dragon_skill_suppressed(turn_manager.current_unit_id))
 		if not accepted: return
 	if SallySmokingState.enabled(p):
 		SallySmokingState.start_turn(p,turn_manager.turn_id,turn_manager.skip_full_turn)
@@ -1549,6 +1550,8 @@ func _do_draw(pid: int):
 		return
 	if not await _draw_phase_cards(p): return
 	if revision != turn_manager.get_context_revision() or _game_over: return
+	if _fire_dragon_skill_suppressed(turn_manager.current_unit_id):
+		turn_manager.skip_play_phase = true
 	_sync_all_ui()
 	turn_manager.advance_phase()
 
@@ -1623,6 +1626,7 @@ func _medicine_candidates(p: Player) -> Array[Player]:
 	return result
 
 func _maybe_steal_medicine(p: Player) -> int:
+	if _benny_has_skill_loss(p, "偷药品"): return 0
 	if _medicine_pending.has(p): return CHOICE_INVALID
 	_medicine_serial += 1
 	var lease = _medicine_serial
@@ -1663,6 +1667,7 @@ func _steal_medicine_pending(p: Player, lease: int) -> int:
 		var choice = await _show_medicine_picker(selections, unchanged)
 		selected = CHOICE_INVALID if choice == CHOICE_INVALID else ("cancel" if choice < 0 else selections[choice])
 	if not unchanged.call() or (typeof(selected) == TYPE_INT and selected == CHOICE_INVALID): return CHOICE_INVALID
+	if _benny_has_skill_loss(p, "偷药品"): return 0
 	if typeof(selected) == TYPE_STRING and selected == "cancel": return 0
 	if not selected is Array or selected.size() > 2: return CHOICE_INVALID
 	var checked: Array[Player] = []
@@ -1671,7 +1676,7 @@ func _steal_medicine_pending(p: Player, lease: int) -> int:
 		checked.append(target)
 	var ei_med = await _check_christine_ei(p, "偷药品")
 	if ei_med == CHOICE_INVALID: return CHOICE_INVALID
-	if ei_med == 1: return 0
+	if ei_med == 1 or _benny_has_skill_loss(p, "偷药品"): return 0
 	_history_event("skill", "%s 发动【偷药品】，放弃本阶段摸牌" % p.player_name, p, checked)
 	for target in checked:
 		if not valid.call(): return CHOICE_INVALID
@@ -1750,13 +1755,18 @@ func _show_medicine_picker(selections: Array, allowed: Callable) -> int:
 	box.add_child(cancel)
 	return await _wait_choice_prompt(overlay, answer, allowed)
 
+func _fire_dragon_skill_suppressed(id: String) -> bool:
+	if id.is_empty(): return false
+	var owner: Player = unit_registry.entry(id).get("summoner")
+	return is_instance_valid(owner) and _benny_has_skill_loss(owner, "火龙")
+
 func _can_play_egg(p: Player) -> bool:
 	return _can_use_play_skill(p) and p.general_name == "克里斯·西弗" \
-		and fire_dragon_state.can_heal(p, p, TurnManager.Phase.PLAY)
+		and not _benny_has_skill_loss(p, "火龙") and fire_dragon_state.can_heal(p, p, TurnManager.Phase.PLAY)
 
 # Egg is a skill resource, not a Peach, card payment or staff-assisted heal.
 func _spend_egg_to_heal(p: Player) -> bool:
-	if not fire_dragon_state.spend_egg(p): return false
+	if _benny_has_skill_loss(p, "火龙") or not fire_dragon_state.spend_egg(p): return false
 	p.heal(2)
 	_history_event("skill", "%s 弃置1颗【火龙蛋】，回复2点体力（%d/%d）" % [p.player_name, p.hp, p.max_hp], p, [p])
 	_sync_all_ui()
@@ -1782,7 +1792,8 @@ func _on_egg_heal_clicked(p: Player) -> void:
 	_sync_all_ui()
 
 func _can_summon_dragon(p: Player) -> bool:
-	return _can_use_play_skill(p) and p.general_name == "克里斯·西弗" and fire_dragon_state.can_summon(p)
+	return _can_use_play_skill(p) and p.general_name == "克里斯·西弗" \
+		and not _benny_has_skill_loss(p, "火龙") and fire_dragon_state.can_summon(p)
 
 func _on_summon_dragon_clicked(p: Player) -> int:
 	if not _can_summon_dragon(p) or _play_skill_execution_busy() or not _play_btn.visible \
@@ -1812,7 +1823,7 @@ func _summon_dragon_pending_choice(p: Player, lease: int) -> int:
 	var valid = func():
 		return _summon_dragon_pending.get(p) == lease and generation == _dying_lifecycle_generation \
 			and _can_use_play_skill(p) and p.general_name == "克里斯·西弗" \
-			and turn_manager.same_effect_context(revision) and registry_generation == unit_registry.generation() \
+			and not _benny_has_skill_loss(p, "火龙") and turn_manager.same_effect_context(revision) and registry_generation == unit_registry.generation() \
 			and p.fire_dragon_eggs == eggs and fire_dragon_state.can_heal(p, p, TurnManager.Phase.PLAY) \
 			and not fire_dragon_state.has_dragon(p)
 	var payment = await _select_hand_discard_result(p, 3, false, valid)
@@ -1840,7 +1851,8 @@ func _summon_dragon_pending_choice(p: Player, lease: int) -> int:
 
 func _roar_options(p: Player) -> Array:
 	var options: Array = []
-	if not _can_use_play_skill(p) or p.general_name != "克里斯·西弗" or p.fire_dragon_eggs <= 0: return options
+	if not _can_use_play_skill(p) or p.general_name != "克里斯·西弗" or p.fire_dragon_eggs <= 0 \
+			or _benny_has_skill_loss(p, "恶龙咆哮"): return options
 	for body in unit_registry.turn_units():
 		var id = unit_registry.id_for(body)
 		if unit_registry.entry(id).kind != UnitRegistry.Kind.FIRE_DRAGON or not body.is_alive(): continue
@@ -1868,7 +1880,8 @@ func _roar_pending_choice(p: Player) -> int:
 	var eggs = p.fire_dragon_eggs
 	var valid = func(): return not _game_over and generation == _dying_lifecycle_generation \
 		and turn_manager.same_effect_context(revision) and registry_generation == unit_registry.generation()
-	var eligible = func(): return valid.call() and _can_use_play_skill(p) and p.general_name == "克里斯·西弗" and p.fire_dragon_eggs == eggs and eggs > 0
+	var eligible = func(): return valid.call() and _can_use_play_skill(p) and p.general_name == "克里斯·西弗" \
+		and not _benny_has_skill_loss(p, "恶龙咆哮") and p.fire_dragon_eggs == eggs and eggs > 0
 	var options = _roar_options(p)
 	var choice: int
 	if _roar_choice_override.is_valid(): choice = await _roar_choice_override.call(p, options)
@@ -1887,6 +1900,7 @@ func _roar_pending_choice(p: Player) -> int:
 	var option: Dictionary = options[choice]
 	var ei_roar = await _check_christine_ei(p, "恶龙咆哮")
 	if ei_roar != 0: return CHOICE_INVALID if ei_roar == CHOICE_INVALID else 0
+	if not eligible.call(): return CHOICE_INVALID
 	var paid = fire_dragon_state.spend_egg(p)
 	assert(paid, "Validated roar must pay one egg")
 	if not paid: return CHOICE_INVALID
@@ -11557,7 +11571,7 @@ func _try_benny_slander(record: DamageRecord) -> int:
 		return 0
 	# The private window currently supports the complete choices for these
 	# targets. Do not offer a narrowed mandatory menu for the rest of the roster.
-	if not _has_character_body(target) or target.general_name not in ["史蒂芬·彼特先斯", "大卫·法米尔", "克莉丝汀·艾", "里奥·普利威尔", "凯文·罗本", "彼得·伊茨·朗·欧弗·约尔·欧耳·麦·彼茨尼兹", "布鲁斯·萨维奇", "杰基·斯特朗", "吉姆·芒顿", "比尔·盖伊", "桑尼·斯派", "麦克斯·欧尼斯特", "杰克·安格", "海因里希·迷因", "稻草人"]:
+	if not _has_character_body(target) or target.general_name not in ["史蒂芬·彼特先斯", "大卫·法米尔", "克莉丝汀·艾", "里奥·普利威尔", "凯文·罗本", "彼得·伊茨·朗·欧弗·约尔·欧耳·麦·彼茨尼兹", "布鲁斯·萨维奇", "杰基·斯特朗", "吉姆·芒顿", "比尔·盖伊", "桑尼·斯派", "麦克斯·欧尼斯特", "杰克·安格", "海因里希·迷因", "克里斯·西弗", "稻草人"]:
 		return 0
 	var revision = turn_manager.get_context_revision()
 	var generation = _dying_lifecycle_generation
@@ -11632,6 +11646,8 @@ func _benny_supported_skill_losses(target: Player) -> Array[String]:
 		candidates.assign(["出头", "杠"])
 	elif target.general_name == "海因里希·迷因":
 		candidates.append("玩烂梗")
+	elif target.general_name == "克里斯·西弗":
+		candidates.assign(["偷药品", "火龙", "恶龙咆哮"])
 	return candidates.filter(func(skill_id): return not _benny_has_skill_loss(target, skill_id))
 
 func _commit_benny_slander_choice(source: Player, target: Player, lost_skill: String) -> bool:
@@ -16514,7 +16530,7 @@ func _rescue_options(rescuer: Player, dying: Player) -> Array[int]:
 			options.append(RESCUE_FIELD_PEACH)
 	if _can_offer_philipp_han_rescue(rescuer): options.append(RESCUE_HAN)
 	if rescuer == dying and _egg_rescue_turns.get(dying) == rescuer and rescuer.has_general_skill("克里斯·西弗") \
-		and fire_dragon_state.can_heal(rescuer, rescuer, turn_manager.current_phase):
+		and not _benny_has_skill_loss(rescuer, "火龙") and fire_dragon_state.can_heal(rescuer, rescuer, turn_manager.current_phase):
 		options.append(RESCUE_EGG)
 	return options
 

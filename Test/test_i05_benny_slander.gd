@@ -88,6 +88,7 @@ func run():
 	await check_max_skill_losses(fixture)
 	await check_jack_skill_losses(fixture)
 	await check_heinrich_skill_loss(fixture)
+	await check_suppressed_dragon_turn()
 	print("RESULT: %d asserts, %d failures" % [checks, failures])
 	quit(int(failures > 0))
 
@@ -959,4 +960,51 @@ func check_heinrich_skill_loss(fixture):
 	check(await game._before_heinrich_card_effect(next_action, sub) == 0 and owner.heinrich_meme_counter.count(sub) == 1
 		and game._can_use_attack_aoe(owner), "BN-Q6 Meme card counting and the additional AOE use resume")
 	game._complete_card_actions([next_action])
+	await fixture.dispose(self, game)
+
+func check_suppressed_dragon_turn():
+	var fixture = load("res://Test/i03_egg_cases.gd").new()
+	var game: GameManager = fixture.fixture(self)
+	game.lan_enabled = true
+	var chris: Player = game.players[0]
+	var anchor: Player = game.players[1]
+	var dragon = load("res://Test/i03_summon_cases.gd").new().seed_dragon(game, chris)
+	var id = game.unit_registry.id_for(dragon)
+	var phases: Array = []
+	var turns = game.turn_manager
+	turns.phase_changed.disconnect(game._on_phase_changed)
+	turns.phase_changed.connect(func(_old, phase, _seat):
+		if turns.current_unit_id == id: phases.append(phase))
+	turns.phase_changed.connect(game._on_phase_changed)
+	game._medicine_choice_override = func(_p, _choices): return "cancel"
+	chris.hand.clear()
+	game.end_play_phase()
+	check(game._play_actor() == dragon and game.fire_dragon_state.turn_count(id) == 1,
+		"BN-Q5 an active Fire Dragon normally reaches its own PLAY")
+	dragon.hand.clear()
+	game.end_play_phase()
+	check(game._play_actor() == anchor and game._benny_supported_skill_losses(chris) == ["偷药品", "火龙", "恶龙咆哮"]
+		and game._apply_benny_skill_loss(chris, "火龙"), "BN-Q5 Chris can temporarily lose Fire Dragon during the next player's turn")
+	var eggs = chris.fire_dragon_eggs
+	for i in range(1, 5):
+		game._play_actor().hand.clear()
+		game.end_play_phase()
+	check(game._play_actor() == chris and not game._can_play_egg(chris)
+		and not game._roar_options(chris).is_empty(), "BN-Q5 egg healing pauses but Dragon Roar stays available")
+	chris.hand.clear()
+	phases.clear()
+	game.end_play_phase()
+	check(phases.has(TurnManager.Phase.JUDGE) and phases.has(TurnManager.Phase.DRAW)
+		and phases.has(TurnManager.Phase.DISCARD) and not phases.has(TurnManager.Phase.PLAY),
+		"BN-Q5 a suppressed dragon runs JUDGE, DRAW and DISCARD without entering PLAY")
+	check(game._play_actor() == anchor and dragon.hand_size() == 1 and game.fire_dragon_state.turn_count(id) == 2
+		and chris.fire_dragon_eggs == eggs and not game._benny_has_skill_loss(chris, "火龙"),
+		"BN-Q5 missed second-turn egg is not granted and the normal next START restores the skill")
+	for i in range(1, 5):
+		game._play_actor().hand.clear()
+		game.end_play_phase()
+	chris.hand.clear()
+	game.end_play_phase()
+	check(game._play_actor() == dragon and game.fire_dragon_state.turn_count(id) == 3
+		and chris.fire_dragon_eggs == eggs, "BN-Q5 restored dragon plays again without a catch-up egg")
 	await fixture.dispose(self, game)
