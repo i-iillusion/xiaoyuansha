@@ -2249,6 +2249,29 @@ func _ai_philipp_han_action_current(p: Player, action: Dictionary) -> bool:
 	expected.erase("phase")
 	return _ai_philipp_han_action(p) == expected
 
+func _ai_benny_action(p: Player, view: Dictionary) -> Dictionary:
+	if _is_human(p) or not p.has_benny_follower_skill() or _play_skill_execution_busy():
+		return {}
+	var request = view.duplicate()
+	for target in _benny_speech_candidates(p):
+		request["response"] = {"targets": [target.seat_index]}
+		if ResponsePolicy.choose(request, "benny_speech", [0]) == 0:
+			return {"skill": "benny_speech", "recipient": target.seat_index, "owner_epoch": p.general_reset_revision,
+				"priority": 103, "sub": -1, "target": -1}
+	if p.hand_size() <= 1: return {}
+	for target in _benny_follower_candidates(p):
+		if players.has(target) and not _benny_followers.has(target):
+			return {"skill": "benny_follower", "recipient": target.seat_index, "owner_epoch": p.general_reset_revision,
+				"priority": -1, "sub": -1, "target": -1}
+	return {}
+
+func _ai_benny_action_current(p: Player, action: Dictionary) -> bool:
+	var expected = action.duplicate()
+	expected.erase("actor")
+	expected.erase("revision")
+	expected.erase("phase")
+	return _ai_benny_action(p, _ai_observation(p)) == expected
+
 func _ai_play_candidates(observation: Dictionary) -> Array:
 	_ai_offered_actions.clear()
 	var seat: Variant = observation.actor
@@ -2266,6 +2289,8 @@ func _ai_play_candidates(observation: Dictionary) -> Array:
 	var choices = _ai_sally_actions(p,observation)
 	var han = _ai_philipp_han_action(p)
 	if not han.is_empty(): choices.append(han)
+	var benny = _ai_benny_action(p, observation)
+	if not benny.is_empty(): choices.append(benny)
 	choices.append_array(_ai_tony_actions(p, observation))
 	if not _ai_simba_context.is_empty():
 		choices.append({"skill": "good_deed", "sub": -1, "target": -1, "priority": 96})
@@ -2357,6 +2382,12 @@ func _execute_ai_action(action: Dictionary):
 		if action.skill == "philipp_han_buy": await _activate_philipp_han(p)
 		else: await _spend_philipp_han_for_self(p, action.amount)
 		return
+	if action.get("skill", "") in ["benny_follower", "benny_speech"]:
+		if not _ai_benny_action_current(p, action): return
+		var target = players[action.recipient]
+		if action.skill == "benny_follower": await _perform_benny_follower(p, target)
+		else: await _perform_benny_speech(p, target)
+		return
 	if action.get("skill", "") in ["tony_gain", "tony_give", "tony_match", "basketball_strike"]:
 		if not _ai_tony_action_current(p, action): return
 		match action.skill:
@@ -2442,6 +2473,8 @@ func _run_ai_play(actor: Player):
 			if action.get("skill","") in ["paipian","spy"]: return _ai_sunny_action_current(actor,action)
 			if action.get("skill", "") in ["philipp_han_buy", "philipp_han_heal"]:
 				return _ai_philipp_han_action_current(actor, action)
+			if action.get("skill", "") in ["benny_follower", "benny_speech"]:
+				return _ai_benny_action_current(actor, action)
 			if action.get("skill", "") == "good_deed": return _ai_simba_action_current(actor, action)
 			if action.get("skill", "").begins_with("sally_"): return _ai_sally_action_current(actor, action)
 			if target == null: return true
@@ -11641,7 +11674,7 @@ func _try_benny_slander(record: DamageRecord) -> int:
 	if not record.dealt_damage() or record.smoking_hp_protected: return 0
 	var source = record.source
 	var target = record.target
-	if not _has_character_body(source) or not source.has_benny_slander() or not _is_human(source):
+	if not _has_character_body(source) or not source.has_benny_slander():
 		return 0
 	# The private window currently supports the complete choices for these
 	# targets. Do not offer a narrowed mandatory menu for the rest of the roster.
@@ -11658,8 +11691,12 @@ func _try_benny_slander(record: DamageRecord) -> int:
 			and _has_character_body(target) and target.is_alive() and target.general_reset_revision == target_reset \
 			and target.max_hp > 0 and source.benny_damage_count(target) >= 2
 	if not valid.call(): return 0
-	_set_input_player(source)
-	var confirm = await _show_choice_popup("【恶意中伤他人】是否对 %s 发动？" % target.player_name, ["发动"], valid)
+	var confirm: int
+	if _is_human(source):
+		_set_input_player(source)
+		confirm = await _show_choice_popup("【恶意中伤他人】是否对 %s 发动？" % target.player_name, ["发动"], valid)
+	else:
+		confirm = await _choose_ai_response(source, "benny_slander", [0], {"targets": [target.seat_index]})
 	if confirm == CHOICE_INVALID or not valid.call(): return CHOICE_INVALID
 	if confirm < 0: return 0
 	var intercepted = await _check_christine_ei(source, "恶意中伤他人")
@@ -11769,7 +11806,7 @@ func _benny_follower_candidates(source: Player) -> Array[Player]:
 		return []
 	return _character_targets(source).filter(func(target): return _paid_skill_target_allowed(source, target))
 
-func _perform_benny_follower(source: Player) -> int:
+func _perform_benny_follower(source: Player, ai_target: Player = null) -> int:
 	if _play_skill_execution_busy(): return 0
 	var candidates = _benny_follower_candidates(source)
 	if candidates.is_empty(): return 0
@@ -11782,12 +11819,16 @@ func _perform_benny_follower(source: Player) -> int:
 			and revision == turn_manager.get_context_revision() and source.general_reset_revision == source_reset
 	for child in _detail_popup_root.get_children(): child.queue_free()
 	_detail_popup_root.hide()
-	_set_input_player(source)
-	var labels = candidates.map(func(target): return "对%s施加【信徒】" % target.player_name)
-	var selected = await _show_choice_popup("【信徒】选择一名角色", labels, valid, true, STEP_SECONDS, [], true)
-	if selected == CHOICE_INVALID or not valid.call(): return CHOICE_INVALID
-	if selected < 0: return 0
-	var target: Player = candidates[selected]
+	var target = ai_target
+	if _is_human(source):
+		_set_input_player(source)
+		var labels = candidates.map(func(body): return "对%s施加【信徒】" % body.player_name)
+		var selected = await _show_choice_popup("【信徒】选择一名角色", labels, valid, true, STEP_SECONDS, [], true)
+		if selected == CHOICE_INVALID or not valid.call(): return CHOICE_INVALID
+		if selected < 0: return 0
+		target = candidates[selected]
+	elif not candidates.has(target):
+		return 0
 	if not _paid_skill_target_allowed(source, target): return CHOICE_INVALID
 	var target_reset = target.general_reset_revision
 	var current = func():
@@ -11818,7 +11859,7 @@ func _benny_speech_candidates(source: Player) -> Array[Player]:
 	# BN-Q13: only living player followers can be selected for Speech.
 	return followers.filter(func(body): return _paid_skill_target_allowed(source, body))
 
-func _perform_benny_speech(source: Player) -> int:
+func _perform_benny_speech(source: Player, ai_target: Player = null) -> int:
 	if _play_skill_execution_busy(): return 0
 	var candidates = _benny_speech_candidates(source)
 	if candidates.is_empty(): return 0
@@ -11827,12 +11868,16 @@ func _perform_benny_speech(source: Player) -> int:
 	var valid = func():
 		return _paid_skill_rps_valid(source, null, revision) and source.general_reset_revision == reset \
 			and source.has_benny_follower_skill() and _skill_active_for_turn(source, "科学演讲")
-	_set_input_player(source)
-	var labels = candidates.map(func(body): return "对%s发动【科学演讲】" % body.player_name)
-	var chosen = await _show_choice_popup("【科学演讲】选择一名信徒", labels, valid, true, STEP_SECONDS, [], true)
-	if chosen == CHOICE_INVALID or not valid.call(): return CHOICE_INVALID
-	if chosen < 0: return 0
-	var target: Player = candidates[chosen]
+	var target = ai_target
+	if _is_human(source):
+		_set_input_player(source)
+		var labels = candidates.map(func(body): return "对%s发动【科学演讲】" % body.player_name)
+		var chosen = await _show_choice_popup("【科学演讲】选择一名信徒", labels, valid, true, STEP_SECONDS, [], true)
+		if chosen == CHOICE_INVALID or not valid.call(): return CHOICE_INVALID
+		if chosen < 0: return 0
+		target = candidates[chosen]
+	elif not candidates.has(target):
+		return 0
 	var intercepted = await _check_christine_ei(source, "科学演讲")
 	if intercepted == CHOICE_INVALID or not valid.call(): return CHOICE_INVALID
 	if intercepted == 1: return 0

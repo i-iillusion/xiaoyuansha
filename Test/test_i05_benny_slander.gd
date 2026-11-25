@@ -16,6 +16,7 @@ func run():
 	var fixture = load("res://Test/i05_sally_jiegui_cases.gd").new()
 	var game = fixture.fixture(self, 1)
 	game.lan_enabled = false
+	game._ai_response_override = func(_view, _kind, _options): return -1
 	var benny: Player = game.players[2]
 	var target: Player = game.players[1]
 	var protector: Player = game.players[0]
@@ -99,6 +100,8 @@ func run():
 	await check_sally_smoke_skill_loss(fixture)
 	await check_sally_surgery_skill_loss(fixture)
 	await check_sealed_slander_default(fixture)
+	await check_benny_ai_slander(fixture)
+	await check_benny_ai_active_skills(fixture)
 	print("RESULT: %d asserts, %d failures" % [checks, failures])
 	quit(int(failures > 0))
 
@@ -991,6 +994,55 @@ func check_sealed_slander_default(fixture):
 		"BN-Q5 the seal ending restores Meat Forest and leaves Yingzi available")
 	bridge.game = null
 	bridge.queue_free()
+	await fixture.dispose(self, game)
+
+func check_benny_ai_slander(fixture):
+	var game: GameManager = fixture.fixture(self)
+	game.lan_enabled = false
+	game.game_mode = GameModes.CLASSIC
+	var benny: Player = game.players[1]
+	var target: Player = game.players[2]
+	benny.general_name = "本尼·康绸尔"
+	benny.benny_slander_enabled = true
+	game.players[0].identity = "主公"
+	benny.identity = "忠臣"
+	target.identity = "反贼"
+	target.identity_revealed = false
+	game.players[3].identity = "反贼"
+	game.players[4].identity = "内奸"
+	await game._deal_damage_result(benny, target, 1, PHYSICAL)
+	await game._deal_damage_result(benny, target, 1, PHYSICAL)
+	check(target.max_hp == 5 and benny.benny_damage_count(target) == 2,
+		"I05m-5a AI Slander declines against a hidden identity")
+	target.identity_revealed = true
+	await game._deal_damage_result(benny, target, 1, PHYSICAL)
+	check(target.max_hp == 4 and benny.benny_damage_count(target) == 0 and game._choice_prompt_stack.is_empty(),
+		"I05m-5a AI accepts Slander after public hostility and pays the normal activation threshold")
+	await fixture.dispose(self, game)
+
+func check_benny_ai_active_skills(fixture):
+	var game: GameManager = fixture.fixture(self, 1)
+	game.lan_enabled = false
+	var benny: Player = game.players[1]
+	benny.general_name = "本尼·康绸尔"
+	benny.benny_follower_enabled = true
+	benny.hand.assign([null, null, null])
+	game._benny_followers[game.players[0]] = benny
+	game._benny_followers[game.players[2]] = benny
+	var actions = game._ai_play_candidates(game._ai_observation(benny)).filter(func(action): return action.get("skill") == "benny_follower")
+	check(actions.size() == 1 and actions[0].recipient == 3,
+		"I05m-5a the AI places only on an unmarked player from the normal candidate list")
+	if actions.size() == 1: await game._execute_ai_action(actions[0])
+	check(benny.hand_size() == 2 and game._benny_followers.get(game.players[3]) == benny,
+		"I05m-5a AI Follower pays one real card and assigns the same ownership as human use")
+	game._rps_override = func(p): return GameManager.RPS_ROCK if p == benny else GameManager.RPS_SCISSORS
+	var speeches = game._ai_play_candidates(game._ai_observation(benny)).filter(func(action): return action.get("skill") == "benny_speech")
+	check(speeches.size() == 1 and speeches[0].recipient == 0,
+		"I05m-5a AI Speech opens only after crossing the strict majority")
+	if speeches.size() == 1: await game._execute_ai_action(speeches[0])
+	check(game.players[0].is_dead() and not game._benny_followers.has(game.players[0])
+		and game.turn_manager.phase_skill_used("benny_speech", benny.seat_index) and game._choice_prompt_stack.is_empty(),
+		"I05m-5a AI Speech shares real target consumption, RPS and death settlement")
 	await fixture.dispose(self, game)
 
 func check_follower_spy_order(mode: String):

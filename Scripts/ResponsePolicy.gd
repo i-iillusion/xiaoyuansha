@@ -8,7 +8,7 @@ static func choose(view: Dictionary, kind: String, options: Array) -> int:
 		return -1
 	if kind in ["basic", "awaken", "corruption_activate", "corruption_tie", "nathaniel_yingzi"]:
 		return options[0]
-	if kind == "heinrich_meme":
+	if kind in ["heinrich_meme", "benny_slander", "benny_speech"]:
 		return options[0] if _all_targets_hostile(view) else -1
 	if kind == "jack_speak_up":
 		if not _all_targets_hostile(view): return -1
