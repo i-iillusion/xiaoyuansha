@@ -10920,11 +10920,12 @@ func _perform_sally_woman(owner: Player, ai_target: Player = null) -> int:
 	_sally_woman_pending = lease
 	for child in _detail_popup_root.get_children(): child.queue_free()
 	_detail_popup_root.visible = false
-	var valid = func(): return is_same(_sally_woman_pending, lease) and not _game_over \
+	var current = func(): return is_same(_sally_woman_pending, lease) and not _game_over \
 		and revision == turn_manager.get_context_revision() and generation == _dying_lifecycle_generation \
-		and registry == unit_registry.generation() and space == terrain_markers() \
 		and _has_character_body(owner) and owner.has_sally_woman() and _can_use_play_skill(owner) \
-		and epoch == owner.general_reset_revision and snapshot.hand == owner.hand and snapshot.determined == owner.determined_cards \
+		and epoch == owner.general_reset_revision
+	var valid = func(): return current.call() and registry == unit_registry.generation() and space == terrain_markers() \
+		and snapshot.hand == owner.hand and snapshot.determined == owner.determined_cards \
 		and candidates.all(func(p): return _sally_woman_target_allowed(owner,p)) \
 		and target_states == candidates.map(func(p): return [p.general_reset_revision,p.gender])
 	var choice := -1
@@ -10939,6 +10940,12 @@ func _perform_sally_woman(owner: Player, ai_target: Player = null) -> int:
 		choice = await _wait_choice_prompt(prompt, answer, valid)
 	elif candidates.has(ai_target):
 		choice = candidates.find(ai_target) * snapshot.cards.size() + snapshot.defaults(1)[0]
+	if choice >= 0 and valid.call():
+		var intercepted = await _check_christine_ei(owner, "女人")
+		if intercepted == CHOICE_INVALID:
+			choice = CHOICE_INVALID
+		elif intercepted == 1:
+			choice = -1
 	var result = 0
 	if choice == CHOICE_INVALID or not valid.call(): result = CHOICE_INVALID
 	elif choice >= 0:
@@ -10952,15 +10959,20 @@ func _perform_sally_woman(owner: Player, ai_target: Player = null) -> int:
 			else:
 				if paid[0] != null: deck.discard(paid[0])
 				var target = candidates[target_index]
-				target.gender = "female"
-				_history_event("skill", "%s 发动【女人】：弃置1手牌，使%s变为女性" % [owner.player_name,target.player_name], owner, [target])
+				var targets: Array[Player] = [target]
+				var target_reset = target.general_reset_revision
 				var lose_woman = func(t: Player) -> int:
-					if t.gender == "female" or t.is_dead() or _is_kneeling(t): return 0
-					t.gender = "female"
-					_public_result("%s 因【呼吸】失败触发【女人】，变为女性" % t.player_name)
+					if t.gender == "female" or not _sally_woman_target_allowed(owner, t): return 0
+					targets.append(t)
 					return 1
-				if await _check_tim_breath(owner, "女人", [target], lose_woman) == CHOICE_INVALID: result = CHOICE_INVALID
+				if await _check_tim_breath(owner, "女人", targets, lose_woman) == CHOICE_INVALID or not current.call():
+					result = CHOICE_INVALID
 				else:
+					for body in targets:
+						if not _sally_woman_target_allowed(owner, body): continue
+						if body == target and body.general_reset_revision != target_reset: continue
+						body.gender = "female"
+						_history_event("skill", "%s 发动【女人】，使%s变为女性" % [owner.player_name,body.player_name], owner, [body])
 					_sync_all_ui()
 					result = 1
 	if is_same(_sally_woman_pending, lease): _sally_woman_pending = {}
@@ -12100,23 +12112,25 @@ func _perform_benny_follower(source: Player, ai_target: Player = null) -> int:
 	var current = func():
 		return valid.call() and _paid_skill_target_allowed(source, target) and target.general_reset_revision == target_reset
 	var intercepted = await _check_christine_ei(source, "信徒")
-	if intercepted == CHOICE_INVALID or not current.call(): return CHOICE_INVALID
 	if intercepted == 1: return 0
+	if intercepted == CHOICE_INVALID or not current.call(): return CHOICE_INVALID
 	var paid = await _select_hand_discard_result(source, 1, false, current)
 	if paid != HandDiscardOutcome.PAID:
 		return 0 if paid == HandDiscardOutcome.DECLINED else CHOICE_INVALID
-	if not _benny_followers.has(target):
-		_benny_followers[target] = source
-		_public_result("%s 使 %s 进入【信徒】状态" % [source.player_name, target.player_name])
-	else:
-		_public_result("%s 已是【信徒】，本次施加无效果" % target.player_name)
+	var targets: Array[Player] = [target]
 	var lose_bf = func(t: Player) -> int:
 		if not _paid_skill_target_allowed(source, t): return 0
-		if not _benny_followers.has(t):
-			_benny_followers[t] = source
-			_public_result("%s 使 %s 进入【信徒】状态" % [source.player_name, t.player_name])
+		targets.append(t)
 		return 1
-	if await _check_tim_breath(source, "信徒", [target], lose_bf) == CHOICE_INVALID: return CHOICE_INVALID
+	if await _check_tim_breath(source, "信徒", targets, lose_bf) == CHOICE_INVALID or not valid.call(): return CHOICE_INVALID
+	for body in targets:
+		if not _paid_skill_target_allowed(source, body): continue
+		if body == target and body.general_reset_revision != target_reset: continue
+		if not _benny_followers.has(body):
+			_benny_followers[body] = source
+			_public_result("%s 使 %s 进入【信徒】状态" % [source.player_name, body.player_name])
+		else:
+			_public_result("%s 已是【信徒】，本次施加无效果" % body.player_name)
 	_sync_all_ui()
 	return 1
 

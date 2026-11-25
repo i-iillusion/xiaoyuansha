@@ -63,6 +63,8 @@ func dispose_game(game) -> void:
 func run():
 	await load("res://Test/i05_tim_public_opening_cases.gd").new().run(self)
 	await check_breath_scope_and_ei_order()
+	await check_paid_follower_and_woman_breath()
+	await check_woman_borrowed_sword_order()
 	await check_breath_paixiong_interaction()
 	await check_breath_win_cards()
 	await check_remote_breath_reward_owner()
@@ -125,6 +127,85 @@ func check_breath_paixiong_interaction():
 			check(chest_windows.size() == 1 and tim.hp == 3 and stephen.hp == 4 and tim.hand_size() == 1,
 				"I05n-Q6 losing the original Breath costs 1 HP and its Strike continues")
 		await dispose_game(game)
+
+func check_paid_follower_and_woman_breath():
+	for skill in ["信徒", "女人"]:
+		for scenario in ["intercepted", "loss", "already_target"]:
+			var game: GameManager = tim_fixture(self)
+			game.lan_enabled = false
+			var tim: Player = game.players[1]
+			var actor: Player = game.players[2]
+			var target: Player = tim if scenario == "already_target" else game.players[3]
+			var christine: Player = game.players[4]
+			christine.general_name = "克莉丝汀·艾"
+			christine.christine_ei_enabled = true
+			actor.general_name = "本尼·康绸尔" if skill == "信徒" else "萨利·赛克斯"
+			actor.benny_follower_enabled = skill == "信徒"
+			actor.sally_woman_enabled = skill == "女人"
+			var fee = CardBase.create(CardData.CardSubType.PEACH)
+			actor.determined_cards.append(fee)
+			game.turn_manager.current_player_idx = actor.seat_index
+			game.turn_manager.play_actor_idx = actor.seat_index
+			var order: Array = []
+			game._christine_ei_override = func(_c, _actor, skill_id, _valid):
+				if skill_id == skill:
+					order.append(["èi", actor.determined_cards.has(fee)])
+					return "hp" if scenario == "intercepted" else ""
+				order.append([skill_id, game.deck._discard.has(fee)])
+				return ""
+			game._tim_breath_ask_override = func(_tim, _actor, skill_id, _valid):
+				if skill_id != skill: return false
+				var already_affected = game._benny_followers.has(target) if skill == "信徒" else target.gender == "female"
+				order.append(["ask", game.deck._discard.has(fee), already_affected])
+				return true
+			game._rps_override = func(p): return GameManager.RPS_ROCK if p == tim else GameManager.RPS_PAPER
+			var result: int
+			if skill == "信徒":
+				result = await game._perform_benny_follower(actor, target)
+			else:
+				result = await game._perform_sally_woman(actor, target)
+			var target_affected = game._benny_followers.get(target) == actor if skill == "信徒" else target.gender == "female"
+			var tim_affected = game._benny_followers.get(tim) == actor if skill == "信徒" else tim.gender == "female"
+			var label = "%s %s" % [skill, scenario]
+			if scenario == "intercepted":
+				check(result == 0 and order == [["èi", true]] and actor.determined_cards.has(fee)
+					and not target_affected and not tim_affected and christine.hp == 4,
+					"I05n-Q1 %s èi cancels original skill before payment or Breath" % label)
+			else:
+				var expected = [["èi", true]]
+				if scenario == "loss": expected.append_array([["ask", true, false], ["呼吸", true]])
+				check(result == 1 and order == expected and game.deck._discard.count(fee) == 1,
+					"I05n-Q1/Q3 %s fee precedes Breath, the effect waits and an original target cannot start Breath" % label)
+				check(target_affected and tim_affected and tim.hp == 4 and tim.hand_size() == 0,
+					"I05n-Q3 %s legal Tim receives the effect without loss of HP or another fee" % label)
+			await dispose_game(game)
+
+func check_woman_borrowed_sword_order():
+	var game: GameManager = tim_fixture(self)
+	game.lan_enabled = false
+	var tim: Player = game.players[1]
+	var sally: Player = game.players[2]
+	var target: Player = game.players[3]
+	sally.general_name = "萨利·赛克斯"
+	sally.sally_woman_enabled = true
+	sally.gender = "female"
+	sally.hand.assign([null, null])
+	sally.equip_card_to_slot("weapon", CardBase.create(CardData.CardSubType.CHIXIONG_SHUANGGU))
+	tim.hand.append(null)
+	game.turn_manager.current_player_idx = sally.seat_index
+	game.turn_manager.play_actor_idx = sally.seat_index
+	game._tim_breath_ask_override = func(_tim, _actor, skill, _valid): return skill == "女人"
+	game._rps_override = func(p): return GameManager.RPS_ROCK if p == tim else GameManager.RPS_SCISSORS
+	game._tim_breath_win_override = func(_tim, _actor, _options, _valid):
+		return {"mode": "card", "sub": CardData.CardSubType.BORROWED_SWORD}
+	game._borrowed_second_target_override = func(options): return options.find(target)
+	game._borrowed_strike_override = func(_actor, _target, _options): return CardData.CardSubType.STRIKE
+	var result = await game._perform_sally_woman(sally, target)
+	check(result == 1 and target.gender == "female" and target.hp == 4 and tim.hand_size() == 0,
+		"I05n-Q7 Tim's actual Borrowed Sword resolves its Strike before Woman finishes")
+	check(sally.hand_size() == 1 and sally.effective_weapon() == CardData.CardSubType.CHIXIONG_SHUANGGU,
+		"I05n-Q7 the hostile gender persists during the nested Strike and the actual sword draws one")
+	await dispose_game(game)
 
 func check_breath_scope_and_ei_order():
 	# 1) Same-region vs Cross-mountain, self exclusion, static passives exclusion, locked/awakening/limited skills
