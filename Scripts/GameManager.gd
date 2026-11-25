@@ -10558,7 +10558,7 @@ func _advance_sally_round_effects():
 func _sally_hp_is_protected(p: Player) -> bool:
 	var outside = not _mountain_judgment_contexts.is_empty() or turn_manager.skip_full_turn \
 		or _phase_actor(turn_manager.current_player_idx) != p
-	return SallySmokingState.protects_hp(p,outside)
+	return SallySmokingState.protects_hp(p,outside) and not _benny_has_skill_loss(p, "抽烟")
 
 func _lose_non_cost_hp(p: Player, amount: int):
 	if amount <= 0: return

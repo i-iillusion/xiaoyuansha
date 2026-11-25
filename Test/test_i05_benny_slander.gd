@@ -662,6 +662,14 @@ func check_smoking_slander(fixture):
 	await game._deal_damage_result(benny, sally, 1, PHYSICAL)
 	check(benny.benny_damage_count(sally) == 2 and sally.hp == 4,
 		"BN-Q5 a protected hit preserves stored slander eligibility")
+	# The candidate menu remains gated until the other Smoking effects are decided.
+	game._benny_skill_losses[sally] = {"抽烟": {"actor": sally}}
+	var prior_hp = sally.hp
+	game._lose_non_cost_hp(sally, 1)
+	check(sally.hp == prior_hp - 1 and sally.sally_smoke_active,
+		"BN-Q5 temporarily lost Smoking allows HP loss without clearing the established state")
+	await game._deal_damage_result(game.players[2], sally, 1, PHYSICAL)
+	check(sally.hp == prior_hp - 2, "BN-Q5 ordinary damage reduces HP during temporary Smoking loss")
 	await fixture.dispose(self, game)
 
 func check_campus_loss(fixture):
