@@ -103,6 +103,7 @@ func run():
 	await check_benny_ai_slander(fixture)
 	await check_benny_ai_active_skills(fixture)
 	await check_solo_benny_dodge_order(fixture)
+	await check_solo_benny_play_order(fixture)
 	print("RESULT: %d asserts, %d failures" % [checks, failures])
 	quit(int(failures > 0))
 
@@ -1079,6 +1080,41 @@ func check_solo_benny_dodge_order(fixture):
 	check(finished == [true] and follower.hp == original_hp and follower.hand_size() == 0
 		and not game._benny_followers.has(follower) and game._choice_prompt_stack.is_empty(),
 		"I05m-5b the follower pays its own Dodge and the original Strike resumes")
+	bridge.game = null
+	bridge.queue_free()
+	await fixture.dispose(self, game)
+
+func check_solo_benny_play_order(fixture):
+	var game: GameManager = fixture.fixture(self, 1)
+	game.lan_enabled = false
+	game.turn_manager.phase_changed.disconnect(game._on_phase_changed)
+	var benny: Player = game.players[0]
+	var actor: Player = game.players[1]
+	var follower: Player = game.players[2]
+	var target: Player = game.players[3]
+	benny.general_name = "本尼·康绸尔"
+	benny.benny_follower_enabled = true
+	follower.hand.assign([null])
+	game._benny_followers[follower] = benny
+	game._play_btn.hide()
+	game._end_play_btn.hide()
+	game._halt_countdown()
+	game.ai_driver.chooser = func(_view, _options): return -1
+	var bridge = LanGameBridge.new()
+	root.add_child(bridge)
+	bridge.game = game
+	var controls = load("res://Test/i05_sally_smoking_action_cases.gd").new()
+	game._run_ai_play(actor)
+	await process_frame
+	await process_frame
+	var label = "令%s对%s使用【杀】" % [follower.player_name, target.player_name]
+	check(game._play_actor() == actor and bridge.submit(0, controls.token(bridge, 0, label)),
+		"I05m-5b solo Benny can issue a legal Strike during another actor's AI PLAY")
+	for i in 4: await process_frame
+	check(target.hp == 4 and follower.hand_size() == 0 and not game._benny_followers.has(follower),
+		"I05m-5b the idle AI turn command uses the follower's real hand")
+	check(game.turn_manager.current_phase != TurnManager.Phase.PLAY and not game._countdown_active,
+		"I05m-5b the AI continues its own turn after the command")
 	bridge.game = null
 	bridge.queue_free()
 	await fixture.dispose(self, game)

@@ -355,6 +355,7 @@ var _summon_dragon_btn: Button
 var _roar_btn: Button
 var _basketball_strike_btn: Button
 var _jack_gang_btn: Button
+var _benny_order_btn: Button
 var _cancel_target_btn: Button
 var _confirm_target_btn: Button
 
@@ -728,6 +729,17 @@ func _create_ui():
 		_jack_gang_btn.offset_top = -64
 		_jack_gang_btn.offset_bottom = -16
 		_jack_gang_btn.pressed.connect(func(): _perform_jack_gang(_local_player()))
+		_benny_order_btn = Button.new()
+		_benny_order_btn.text = "命令信徒行动"
+		_benny_order_btn.z_index = 101
+		_benny_order_btn.hide()
+		$UI.add_child(_benny_order_btn)
+		_benny_order_btn.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
+		_benny_order_btn.offset_left = -184
+		_benny_order_btn.offset_right = -16
+		_benny_order_btn.offset_top = -64
+		_benny_order_btn.offset_bottom = -16
+		_benny_order_btn.pressed.connect(func(): _perform_benny_strike_order(_local_player()))
 	_debug_label.text = "初始化中..."
 	_countdown_label.text = ""
 	_log_label.text = ""
@@ -2456,6 +2468,9 @@ func _run_ai_play(actor: Player):
 			and turn_manager.same_effect_context(revision)
 	# 让阶段调用栈返回；连续AI回合不会同步递归推进。
 	await get_tree().process_frame
+	var offered_benny_orders: Array = []
+	if not lan_enabled:
+		await _offer_solo_benny_play_orders(offered_benny_orders, valid)
 	# Strategy only: heal self before cards when injured; normal skill eligibility
 	# and the same presentation delay are rechecked after every wait.
 	while valid.call() and _can_play_egg(actor) and actor.hp < actor.max_hp:
@@ -2482,6 +2497,8 @@ func _run_ai_play(actor: Player):
 			if TargetIdentity.resolve_live(players, unit_registry, action.target) != target: return false
 			return get_trick_targets(actor, int(action.sub)).has(target) if int(action.sub) in TARGET_TRICKS \
 				else _get_strike_targets(actor).has(target)
+		if not lan_enabled:
+			await _offer_solo_benny_play_orders(offered_benny_orders, valid)
 		return await ai_pacer.before_action(self, valid, eligible)
 	var result = await ai_driver.run(func(): return _ai_observation(actor),
 		_ai_play_candidates, _execute_ai_action, valid, before_execute)
@@ -11997,13 +12014,29 @@ func _benny_strike_orders(source: Player) -> Array[Dictionary]:
 			for target in targets: options.append({"body": body, "target": target, "sub": sub})
 	return options
 
-func _can_open_benny_strike_order(source: Player) -> bool:
-	return not _benny_followers.is_empty() and _can_command_benny_strike(source) and _choice_prompt_stack.is_empty() \
-		and _end_play_btn.visible and not _cancel_target_btn.visible and _active_play_selector() == null \
-		and _can_pause_idle_play_for_gang() and not _benny_strike_orders(source).is_empty()
+func _can_open_benny_strike_order(source: Player, solo_ai_turn: bool = false) -> bool:
+	if _benny_followers.is_empty() or not _can_command_benny_strike(source) or not _choice_prompt_stack.is_empty() \
+			or _cancel_target_btn.visible or _active_play_selector() != null:
+		return false
+	if solo_ai_turn:
+		var actor = _play_actor()
+		if lan_enabled or source != _local_player() or _is_human(actor) or not _can_use_play_skill(actor) \
+				or _play_skill_execution_busy() or _detail_popup_root.visible:
+			return false
+	elif not _end_play_btn.visible or not _can_pause_idle_play_for_gang():
+		return false
+	return not _benny_strike_orders(source).is_empty()
 
-func _perform_benny_strike_order(source: Player) -> void:
-	if not _can_open_benny_strike_order(source): return
+func _offer_solo_benny_play_orders(previous: Array, valid: Callable) -> void:
+	var source = _local_player()
+	while valid.call() and _can_open_benny_strike_order(source, true):
+		var options = _benny_strike_orders(source)
+		if options == previous: return
+		previous.assign(options)
+		if not await _perform_benny_strike_order(source, true): return
+
+func _perform_benny_strike_order(source: Player, solo_ai_turn: bool = false) -> bool:
+	if not _can_open_benny_strike_order(source, solo_ai_turn): return false
 	var options = _benny_strike_orders(source)
 	var original_actor = _play_actor()
 	var remaining = _step_remaining
@@ -12023,11 +12056,13 @@ func _perform_benny_strike_order(source: Player) -> void:
 			return "令%s发动【%s】" % [option.body.player_name, option.skill]
 		return "令%s对%s使用【%s】" % [option.body.player_name, option.target.player_name, CardData.get_type_name(option.sub)])
 	var pick = await _show_choice_popup("【信徒】选择命令", labels, can_choose, true, STEP_SECONDS, [], true)
+	var issued := false
 	if pick >= 0 and can_choose.call() and _benny_strike_orders(source).has(options[pick]):
 		var chosen = options[pick]
 		var intercepted = await _check_christine_ei(source, "信徒")
 		if intercepted == 0 and can_choose.call() and _benny_followers.get(chosen.body) == source:
 			_benny_followers.erase(chosen.body)
+			issued = true
 			_public_result("%s：%s" % [source.player_name, labels[pick]])
 			if not chosen.body.philipp_sealed and _paid_skill_target_allowed(source, chosen.body):
 				if chosen.get("skill", "") == "间谍":
@@ -12038,13 +12073,15 @@ func _perform_benny_strike_order(source: Player) -> void:
 					await _resolve_benny_snatch(chosen.body, chosen.target, same_play, revision)
 				else:
 					await _resolve_borrowed_strike(chosen.body, [chosen.target], chosen.sub, same_play, false, true)
-	if not same_play.call(): return
+	if not same_play.call(): return issued
 	if not original_actor.is_alive():
 		end_play_phase()
-		return
-	_restore_play_skill_buttons()
-	_start_play_countdown(remaining)
+		return issued
+	if not solo_ai_turn:
+		_restore_play_skill_buttons()
+		_start_play_countdown(remaining)
 	_sync_all_ui()
+	return issued
 
 func _benny_spy_order_available(body: Player) -> bool:
 	return _spy_eligible(body) and _phase_actor(turn_manager.current_player_idx) == body
@@ -17528,6 +17565,8 @@ func _process(delta: float):
 		var show_gang = turn_manager != null and not players.is_empty() and _can_start_jack_gang(_local_player())
 		if show_gang and not _jack_gang_btn.visible: _jack_gang_btn.move_to_front()
 		_jack_gang_btn.visible = show_gang
+	if is_instance_valid(_benny_order_btn):
+		_benny_order_btn.visible = turn_manager != null and not players.is_empty() and _can_open_benny_strike_order(_local_player())
 	if turn_manager != null and not players.is_empty(): _sync_unit_board()
 	if is_instance_valid(_egg_heal_btn) and turn_manager != null and not players.is_empty():
 		_egg_heal_btn.visible = not _game_over and _play_btn.visible and _can_play_egg(_play_actor()) \
