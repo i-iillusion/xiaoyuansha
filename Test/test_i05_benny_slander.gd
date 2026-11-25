@@ -89,6 +89,7 @@ func run():
 	await check_jack_skill_losses(fixture)
 	await check_heinrich_skill_loss(fixture)
 	await check_suppressed_dragon_turn()
+	await check_simba_skill_losses(fixture)
 	print("RESULT: %d asserts, %d failures" % [checks, failures])
 	quit(int(failures > 0))
 
@@ -1008,3 +1009,37 @@ func check_suppressed_dragon_turn():
 	check(game._play_actor() == dragon and game.fire_dragon_state.turn_count(id) == 3
 		and chris.fire_dragon_eggs == eggs, "BN-Q5 restored dragon plays again without a catch-up egg")
 	await fixture.dispose(self, game)
+
+func check_simba_skill_losses(fixture):
+	for lost in ["做好事", "急救"]:
+		var game: GameManager = fixture.fixture(self)
+		var simba: Player = game.players[0]
+		var target: Player = game.players[1]
+		simba.general_name = "辛巴·古德曼"
+		simba.max_hp = 5
+		simba.hp = 4
+		simba.simba_good_deeds_enabled = true
+		simba.simba_emergency_enabled = true
+		target.hp = 4
+		target.good_deed_marks = 1
+		var choices = [0, 0]
+		game._simba_deed_choice_override = func(_owner, candidates, reclaim, _valid):
+			choices[1 if reclaim else 0] += 1
+			return candidates.find(target)
+		var emergency = [0]
+		game._simba_emergency_choice_override = func(_owner, _target, _valid):
+			emergency[0] += 1
+			return 0
+		check(game._benny_supported_skill_losses(simba) == ["做好事", "急救"]
+			and game._apply_benny_skill_loss(simba, lost), "BN-Q5 only Simba's optional skills can be lost: " + lost)
+		check(await game._perform_good_deed(simba) == (0 if lost == "做好事" else 1)
+			and choices[0] == (0 if lost == "做好事" else 1), "BN-Q5 only Good Deed loss hides the active gift: " + lost)
+		await game._deal_damage_result(game.players[2], target, 1, PHYSICAL)
+		check(emergency[0] == (0 if lost == "急救" else 1) and target.hp == 4 and target.good_deed_marks == 2,
+			"BN-Q5 a lost skill leaves old marks and the other skill works: " + lost)
+		simba.hp = 0
+		await game._try_reclaim_good_deeds(simba, func(): return true)
+		check(choices[1] == (0 if lost == "做好事" else 1)
+			and target.good_deed_marks == (2 if lost == "做好事" else 0)
+			and simba.hp == (0 if lost == "做好事" else 2), "BN-Q5 only Good Deed loss prevents mark recovery: " + lost)
+		await fixture.dispose(self, game)

@@ -11571,7 +11571,7 @@ func _try_benny_slander(record: DamageRecord) -> int:
 		return 0
 	# The private window currently supports the complete choices for these
 	# targets. Do not offer a narrowed mandatory menu for the rest of the roster.
-	if not _has_character_body(target) or target.general_name not in ["史蒂芬·彼特先斯", "大卫·法米尔", "克莉丝汀·艾", "里奥·普利威尔", "凯文·罗本", "彼得·伊茨·朗·欧弗·约尔·欧耳·麦·彼茨尼兹", "布鲁斯·萨维奇", "杰基·斯特朗", "吉姆·芒顿", "比尔·盖伊", "桑尼·斯派", "麦克斯·欧尼斯特", "杰克·安格", "海因里希·迷因", "克里斯·西弗", "稻草人"]:
+	if not _has_character_body(target) or target.general_name not in ["史蒂芬·彼特先斯", "大卫·法米尔", "克莉丝汀·艾", "里奥·普利威尔", "凯文·罗本", "彼得·伊茨·朗·欧弗·约尔·欧耳·麦·彼茨尼兹", "布鲁斯·萨维奇", "杰基·斯特朗", "吉姆·芒顿", "比尔·盖伊", "桑尼·斯派", "麦克斯·欧尼斯特", "杰克·安格", "海因里希·迷因", "克里斯·西弗", "辛巴·古德曼", "稻草人"]:
 		return 0
 	var revision = turn_manager.get_context_revision()
 	var generation = _dying_lifecycle_generation
@@ -11648,6 +11648,8 @@ func _benny_supported_skill_losses(target: Player) -> Array[String]:
 		candidates.append("玩烂梗")
 	elif target.general_name == "克里斯·西弗":
 		candidates.assign(["偷药品", "火龙", "恶龙咆哮"])
+	elif target.general_name == "辛巴·古德曼":
+		candidates.assign(["做好事", "急救"])
 	return candidates.filter(func(skill_id): return not _benny_has_skill_loss(target, skill_id))
 
 func _commit_benny_slander_choice(source: Player, target: Player, lost_skill: String) -> bool:
@@ -13351,7 +13353,7 @@ func _try_simba_emergency(target: Player, chain: EffectChain) -> int:
 		if ei_em == CHOICE_INVALID or _game_over or generation != _dying_lifecycle_generation or not turn_manager.same_effect_context(revision):
 			_restore_input_owner()
 			return CHOICE_INVALID
-		if ei_em == 1: continue
+		if ei_em == 1 or _benny_has_skill_loss(owner, "急救"): continue
 		owner.lose_hp(1)
 		target.receive_good_deed()
 		_history_event("skill", "%s 发动【急救】：失去1体力，%s获得1额外体力和1好事" % [owner.player_name, target.player_name], owner, [target])
@@ -13428,10 +13430,12 @@ func _perform_good_deed(owner: Player) -> int:
 		if not valid.call() or not _good_deed_target_allowed(owner, target, false): result = CHOICE_INVALID
 		else:
 			var ei_gd = await _check_christine_ei(owner, "做好事")
-			if ei_gd != 0 or _game_over or generation != _dying_lifecycle_generation or not turn_manager.same_effect_context(revision):
+			if ei_gd != 0 or _game_over or generation != _dying_lifecycle_generation \
+					or not turn_manager.same_effect_context(revision) or _benny_has_skill_loss(owner, "做好事"):
 				if is_same(_simba_deed_pending, lease): _simba_deed_pending = {}
 				_restore_input_owner()
 				return CHOICE_INVALID if (ei_gd == CHOICE_INVALID or _game_over or generation != _dying_lifecycle_generation or not turn_manager.same_effect_context(revision)) else 0
+
 			owner.lose_hp(1)
 			target.receive_good_deed()
 			_history_event("skill", "%s 发动【做好事】：失去1体力，%s获得1额外体力和1好事" % [owner.player_name, target.player_name], owner, [target])
