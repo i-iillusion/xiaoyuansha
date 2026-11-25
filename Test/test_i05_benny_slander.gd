@@ -87,6 +87,7 @@ func run():
 	await check_sunny_spy_skill_losses(fixture)
 	await check_max_skill_losses(fixture)
 	await check_jack_skill_losses(fixture)
+	await check_heinrich_skill_loss(fixture)
 	print("RESULT: %d asserts, %d failures" % [checks, failures])
 	quit(int(failures > 0))
 
@@ -930,3 +931,32 @@ func check_jack_skill_losses(fixture):
 		check(retaliation.amount_with_jack_revenge(1) == 2,
 			"BN-Q5 locked Revenge doubles the matching damage while another skill is lost")
 		await fixture.dispose(self, game)
+
+func check_heinrich_skill_loss(fixture):
+	var game: GameManager = fixture.fixture(self)
+	var owner: Player = game.players[0]
+	var target: Player = game.players[1]
+	owner.general_name = "海因里希·迷因"
+	owner.gender = target.gender
+	owner.heinrich_homophobia_enabled = true
+	owner.heinrich_meme_enabled = true
+	owner.heinrich_meme_uses = 2
+	game.turn_manager.use_card("aoe", owner.seat_index)
+	game.turn_manager.use_card("aoe", owner.seat_index)
+	check(game._can_use_attack_aoe(owner) and game._benny_supported_skill_losses(owner) == ["玩烂梗"]
+		and game._apply_benny_skill_loss(owner, "玩烂梗"), "BN-Q5 only Meme is offered and its bonus limit starts available")
+	var sub = CardData.CardSubType.STRIKE
+	var action = game._record_card_action(owner, CardBase.create(sub))
+	check(await game._before_heinrich_card_effect(action, sub) == 0 and owner.heinrich_meme_counter.count(sub) == 0
+		and owner.heinrich_meme_uses == 2 and not game._can_use_attack_aoe(owner),
+		"BN-Q5 loss pauses Meme counting and extra AOE use while preserving previous activation progress")
+	game._complete_card_actions([action])
+	check(game._heinrich_strike_choice_available(owner, target),
+		"BN-Q5 the locked same-gender reaction remains eligible")
+	game.turn_manager.turn_id += 1
+	game._expire_benny_skill_losses(owner)
+	var next_action = game._record_card_action(owner, CardBase.create(sub))
+	check(await game._before_heinrich_card_effect(next_action, sub) == 0 and owner.heinrich_meme_counter.count(sub) == 1
+		and game._can_use_attack_aoe(owner), "BN-Q6 Meme card counting and the additional AOE use resume")
+	game._complete_card_actions([next_action])
+	await fixture.dispose(self, game)
