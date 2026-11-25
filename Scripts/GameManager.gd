@@ -13673,27 +13673,33 @@ func _activate_farming_upgrade(p: Player) -> int:
 	var general = p.awakening_revision
 	var empty = p.farm_empty_fields
 	var good = p.farm_good_fields
-	var valid = func():
+	var current = func():
 		return _david_rules_enabled and generation == _dying_lifecycle_generation \
 			and revision == turn_manager.get_context_revision() and is_same(_farming_upgrade_pending, lease) \
 			and _can_use_play_skill(p) and p.general_name == "大卫·法米尔" and _skill_active_for_turn(p, "种田") \
-			and p.awakening_revision == general and p.farm_empty_fields == empty and p.farm_good_fields == good
+			and p.awakening_revision == general
+	var valid = func(): return current.call() and p.farm_empty_fields == empty and p.farm_good_fields == good
 	var paid = await _select_hand_discard_result(p, 2, false, valid)
 	var result = 0
 	if paid == HandDiscardOutcome.PAID:
 		if valid.call():
-			p.farm_empty_fields -= 1
-			p.farm_good_fields += 1
-			_history_event("skill", "%s 发动【种田】：两张手牌将1块空田升级为好田（空田%d，好田%d）" \
-				% [p.player_name, p.farm_empty_fields, p.farm_good_fields], p)
+			var participants: Array[Player] = []
 			var lose_up = func(t: Player) -> int:
 				if t.farm_empty_fields < 1: return 0
-				t.farm_empty_fields -= 1
-				t.farm_good_fields += 1
-				_public_result("%s 借来的【种田】：1块空田升级为好田（空田%d，好田%d）" % [t.player_name, t.farm_empty_fields, t.farm_good_fields])
+				participants.append(t)
 				return 1
-			if await _check_tim_breath(p, "种田", [], lose_up) == CHOICE_INVALID: result = CHOICE_INVALID
+			if await _check_tim_breath(p, "种田", [], lose_up) == CHOICE_INVALID or not current.call() or p.farm_empty_fields < 1:
+				result = CHOICE_INVALID
 			else:
+				p.farm_empty_fields -= 1
+				p.farm_good_fields += 1
+				_history_event("skill", "%s 发动【种田】：两张手牌将1块空田升级为好田（空田%d，好田%d）" \
+					% [p.player_name, p.farm_empty_fields, p.farm_good_fields], p)
+				for participant in participants:
+					participant.farm_empty_fields -= 1
+					participant.farm_good_fields += 1
+					_public_result("%s 借来的【种田】：1块空田升级为好田（空田%d，好田%d）" % [
+						participant.player_name, participant.farm_empty_fields, participant.farm_good_fields])
 				_sync_all_ui()
 				result = 1
 		else: result = CHOICE_INVALID

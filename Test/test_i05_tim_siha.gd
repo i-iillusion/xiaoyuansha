@@ -661,7 +661,17 @@ func check_breath_lose_targets():
 	david.hand.assign([CardBase.create(CardData.CardSubType.STRIKE), CardBase.create(CardData.CardSubType.STRIKE)])
 	td.hand.assign([CardBase.create(CardData.CardSubType.PEACH)])
 	var td_hand_before = td.hand_size()
-	await g_david._activate_farming_upgrade(david)
+	var fee_cards = david.hand.duplicate()
+	var upgrade_offers: Array = []
+	g_david._tim_breath_ask_override = func(_t, _a, skill, _v):
+		if skill != "种田": return false
+		upgrade_offers.append([david.hand_size(), david.farm_empty_fields, david.farm_good_fields,
+			fee_cards.all(func(card): return g_david.deck._discard.count(card) == 1)])
+		return true
+	var upgrade = await g_david._activate_farming_upgrade(david)
+	check(upgrade == 1 and upgrade_offers == [[0, 1, 0, true]]
+		and david.farm_empty_fields == 0 and david.farm_good_fields == 1,
+		"I05n-Q7 David pays both cards before Breath and converts the field after it")
 	check(td.farm_empty_fields == 0 and td.farm_good_fields == 1 and td.hand_size() == td_hand_before,
 		"I05n-Q3b1 David upgrade upgrades Tim empty field to good field without discarding 2 cards")
 	check(g_david._can_pay_farming_peach(td) and not g_david._farming_nullification_choices(td).is_empty(),
