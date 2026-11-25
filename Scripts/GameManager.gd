@@ -10963,7 +10963,8 @@ func _basketball_match_participants(owner: Player) -> Array[Player]:
 	return result
 
 func _can_use_basketball_match(owner: Player) -> bool:
-	if not _can_use_play_skill(owner) or not owner.has_tony_match() or not _skill_active_for_turn(owner, "篮球比赛"):
+	if not _can_use_play_skill(owner) or not owner.has_tony_match() or not _skill_active_for_turn(owner, "篮球比赛") \
+			or _benny_has_skill_loss(owner, "篮球"):
 		return false
 	if turn_manager.rounds == null or owner.tony_match_round == turn_manager.rounds.round_id:
 		return false
@@ -11079,7 +11080,8 @@ func _choose_basketball_fangtian_targets(actor: Player, candidates: Array[Player
 	return result
 
 func _open_tony_basketball_play_choice(p: Player) -> void:
-	if not _can_use_play_skill(p) or not p.has_tony_basketball() or _play_skill_execution_busy():
+	if not _can_use_play_skill(p) or not p.has_tony_basketball() or _play_skill_execution_busy() \
+			or _benny_has_skill_loss(p, "篮球"):
 		return
 	var labels: Array[String] = []
 	if p.hand_size() > 0: labels.append("弃一张手牌，获得1个篮球")
@@ -11092,7 +11094,8 @@ func _open_tony_basketball_play_choice(p: Player) -> void:
 	var reset = p.general_reset_revision
 	var current = func():
 		return revision == turn_manager.get_context_revision() and generation == _dying_lifecycle_generation \
-			and _can_use_play_skill(p) and p.has_tony_basketball() and reset == p.general_reset_revision
+			and _can_use_play_skill(p) and p.has_tony_basketball() and reset == p.general_reset_revision \
+			and not _benny_has_skill_loss(p, "篮球")
 	_set_input_player(p)
 	var choice = await _show_choice_popup("【篮球】选择操作", labels, current)
 	if choice < 0 or not current.call():
@@ -11116,7 +11119,7 @@ func _activate_tony_gain_basketball(p: Player) -> int:
 	var current = func():
 		return not _game_over and generation == _dying_lifecycle_generation and turn_manager.same_effect_context(revision) \
 			and is_same(_tony_skill_pending, lease) and _can_use_play_skill(p) \
-			and p.has_tony_basketball() and p.general_reset_revision == general
+			and p.has_tony_basketball() and p.general_reset_revision == general and not _benny_has_skill_loss(p, "篮球")
 	var paid = await _select_hand_discard_result(p, 1, false, current)
 	var result = 0
 	if paid == HandDiscardOutcome.PAID and current.call():
@@ -11147,7 +11150,7 @@ func _activate_tony_give_basketball(p: Player, preset_target: Player = null, pre
 			and registry_generation == unit_registry.generation() \
 			and revision == turn_manager.get_context_revision() \
 			and is_same(_tony_skill_pending, lease) and _can_use_play_skill(p) \
-			and p.has_tony_basketball() and p.general_reset_revision == general \
+			and p.has_tony_basketball() and p.general_reset_revision == general and not _benny_has_skill_loss(p, "篮球") \
 			and p.basketball_marks == marks_before
 	var result = 0
 	var target: Player = preset_target
@@ -11300,6 +11303,7 @@ func _perform_basketball_match(owner: Player) -> int:
 	if participants.is_empty(): return 0
 	var ei_tm = await _check_christine_ei(owner, "篮球比赛")
 	if ei_tm != 0: return CHOICE_INVALID if ei_tm == CHOICE_INVALID else 0
+	if _benny_has_skill_loss(owner, "篮球"): return 0
 	var lease = {"owner": owner, "skill": "tony_match"}
 	_tony_skill_pending = lease
 	var generation = _dying_lifecycle_generation
@@ -11571,7 +11575,7 @@ func _try_benny_slander(record: DamageRecord) -> int:
 		return 0
 	# The private window currently supports the complete choices for these
 	# targets. Do not offer a narrowed mandatory menu for the rest of the roster.
-	if not _has_character_body(target) or target.general_name not in ["史蒂芬·彼特先斯", "大卫·法米尔", "克莉丝汀·艾", "里奥·普利威尔", "凯文·罗本", "彼得·伊茨·朗·欧弗·约尔·欧耳·麦·彼茨尼兹", "布鲁斯·萨维奇", "杰基·斯特朗", "吉姆·芒顿", "比尔·盖伊", "桑尼·斯派", "麦克斯·欧尼斯特", "杰克·安格", "海因里希·迷因", "克里斯·西弗", "辛巴·古德曼", "稻草人"]:
+	if not _has_character_body(target) or target.general_name not in ["史蒂芬·彼特先斯", "大卫·法米尔", "克莉丝汀·艾", "里奥·普利威尔", "凯文·罗本", "彼得·伊茨·朗·欧弗·约尔·欧耳·麦·彼茨尼兹", "布鲁斯·萨维奇", "杰基·斯特朗", "吉姆·芒顿", "比尔·盖伊", "桑尼·斯派", "麦克斯·欧尼斯特", "杰克·安格", "海因里希·迷因", "克里斯·西弗", "辛巴·古德曼", "托尼·巴斯基得博", "稻草人"]:
 		return 0
 	var revision = turn_manager.get_context_revision()
 	var generation = _dying_lifecycle_generation
@@ -11650,6 +11654,8 @@ func _benny_supported_skill_losses(target: Player) -> Array[String]:
 		candidates.assign(["偷药品", "火龙", "恶龙咆哮"])
 	elif target.general_name == "辛巴·古德曼":
 		candidates.assign(["做好事", "急救"])
+	elif target.general_name == "托尼·巴斯基得博":
+		candidates.assign(["篮球", "篮球比赛"])
 	return candidates.filter(func(skill_id): return not _benny_has_skill_loss(target, skill_id))
 
 func _commit_benny_slander_choice(source: Player, target: Player, lost_skill: String) -> bool:

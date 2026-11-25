@@ -90,6 +90,7 @@ func run():
 	await check_heinrich_skill_loss(fixture)
 	await check_suppressed_dragon_turn()
 	await check_simba_skill_losses(fixture)
+	await check_tony_match_dependency(fixture)
 	print("RESULT: %d asserts, %d failures" % [checks, failures])
 	quit(int(failures > 0))
 
@@ -1043,3 +1044,40 @@ func check_simba_skill_losses(fixture):
 			and target.good_deed_marks == (2 if lost == "做好事" else 0)
 			and simba.hp == (0 if lost == "做好事" else 2), "BN-Q5 only Good Deed loss prevents mark recovery: " + lost)
 		await fixture.dispose(self, game)
+
+func check_tony_match_dependency(fixture):
+	var game: GameManager = fixture.fixture(self)
+	var tony: Player = game.players[0]
+	tony.general_name = "托尼·巴斯基得博"
+	tony.tony_basketball_enabled = true
+	tony.tony_match_enabled = true
+	for body in game.players:
+		body.gain_basketball_marks(1, true)
+	check(game._can_use_basketball_match(tony) and game._benny_supported_skill_losses(tony) == ["篮球", "篮球比赛"]
+		and game._apply_benny_skill_loss(tony, "篮球"), "BN-Q5 Basketball may be lost while Match normally has eligible participants")
+	var round_before = tony.tony_match_round
+	check(not game._can_use_basketball_match(tony) and await game._perform_basketball_match(tony) == 0
+		and tony.tony_match_round == round_before and tony.basketball_marks == 1,
+		"BN-Q5 Basketball loss blocks Match before payment or quota")
+	var follower: Player = game.players[1]
+	tony.hand.assign([null])
+	check(await game._activate_tony_gain_basketball(tony) == 0
+		and await game._activate_tony_give_basketball(tony, follower, 1) == 0
+		and tony.hand_size() == 1 and tony.basketball_marks == 1,
+		"BN-Q5 Basketball loss prevents its own gain and give costs")
+	game.turn_manager.current_player_idx = follower.seat_index
+	game.turn_manager.play_actor_idx = follower.seat_index
+	check(not game._can_use_basketball_strike(follower) and await game._perform_basketball_strike(follower) == 0
+		and follower.basketball_marks == 1 and follower.playing_basketball,
+		"BN-Q5 existing marks and playing state survive, but cannot pay for a basketball strike")
+	game.turn_manager.current_player_idx = tony.seat_index
+	game.turn_manager.play_actor_idx = tony.seat_index
+	game.turn_manager.turn_id += 1
+	game._expire_benny_skill_losses(tony)
+	check(game._can_use_basketball_match(tony) and game._apply_benny_skill_loss(tony, "篮球比赛")
+		and not game._can_use_basketball_match(tony), "BN-Q5 recovery restores Match, which can also be lost on its own")
+	game.turn_manager.current_player_idx = follower.seat_index
+	game.turn_manager.play_actor_idx = follower.seat_index
+	check(game._can_use_basketball_strike(follower) and follower.basketball_marks == 1 and follower.playing_basketball,
+		"BN-Q5 the old state resumes after Basketball returns, even when Match is lost")
+	await fixture.dispose(self, game)
