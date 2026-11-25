@@ -78,10 +78,11 @@ static func end_turn(p: Player, turn: int, skipped: bool) -> bool:
 
 # Gender changes at entry to END; the response boost lasts through all END
 # continuations and is retired only by end_turn at the full-turn boundary.
-static func enter_end(p: Player, turn: int, skipped: bool) -> bool:
+static func enter_end(p: Player, turn: int, skipped: bool, restore_gender: bool = true) -> bool:
 	if not enabled(p) or not p.is_alive() or skipped or turn != p.sally_smoke_last_start \
 		or p.sally_female_end_turn != turn: return false
-	p.gender = "female"
+	if restore_gender:
+		p.gender = "female"
 	p.sally_female_end_turn = -1
 	return true
 

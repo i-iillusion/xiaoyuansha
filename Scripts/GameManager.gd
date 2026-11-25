@@ -43,6 +43,7 @@ const BENNY_SKILL_LOSS_TARGETS = {
 	"菲利普·霓虹": ["日式英语", "下番", "九莲宝灯"],
 	"安普提·斯丢皮得": ["苕", "是~啊~"],
 	"桑尼·泰姆": ["相位俯冲"],
+	"萨利·赛克斯": ["抽烟", "肺部手术"],
 }
 var _benny_skill_losses: Dictionary = {}
 var _benny_followers: Dictionary[Player, Player] = {}
@@ -2194,10 +2195,10 @@ func _ai_sally_actions(owner: Player, view: Dictionary) -> Array:
 	var choices: Array = []
 	var status = own.get("sally", {})
 	if _can_use_sally_turn_skill(owner):
-		if SallySmokingState.can_operate(owner) and own.hand_count > 0 \
+		if _skill_active_for_turn(owner, "肺部手术") and SallySmokingState.can_operate(owner) and own.hand_count > 0 \
 				and not status.get("surgery_pending", false) and not status.get("surgery_active", false):
 			choices.append({"skill":"sally_surgery", "priority":102})
-		if SallySmokingState.can_smoke(owner) and own.hp > SallySmokingState.cost(owner):
+		if _skill_active_for_turn(owner, "抽烟") and SallySmokingState.can_smoke(owner) and own.hp > SallySmokingState.cost(owner):
 			choices.append({"skill":"sally_smoke", "priority":91, "fee":SallySmokingState.cost(owner)})
 	var armor = owner.get_equipment_card("armor")
 	if owner.has_jiegui() and own.hp < own.max_hp and armor != null and armor.sub_type == CardData.CardSubType.SILVER_LION:
@@ -2537,7 +2538,7 @@ func _do_end(pid: int):
 	var revision = turn_manager.get_context_revision()
 	var turn = turn_manager.turn_id
 	var ending_body = _phase_actor(pid)
-	SallySmokingState.enter_end(ending_body,turn,turn_manager.skip_full_turn)
+	SallySmokingState.enter_end(ending_body,turn,turn_manager.skip_full_turn,not _benny_has_skill_loss(ending_body, "抽烟"))
 	var key = "%d:%d" % [generation, turn]
 	if _tuanfei_end_frames.has(key): return
 	var frame = {"state": "waiting"}
@@ -4982,7 +4983,7 @@ func _resolve_paid_aoe(p: Player, required_sub: CardData.CardSubType, card_name:
 enum BasicResponseOutcome { DECLINED, PAID, INVALIDATED }
 
 func _sally_response_count(user: Player) -> int:
-	return 2 if SallySmokingState.doubles_response(user, turn_manager.turn_id) else 1
+	return 2 if SallySmokingState.doubles_response(user, turn_manager.turn_id) and not _benny_has_skill_loss(user, "抽烟") else 1
 
 func _ask_basic_card_responses(p: Player, expected: CardData.CardSubType, prompt: Callable, count: int, decision: Callable = Callable()) -> BasicResponseOutcome:
 	for index in range(1, count + 1):
@@ -10570,9 +10571,11 @@ func _perform_sally_smoking(owner: Player, operation: bool = false) -> int:
 	if not is_instance_valid(owner) or not _can_use_sally_turn_skill(owner) \
 		or _play_skill_execution_busy(): return SallySkillOutcome.DECLINED
 	_advance_sally_round_effects()
+	var skill_id = "肺部手术" if operation else "抽烟"
+	if not _skill_active_for_turn(owner, skill_id): return SallySkillOutcome.DECLINED
 	if operation:
-		if not _skill_active_for_turn(owner, "肺部手术") or not SallySmokingState.can_operate(owner) or owner.hand_size() < 1: return SallySkillOutcome.DECLINED
-	elif not _skill_active_for_turn(owner, "抽烟") or not SallySmokingState.can_smoke(owner): return SallySkillOutcome.DECLINED
+		if not SallySmokingState.can_operate(owner) or owner.hand_size() < 1: return SallySkillOutcome.DECLINED
+	elif not SallySmokingState.can_smoke(owner): return SallySkillOutcome.DECLINED
 	var revision = turn_manager.get_context_revision()
 	var generation = _dying_lifecycle_generation
 	var epoch = owner.general_reset_revision
@@ -10587,6 +10590,7 @@ func _perform_sally_smoking(owner: Player, operation: bool = false) -> int:
 		and generation == _dying_lifecycle_generation and turn_manager.same_effect_context(revision) \
 		and _has_character_body(owner) and _can_use_sally_turn_skill(owner) and epoch == owner.general_reset_revision
 	var valid = func(): return continuation.call() and SallySmokingState.enabled(owner) \
+		and _skill_active_for_turn(owner, skill_id) \
 		and state == [owner.hp,owner.gender,owner.sally_smoke_uses,owner.sally_surgery_pending,owner.sally_surgery_active] \
 		and (SallySmokingState.can_operate(owner) and snapshot.hand == owner.hand and snapshot.determined == owner.determined_cards if operation else SallySmokingState.can_smoke(owner) and fee == SallySmokingState.cost(owner))
 	_set_input_player(owner)
@@ -10609,8 +10613,8 @@ func _perform_sally_smoking(owner: Player, operation: bool = false) -> int:
 	var result = SallySkillOutcome.DECLINED
 	if choice == CHOICE_INVALID or not valid.call(): result = CHOICE_INVALID
 	elif choice == 0:
-		var ei_sally = await _check_christine_ei(owner, "肺部手术" if operation else "抽烟")
-		var sally_ok = continuation.call()
+		var ei_sally = await _check_christine_ei(owner, skill_id)
+		var sally_ok = continuation.call() and not _benny_has_skill_loss(owner, skill_id)
 		if ei_sally != 0 or not sally_ok:
 			if is_same(_sally_skill_pending, lease): _sally_skill_pending = {}
 			_restore_input_owner()

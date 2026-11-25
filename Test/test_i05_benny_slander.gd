@@ -96,6 +96,8 @@ func run():
 	await check_philipp_han_skill_loss(fixture)
 	await check_native_sao_skill_loss(fixture)
 	await check_phase_dive_skill_loss(fixture)
+	await check_sally_smoke_skill_loss(fixture)
+	await check_sally_surgery_skill_loss(fixture)
 	print("RESULT: %d asserts, %d failures" % [checks, failures])
 	quit(int(failures > 0))
 
@@ -861,7 +863,7 @@ func check_phase_dive_skill_loss(fixture):
 	bridge.game = game
 	var controls = load("res://Test/i05_sally_smoking_action_cases.gd").new()
 	var completed: Array = []
-	run_sunny_borrowed_sword(game, benny, completed)
+	run_benny_test_card(game, benny, CardData.CardSubType.BORROWED_SWORD, completed)
 	check(sunny.hp == 1 and benny.benny_damage_count(sunny) == 2 and bridge.input_owner() == benny.seat_index,
 		"BN-Q5 Sunny can borrow a weapon against himself and Benny owns the second hit")
 	check(bridge.submit(1, controls.token(bridge, 1, "发动"))
@@ -876,9 +878,81 @@ func check_phase_dive_skill_loss(fixture):
 	bridge.queue_free()
 	await fixture.dispose(self, game)
 
-func run_sunny_borrowed_sword(game: GameManager, first: Player, completed: Array) -> void:
-	await game.execute_card_on_target(first, CardData.CardSubType.BORROWED_SWORD)
+func run_benny_test_card(game: GameManager, target: Player, sub: int, completed: Array) -> void:
+	await game.execute_card_on_target(target, sub)
 	completed.append(true)
+
+func check_sally_smoke_skill_loss(fixture):
+	var game: GameManager = fixture.fixture(self)
+	var sally: Player = game.players[0]
+	var benny: Player = game.players[1]
+	var turn = game.turn_manager.turn_id
+	sally.sally_smoking_enabled = true
+	sally.gender = "male"
+	sally.sally_boost_turn = turn
+	sally.sally_female_end_turn = turn
+	sally.sally_smoke_last_start = turn
+	sally.hand.assign([null, null])
+	benny.general_name = "本尼·康绸尔"
+	benny.benny_slander_enabled = true
+	benny.note_benny_damage_to(sally)
+	benny.hand.assign([null, null])
+	benny.equip_card_to_slot("weapon", CardBase.create(CardData.CardSubType.LIANNU))
+	game._borrowed_second_target_override = func(options): return options.find(sally)
+	game._borrowed_strike_override = func(_p, _t, _options): return CardData.CardSubType.STRIKE
+	var bridge = LanGameBridge.new()
+	root.add_child(bridge)
+	bridge.game = game
+	var controls = load("res://Test/i05_sally_smoking_action_cases.gd").new()
+	var borrowed: Array = []
+	run_benny_test_card(game, benny, CardData.CardSubType.BORROWED_SWORD, borrowed)
+	check(bridge.submit(1, controls.token(bridge, 1, "发动"))
+		and bridge.submit(0, controls.token(bridge, 0, "暂失【抽烟】")) and borrowed == [true]
+		and sally.hp == 2 and game._sally_response_count(sally) == 1,
+		"BN-Q5 borrowed damage temporarily removes Smoking from the boosted active turn")
+	game._dodge_override = Callable()
+	var strike: Array = []
+	var prior_hp = benny.hp
+	run_benny_test_card(game, benny, CardData.CardSubType.STRIKE, strike)
+	await process_frame
+	check(bridge.submit(1, controls.token(bridge, 1, "出【闪】")), "BN-Q5 the target can use one Dodge")
+	for i in 4: await process_frame
+	check(strike == [true] and benny.hand_size() == 0 and benny.hp == prior_hp,
+		"BN-Q5 one Dodge completes the new Strike while Smoking is absent")
+	game.turn_manager.phase_changed.disconnect(game._on_phase_changed)
+	game.turn_manager.current_phase = TurnManager.Phase.END
+	await game._do_end(sally.seat_index)
+	check(sally.gender == "male" and sally.sally_female_end_turn == -1 and sally.sally_boost_turn == -1,
+		"BN-Q5 actual END consumes the gender change without changing Sally back to female")
+	bridge.game = null
+	bridge.queue_free()
+	await fixture.dispose(self, game)
+
+func check_sally_surgery_skill_loss(fixture):
+	var game: GameManager = fixture.fixture(self)
+	var sally: Player = game.players[0]
+	sally.sally_smoking_enabled = true
+	sally.sally_surgery_enabled = true
+	sally.sally_smoke_uses = 3
+	sally.sally_surgery_active = true
+	sally.hand.assign([null])
+	check(game._benny_supported_skill_losses(sally) == ["抽烟", "肺部手术"]
+		and game._apply_benny_skill_loss(sally, "肺部手术"), "BN-Q5 Sally's locked skills are excluded")
+	check(await game._perform_sally_smoking(sally, true) == GameManager.SallySkillOutcome.DECLINED and sally.hand_size() == 1,
+		"BN-Q5 lost Surgery cannot be initiated again")
+	var bridge = LanGameBridge.new()
+	root.add_child(bridge)
+	bridge.game = game
+	var controls = load("res://Test/i05_sally_smoking_action_cases.gd").new()
+	var smoked: Array = []
+	controls.begin(game, sally, false, smoked)
+	check(bridge.submit(0, controls.token(bridge, 0, "确认抽烟"))
+		and smoked == [GameManager.SallySkillOutcome.APPLIED] and sally.hp == 3
+		and sally.sally_smoke_uses == 4 and sally.sally_surgery_active,
+		"BN-Q5 established Surgery still waives the cost of a real Smoking activation")
+	bridge.game = null
+	bridge.queue_free()
+	await fixture.dispose(self, game)
 
 func check_follower_spy_order(mode: String):
 	var fixture = load("res://Test/h02_integration_cases.gd").new()
