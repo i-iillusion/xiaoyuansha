@@ -65,6 +65,8 @@ func run():
 	await check_breath_scope_and_ei_order()
 	await check_paid_follower_and_woman_breath()
 	await check_paid_skill_after_breath_dying()
+	await check_good_deed_breath_window()
+	await check_surgery_breath_window()
 	await check_woman_borrowed_sword_order()
 	await check_breath_paixiong_interaction()
 	await check_breath_win_cards()
@@ -237,6 +239,91 @@ func check_paid_skill_after_breath_dying():
 				check(target.gender == ("female" if rescued else "male") and game._sally_woman_pending.is_empty(),
 					"I05n-Q8 %s only a surviving Sally changes the target's gender" % label)
 			await dispose_game(game)
+
+func check_good_deed_breath_window():
+	for scenario in ["declined", "lost", "damage", "transferred", "fatal"]:
+		var game: GameManager = tim_fixture(self)
+		game.lan_enabled = false
+		var tim: Player = game.players[1]
+		var simba: Player = game.players[2]
+		var recipient: Player = game.players[3]
+		var rescuer: Player = game.players[4]
+		simba.general_name = "辛巴·古德曼"
+		simba.simba_good_deeds_enabled = true
+		simba.hp = 1
+		var peach = CardBase.create(CardData.CardSubType.PEACH)
+		rescuer.determined_cards.append(peach)
+		if scenario == "damage":
+			rescuer.determined_cards.append(CardBase.create(CardData.CardSubType.PEACH))
+		if scenario == "transferred":
+			recipient.determined_cards.append(CardBase.create(CardData.CardSubType.SACRIFICE))
+			game._sacrifice_actor_override = func(actor, subject, _amount):
+				return actor == recipient and subject == simba
+		game.turn_manager.current_player_idx = simba.seat_index
+		game.turn_manager.play_actor_idx = simba.seat_index
+		game._simba_deed_choice_override = func(_owner, candidates, reclaim, _valid):
+			return -1 if reclaim else candidates.find(recipient)
+		var offered: Array = []
+		game._tim_breath_ask_override = func(_tim, actor, skill, _valid):
+			if skill != "做好事" or actor != simba: return false
+			offered.append([simba.hp, simba.is_dying(), recipient.hp, recipient.good_deed_marks])
+			return scenario != "declined"
+		game._rps_override = func(p):
+			if p == tim: return GameManager.RPS_ROCK
+			return GameManager.RPS_SCISSORS if scenario in ["damage", "transferred", "fatal"] else GameManager.RPS_PAPER
+		var rescue_windows: Array = []
+		game._rescue_choice_override = func(actor, dying, _options):
+			if actor != rescuer: return -1
+			rescue_windows.append([dying.hp, recipient.good_deed_marks, tim.good_deed_marks])
+			return -1 if scenario == "fatal" else CardData.CardSubType.PEACH
+		var result = await game._perform_good_deed(simba)
+		check(offered == [[0, true, 5, 0]],
+			"I05n-Q9 Good Deed %s offers Breath after paying to DYING and before the grant" % scenario)
+		if scenario == "fatal":
+			check(rescue_windows == [[-1, 0, 0]] and simba.is_dead()
+				and not game._game_over and game._dying_contexts.is_empty(),
+				"I05n-Q10 the nested Breath damage causes final death in a continuing game")
+			check(recipient.hp == 5 and recipient.good_deed_marks == 0 and tim.good_deed_marks == 0
+				and game._simba_deed_pending.is_empty(),
+				"I05n-Q10 Good Deed grants neither HP nor a marker after Simba dies during Breath")
+			await dispose_game(game)
+			continue
+		var expected = [[-1, 0, 0], [0, 0, 0]] if scenario == "damage" else [[0, 1, int(scenario == "lost")]]
+		check(rescue_windows == expected and simba.hp == 1 and game._dying_contexts.is_empty(),
+			"I05n-Q9 Good Deed %s separates nested damage rescue from ordinary fee rescue" % scenario)
+		check(result == 1 and recipient.hp == (5 if scenario == "transferred" else 6) and recipient.good_deed_marks == 1
+			and tim.good_deed_marks == int(scenario == "lost") and tim.hp == (5 if scenario == "lost" else 4)
+			and recipient.hand_size() == 0,
+			"I05n-Q9 Good Deed %s grants the original effect once and includes a losing Tim" % scenario)
+		await dispose_game(game)
+
+func check_surgery_breath_window():
+	var game: GameManager = tim_fixture(self)
+	game.lan_enabled = false
+	var tim: Player = game.players[1]
+	var sally: Player = game.players[2]
+	sally.general_name = "萨利·赛克斯"
+	sally.sally_smoking_enabled = true
+	sally.sally_surgery_enabled = true
+	sally.sally_smoke_uses = 3
+	game.turn_manager.current_player_idx = sally.seat_index
+	game.turn_manager.play_actor_idx = sally.seat_index
+	var fee = CardBase.create(CardData.CardSubType.PEACH)
+	sally.determined_cards.append(fee)
+	var paid_round = game.turn_manager.rounds.round_id
+	var observed: Array = []
+	game._tim_breath_ask_override = func(_tim, _actor, skill, _valid):
+		if skill != "肺部手术": return false
+		observed.append([game.deck._discard.count(fee), sally.sally_surgery_pending, sally.sally_surgery_due_round])
+		return true
+	game._rps_override = func(p): return GameManager.RPS_ROCK if p == tim else GameManager.RPS_PAPER
+	var result = await game._perform_sally_smoking(sally, true)
+	check(observed == [[1, false, -1]] and tim.hp == 3,
+		"I05n-Q7 the surgery fee is paid before Breath and losing Tim cannot receive the effect")
+	check(result == GameManager.SallySkillOutcome.APPLIED and sally.sally_surgery_pending
+		and not sally.sally_surgery_active and sally.sally_surgery_due_round == paid_round + 1,
+		"I05n-Q7 surgery is scheduled for the next round after Breath settles")
+	await dispose_game(game)
 
 func check_woman_borrowed_sword_order():
 	var game: GameManager = tim_fixture(self)

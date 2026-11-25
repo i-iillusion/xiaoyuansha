@@ -8462,10 +8462,12 @@ func _offer_damage_sacrifice(chain: EffectChain, subject: Player, source: Player
 		amount = record.amount_with_jack_revenge(amount)
 		record.sacrifice_offered = true
 		var revision = turn_manager.get_context_revision()
+		# Q9: an already established damage effect can hit a character who began this chain dying.
+		var allow_dying_target = chain.skip_targeting and subject.is_dying()
 		var valid = func():
 			return not _game_over and revision == turn_manager.get_context_revision() \
-				and subject.is_alive() and chain.target_player == subject
-		var reply = await _maybe_sacrifice_result(source, subject, amount, chain.damage_element, valid)
+				and (subject.is_alive() or (allow_dying_target and subject.is_dying())) and chain.target_player == subject
+		var reply = await _maybe_sacrifice_result(source, subject, amount, chain.damage_element, valid, allow_dying_target)
 		if reply.invalidated or not valid.call():
 			_abandon_card_actions([reply.get("card_action")])
 			chain.continuation_invalid = true
@@ -10860,10 +10862,15 @@ func _perform_sally_smoking(owner: Player, operation: bool = false) -> int:
 			if paid.size() != 1: result = CHOICE_INVALID
 			else:
 				if paid[0] != null: deck.discard(paid[0])
-				SallySmokingState.note_operation_paid(owner,turn_manager.rounds.round_id if turn_manager.rounds != null else -1)
-				_history_event("skill","%s 发动【肺部手术】：弃置1手牌，等待下一轮生效" % owner.player_name,owner)
-				if await _check_tim_breath(owner, "肺部手术") == CHOICE_INVALID: result = CHOICE_INVALID
-				else: result = SallySkillOutcome.APPLIED
+				var paid_round = turn_manager.rounds.round_id if turn_manager.rounds != null else -1
+				var breath = await _check_tim_breath(owner, skill_id)
+				if breath == CHOICE_INVALID or not continuation.call() or not _skill_active_for_turn(owner, skill_id):
+					result = CHOICE_INVALID
+				elif SallySmokingState.note_operation_paid(owner, paid_round):
+					_history_event("skill", "%s 发动【肺部手术】：弃置1手牌，等待下一轮生效" % owner.player_name, owner)
+					result = SallySkillOutcome.APPLIED
+				else:
+					result = CHOICE_INVALID
 		else:
 			SallySmokingState.note_payment(owner)
 			owner.lose_hp(fee)
@@ -14901,20 +14908,33 @@ func _perform_good_deed(owner: Player) -> int:
 				return CHOICE_INVALID if (ei_gd == CHOICE_INVALID or _game_over or generation != _dying_lifecycle_generation or not turn_manager.same_effect_context(revision)) else 0
 
 			owner.lose_hp(1)
-			target.receive_good_deed()
-			_history_event("skill", "%s 发动【做好事】：失去1体力，%s获得1额外体力和1好事" % [owner.player_name, target.player_name], owner, [target])
-			_sync_all_ui()
-			# SI-Q3: the recipient commit precedes any rescue for the paid HP.
-			var dying = await _resolve_dying(owner, null, "good_deed_cost")
-			if dying == CHOICE_INVALID or generation != _dying_lifecycle_generation or revision != turn_manager.get_context_revision():
+			var recipients: Array[Player] = [target]
+			var lose_gd = func(t: Player) -> int:
+				if not _good_deed_target_allowed(owner, t, false): return 0
+				recipients.append(t)
+				return 1
+			var breath = await _check_tim_breath(owner, "做好事", recipients, lose_gd)
+			if breath == CHOICE_INVALID or _game_over or generation != _dying_lifecycle_generation \
+					or not turn_manager.same_effect_context(revision) or not is_same(_simba_deed_pending, lease):
 				result = CHOICE_INVALID
+			elif owner.is_dead():
+				# Q10: the fee was paid, but Breath ended the skill before the grant.
+				result = 1
 			else:
-				var lose_gd = func(t: Player) -> int:
-					if not _good_deed_target_allowed(owner, t, false): return 0
-					t.receive_good_deed()
-					_public_result("%s 因【呼吸】失败触发【做好事】，获得1额外体力和1好事" % t.player_name)
-					return 1
-				result = CHOICE_INVALID if await _check_tim_breath(owner, "做好事", [target], lose_gd) == CHOICE_INVALID else 1
+				for recipient in recipients:
+					if not _good_deed_target_allowed(owner, recipient, false): continue
+					recipient.receive_good_deed()
+					if recipient == target:
+						_history_event("skill", "%s 发动【做好事】：失去1体力，%s获得1额外体力和1好事" % [owner.player_name, recipient.player_name], owner, [recipient])
+					else:
+						_public_result("%s 因【呼吸】失败触发【做好事】，获得1额外体力和1好事" % recipient.player_name)
+				_sync_all_ui()
+				# SI-Q3: ordinary rescue for the fee starts after granting the effect.
+				var dying = await _resolve_dying(owner, null, "good_deed_cost")
+				if dying == CHOICE_INVALID or generation != _dying_lifecycle_generation or revision != turn_manager.get_context_revision():
+					result = CHOICE_INVALID
+				else:
+					result = 1
 	if is_same(_simba_deed_pending, lease): _simba_deed_pending = {}
 	_restore_input_owner()
 	return result
@@ -16787,7 +16807,8 @@ func _maybe_sacrifice(_source: Player, target: Player, amount: int, _element: Ef
 	return null if reply.invalidated else reply.player
 
 # 生产伤害链必须区分无人舍己与旧窗口失效，不能仅用null猜测。
-func _maybe_sacrifice_result(_source: Player, target: Player, amount: int, _element: EffectChain.DamageType, allowed: Callable = Callable()) -> Dictionary:
+func _maybe_sacrifice_result(_source: Player, target: Player, amount: int, _element: EffectChain.DamageType,
+		allowed: Callable = Callable(), allow_dying_target: bool = false) -> Dictionary:
 	# Q43 supersedes Q16: terrain cannot be protected by Sacrifice, regardless
 	# of region, card/virtual-card payment, damage channel or willing responder.
 	if _is_mountain_body(target): return {"invalidated": false, "player": null}
@@ -16796,7 +16817,8 @@ func _maybe_sacrifice_result(_source: Player, target: Player, amount: int, _elem
 	var valid = func():
 		return not _game_over and revision == turn_manager.get_context_revision() \
 			and generation == _dying_lifecycle_generation \
-			and _has_character_body(target) and target.is_alive() and (not allowed.is_valid() or allowed.call())
+			and _has_character_body(target) and (target.is_alive() or (allow_dying_target and target.is_dying())) \
+			and (not allowed.is_valid() or allowed.call())
 	var excluded: Array = []
 	if _peter_owner_allowed(_source):
 		var candidates: Array[Player] = []
