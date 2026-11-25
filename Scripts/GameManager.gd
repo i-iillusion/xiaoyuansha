@@ -10876,25 +10876,33 @@ func _perform_sally_smoking(owner: Player, operation: bool = false) -> int:
 			owner.lose_hp(fee)
 			_history_event("skill","%s 发动【抽烟】：第%d次，支付%d体力" % [owner.player_name,owner.sally_smoke_uses,fee],owner)
 			_sync_all_ui()
-			var rescue = await _resolve_dying(owner,null,"sally_smoking_cost")
-			if generation != _dying_lifecycle_generation or rescue == CHOICE_INVALID: result = CHOICE_INVALID
+			var borrowed: Array[Player] = []
+			var lose_smoke = func(t: Player) -> int:
+				if t.gender != "female": return 0
+				borrowed.append(t)
+				return 1
+			var breath = await _check_tim_breath(owner, skill_id, [], lose_smoke)
+			var rescue = 0
+			if not _game_over and generation == _dying_lifecycle_generation \
+					and turn_manager.same_effect_context(revision) and owner.is_dying():
+				rescue = await _resolve_dying(owner, null, "sally_smoking_cost")
+			if breath == CHOICE_INVALID or generation != _dying_lifecycle_generation or rescue == CHOICE_INVALID: result = CHOICE_INVALID
 			elif epoch != owner.general_reset_revision:
 				result = SallySkillOutcome.RESET_TERMINATED # Q14: never rebuild smoke after Sage.
 			elif owner.is_dead(): result = SallySkillOutcome.COST_FATAL
 			elif not continuation.call(): result = CHOICE_INVALID
 			elif SallySmokingState.establish_after_rescue(owner):
 				_public_result("%s 变为男性并进入【抽烟】状态" % owner.player_name)
-				var lose_smoke = func(t: Player) -> int:
-					if t.gender != "female" or t.is_dead(): return 0
-					t.lose_hp(fee)
+				result = SallySkillOutcome.APPLIED
+				for recipient in borrowed:
+					var reset = recipient.general_reset_revision
+					recipient.lose_hp(fee)
 					_sync_all_ui()
-					var sr = await _resolve_dying(t, null, "tim_borrowed_smoking_cost")
-					if typeof(sr) == TYPE_INT and sr == CHOICE_INVALID: return CHOICE_INVALID
-					if not t.is_dead() and SallySmokingState.establish_after_rescue(t, true):
-						_public_result("%s 借来的【抽烟】：变为男性并进入【抽烟】状态" % t.player_name)
-					return 1
-				if await _check_tim_breath(owner, "抽烟", [], lose_smoke) == CHOICE_INVALID: result = CHOICE_INVALID
-				else: result = SallySkillOutcome.APPLIED
+					if await _resolve_dying(recipient, null, "tim_borrowed_smoking_cost") == CHOICE_INVALID:
+						result = CHOICE_INVALID
+						break
+					if recipient.general_reset_revision == reset and SallySmokingState.establish_after_rescue(recipient, true):
+						_public_result("%s 借来的【抽烟】：变为男性并进入【抽烟】状态" % recipient.player_name)
 			else: result = CHOICE_INVALID
 	elif choice != -1: result = CHOICE_INVALID
 	if is_same(_sally_skill_pending,lease): _sally_skill_pending = {}
@@ -11145,21 +11153,24 @@ func _activate_philipp_han(p: Player) -> int:
 	var current = func():
 		return generation == _dying_lifecycle_generation and revision == turn_manager.get_context_revision() \
 			and is_same(_philipp_han_payment, lease) and _can_use_play_skill(p) \
-			and p.has_philipp_han() and p.general_reset_revision == general
+			and p.has_philipp_han() and p.general_reset_revision == general and _skill_active_for_turn(p, "下番")
 	var paid = await _select_hand_discard_result(p, 1, false, current)
 	var result = 0
 	if paid == HandDiscardOutcome.PAID and current.call():
-		p.philipp_han_pending_marks += 1
-		p.philipp_han_paid_turn = turn_manager.turn_id
-		_public_result("%s 发动【下番】：弃置一张手牌，自己的下个回合开始时获得1个番" % p.player_name)
+		var recipients: Array[Player] = [p]
+		var paid_turn = turn_manager.turn_id
 		var lose_han_buy = func(t: Player) -> int:
-			t.philipp_han_pending_marks += 1
-			t.philipp_han_paid_turn = turn_manager.turn_id
-			_public_result("%s 借来的【下番】：下个回合开始时获得1个番" % t.player_name)
+			recipients.append(t)
 			return 1
-		if await _check_tim_breath(p, "下番", [], lose_han_buy) == CHOICE_INVALID: result = CHOICE_INVALID
-		_sync_all_ui()
-		result = 1
+		if await _check_tim_breath(p, "下番", [], lose_han_buy) == CHOICE_INVALID or not current.call():
+			result = CHOICE_INVALID
+		else:
+			for recipient in recipients:
+				recipient.philipp_han_pending_marks += 1
+				recipient.philipp_han_paid_turn = paid_turn
+				_public_result("%s 的【下番】：下个回合开始时获得1个番" % recipient.player_name)
+			_sync_all_ui()
+			result = 1
 	elif paid != HandDiscardOutcome.DECLINED:
 		result = CHOICE_INVALID
 	if is_same(_philipp_han_payment, lease): _philipp_han_payment = {}
@@ -11481,20 +11492,22 @@ func _activate_tony_gain_basketball(p: Player) -> int:
 	var current = func():
 		return not _game_over and generation == _dying_lifecycle_generation and turn_manager.same_effect_context(revision) \
 			and is_same(_tony_skill_pending, lease) and _can_use_play_skill(p) \
-			and p.has_tony_basketball() and p.general_reset_revision == general and not _benny_has_skill_loss(p, "篮球")
+			and p.has_tony_basketball() and p.general_reset_revision == general and _skill_active_for_turn(p, "篮球")
 	var paid = await _select_hand_discard_result(p, 1, false, current)
 	var result = 0
 	if paid == HandDiscardOutcome.PAID and current.call():
-		p.gain_basketball_marks(1, true)
-		_history_event("skill", "%s 发动【篮球】：弃置一张手牌，获得1个【篮球】标记（共%d个）" % [p.player_name, p.basketball_marks], p)
+		var recipients: Array[Player] = [p]
 		var lose_tgain = func(t: Player) -> int:
-			var tony = _active_tony_owner()
-			t.gain_basketball_marks(1, tony != null and not tony.philipp_sealed)
-			_public_result("%s 因【呼吸】失败触发【篮球】，获得1个标记并进入打球" % t.player_name)
+			recipients.append(t)
 			return 1
-		if await _check_tim_breath(p, "篮球", [], lose_tgain) == CHOICE_INVALID: result = CHOICE_INVALID
-		_sync_all_ui()
-		result = 1
+		if await _check_tim_breath(p, "篮球", [], lose_tgain) == CHOICE_INVALID or not current.call():
+			result = CHOICE_INVALID
+		else:
+			for recipient in recipients:
+				recipient.gain_basketball_marks(1, true)
+			_history_event("skill", "%s 发动【篮球】：弃置一张手牌，获得1个【篮球】标记（共%d个）" % [p.player_name, p.basketball_marks], p)
+			_sync_all_ui()
+			result = 1
 	elif paid != HandDiscardOutcome.DECLINED:
 		result = CHOICE_INVALID
 	if is_same(_tony_skill_pending, lease): _tony_skill_pending = {}
@@ -11513,13 +11526,13 @@ func _activate_tony_give_basketball(p: Player, preset_target: Player = null, pre
 	var revision = turn_manager.get_context_revision()
 	var general = p.general_reset_revision
 	var marks_before = p.basketball_marks
-	var current = func():
+	var continuation = func():
 		return not _game_over and generation == _dying_lifecycle_generation \
 			and registry_generation == unit_registry.generation() \
 			and revision == turn_manager.get_context_revision() \
 			and is_same(_tony_skill_pending, lease) and _can_use_play_skill(p) \
-			and p.has_tony_basketball() and p.general_reset_revision == general and not _benny_has_skill_loss(p, "篮球") \
-			and p.basketball_marks == marks_before
+			and p.has_tony_basketball() and p.general_reset_revision == general
+	var current = func(): return continuation.call() and p.basketball_marks == marks_before
 	var result = 0
 	var target: Player = preset_target
 	var amount: int = preset_amount
@@ -11546,16 +11559,25 @@ func _activate_tony_give_basketball(p: Player, preset_target: Player = null, pre
 			_restore_input_owner()
 			return CHOICE_INVALID if (ei_give == CHOICE_INVALID or not give_ok) else 0
 		p.basketball_marks -= amount
-		target.gain_basketball_marks(amount, true)
-		_history_event("skill", "%s 发动【篮球】：将%d个【篮球】标记交给 %s，使其进入【打球】状态" % [p.player_name, amount, target.player_name], p, [target])
+		var added: Array[Player] = []
 		var lose_tgive = func(t: Player) -> int:
-			var tony = _active_tony_owner()
-			t.gain_basketball_marks(1, tony != null and not tony.philipp_sealed)
-			_public_result("%s 因【呼吸】失败触发【篮球】，获得1个标记并进入打球" % t.player_name)
+			if not _tony_give_targets(p).has(t): return 0
+			added.append(t)
 			return 1
-		if await _check_tim_breath(p, "篮球", [target], lose_tgive) == CHOICE_INVALID: result = CHOICE_INVALID
-		_sync_all_ui()
-		result = 1
+		if await _check_tim_breath(p, "篮球", [target], lose_tgive) == CHOICE_INVALID \
+				or not continuation.call() or not _skill_active_for_turn(p, "篮球"):
+			result = CHOICE_INVALID
+		else:
+			var legal = _tony_give_targets(p)
+			if legal.has(target):
+				target.gain_basketball_marks(amount, true)
+				_history_event("skill", "%s 发动【篮球】：将%d个【篮球】标记交给 %s，使其进入【打球】状态" % [p.player_name, amount, target.player_name], p, [target])
+			for recipient in added:
+				if legal.has(recipient):
+					recipient.gain_basketball_marks(1, true)
+					_public_result("%s 因【呼吸】失败触发【篮球】，获得1个标记并进入打球" % recipient.player_name)
+			_sync_all_ui()
+			result = 1
 	if is_same(_tony_skill_pending, lease): _tony_skill_pending = {}
 	_restore_input_owner()
 	return result
@@ -13018,10 +13040,10 @@ func _check_tim_breath(actor: Player, skill_id: String, current_targets: Array =
 		if want != 1:
 			continue
 		var ei_b = await _check_christine_ei(tim, "呼吸")
-		if ei_b == CHOICE_INVALID or not breath_valid.call():
-			return CHOICE_INVALID
 		if ei_b == 1:
 			continue
+		if ei_b == CHOICE_INVALID or not breath_valid.call():
+			return CHOICE_INVALID
 		var rps_res = await _do_ping_dian(tim, actor, breath_valid)
 		if rps_res == RPS_INVALID or not breath_valid.call():
 			return CHOICE_INVALID
@@ -13732,11 +13754,14 @@ func _activate_hushan(p: Player) -> int:
 	var original_hand = HandSelection.new(p)
 	var lease = {"owner":p,"skill":"hushan"}
 	_jim_mountain_skill_pending = lease
-	var authorized = func():
-		return not _game_over and generation == _dying_lifecycle_generation and registry_generation == unit_registry.generation() \
+	var continuation = func():
+		return not _game_over and generation == _dying_lifecycle_generation \
 			and revision == turn_manager.get_context_revision() and is_same(_jim_mountain_skill_pending,lease) \
 			and _can_use_play_skill(p) and p.general_name == "吉姆·芒顿" and p.awakening_revision == general \
-			and not _benny_has_skill_loss(p, "护山") and not turn_manager.phase_skill_used("hushan",p.seat_index)
+			and _skill_active_for_turn(p, "护山")
+	var authorized = func():
+		return continuation.call() and registry_generation == unit_registry.generation() \
+			and not turn_manager.phase_skill_used("hushan",p.seat_index)
 	var choice_valid = func(): return authorized.call() and original_hand.hand == p.hand and original_hand.determined == p.determined_cards \
 		and targets.all(func(body): return is_instance_valid(body) and body.is_alive() and _has_damage_target_body(body))
 	var selected: int
@@ -13765,16 +13790,18 @@ func _activate_hushan(p: Player) -> int:
 		var target: Player = targets[selected]
 		var id = unit_registry.id_for(target)
 		# Q23: a full mountain still accepts the fee and consumes this PLAY's quota.
-		var target_valid = func(): return authorized.call() and is_instance_valid(target) and _has_damage_target_body(target) \
+		var target_current = func(): return is_instance_valid(target) and _has_damage_target_body(target) \
 			and unit_registry.id_for(target) == id and target.is_alive()
+		var target_valid = func(): return authorized.call() and target_current.call()
 		var paid = await _select_hand_discard_result(p,1,false,target_valid)
 		if paid == HandDiscardOutcome.PAID:
 			if target_valid.call():
 				turn_manager.set_phase_skill_used("hushan",true,p.seat_index)
-				target.heal(target.max_hp-target.hp)
-				_history_event("skill","%s 发动【护山】，山恢复至体力上限" % p.player_name,p,[target])
-				if await _check_tim_breath(p, "护山", [target]) == CHOICE_INVALID: result = CHOICE_INVALID
+				if await _check_tim_breath(p, "护山", [target]) == CHOICE_INVALID or not continuation.call() or not target_current.call():
+					result = CHOICE_INVALID
 				else:
+					target.heal(target.max_hp-target.hp)
+					_history_event("skill","%s 发动【护山】，山恢复至体力上限" % p.player_name,p,[target])
 					_sync_all_ui()
 					result = 1
 			else: result = CHOICE_INVALID # Paid cards are not refunded on invalidation.
@@ -13803,11 +13830,14 @@ func _activate_yishan(p: Player) -> int:
 	var live = _mountain_live_seats()
 	var lease = {"owner":p,"skill":"yishan"}
 	_jim_mountain_skill_pending = lease
-	var authorized = func():
-		return not _game_over and generation == _dying_lifecycle_generation and registry_generation == unit_registry.generation() \
+	var continuation = func():
+		return not _game_over and generation == _dying_lifecycle_generation \
 			and revision == turn_manager.get_context_revision() and is_same(_jim_mountain_skill_pending,lease) \
 			and _can_use_play_skill(p) and p.general_name == "吉姆·芒顿" and p.awakening_revision == general \
-			and not _benny_has_skill_loss(p, "移山") and not turn_manager.phase_skill_used("yishan",p.seat_index) \
+			and _skill_active_for_turn(p, "移山")
+	var authorized = func():
+		return continuation.call() and registry_generation == unit_registry.generation() \
+			and not turn_manager.phase_skill_used("yishan",p.seat_index) \
 			and space == mountain_space.markers() and live == _mountain_live_seats()
 	var choice_valid = func(): return authorized.call() and original_hand.hand == p.hand and original_hand.determined == p.determined_cards \
 		and targets.all(func(body): return is_instance_valid(body) and body.is_alive() and _has_damage_target_body(body))
@@ -13825,8 +13855,9 @@ func _activate_yishan(p: Player) -> int:
 		var target: Player = targets[selected]
 		var id = unit_registry.id_for(target)
 		var options = mountain_space.gaps(live,id)
-		var target_valid = func(): return authorized.call() and is_instance_valid(target) and _has_damage_target_body(target) \
+		var target_current = func(): return is_instance_valid(target) and _has_damage_target_body(target) \
 			and unit_registry.id_for(target) == id and target.is_alive()
+		var target_valid = func(): return authorized.call() and target_current.call()
 		var destination: int
 		if _jim_mountain_destination_override.is_valid(): destination = await _jim_mountain_destination_override.call(p,target,options.duplicate(true),choice_valid)
 		elif not _is_human(p): destination = 0 if not options.is_empty() else -1
@@ -13839,13 +13870,17 @@ func _activate_yishan(p: Player) -> int:
 			var gap = options[destination]
 			var paid = await _select_hand_discard_result(p,1,false,target_valid)
 			if paid == HandDiscardOutcome.PAID:
-				if target_valid.call() and mountain_space.move(id,gap[0],gap[1],live):
+				if target_valid.call():
 					turn_manager.set_phase_skill_used("yishan",true,p.seat_index)
-					_history_event("skill","%s 发动【移山】，移至%s→%s" % [p.player_name,_mountain_endpoint_label(gap[0]),_mountain_endpoint_label(gap[1])],p,[target])
-					if await _check_tim_breath(p, "移山", [target]) == CHOICE_INVALID: result = CHOICE_INVALID
-					else:
+					if await _check_tim_breath(p, "移山", [target]) == CHOICE_INVALID \
+							or not continuation.call() or not target_current.call():
+						result = CHOICE_INVALID
+					elif mountain_space.move(id, gap[0], gap[1], _mountain_live_seats()):
+						_history_event("skill","%s 发动【移山】，移至%s→%s" % [p.player_name,_mountain_endpoint_label(gap[0]),_mountain_endpoint_label(gap[1])],p,[target])
 						_sync_all_ui()
 						result = 1
+					else:
+						result = CHOICE_INVALID
 				else: result = CHOICE_INVALID
 			elif paid != HandDiscardOutcome.DECLINED: result = CHOICE_INVALID
 		elif destination != -1: result = CHOICE_INVALID

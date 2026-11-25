@@ -67,6 +67,10 @@ func run():
 	await check_paid_skill_after_breath_dying()
 	await check_good_deed_breath_window()
 	await check_surgery_breath_window()
+	await check_smoking_breath_rescue_order()
+	await check_smoking_breath_source_death()
+	await check_paid_marker_breath_windows()
+	await check_mountain_breath_window()
 	await check_woman_borrowed_sword_order()
 	await check_breath_paixiong_interaction()
 	await check_breath_win_cards()
@@ -324,6 +328,172 @@ func check_surgery_breath_window():
 		and not sally.sally_surgery_active and sally.sally_surgery_due_round == paid_round + 1,
 		"I05n-Q7 surgery is scheduled for the next round after Breath settles")
 	await dispose_game(game)
+
+func check_smoking_breath_rescue_order():
+	for tim_rescues in [false, true]:
+		var game: GameManager = tim_fixture(self)
+		game.lan_enabled = false
+		var tim: Player = game.players[1]
+		var sally: Player = game.players[2]
+		var helper: Player = game.players[3]
+		sally.general_name = "萨利·赛克斯"
+		sally.sally_smoking_enabled = true
+		sally.gender = "female"
+		sally.hp = 1
+		var peach = CardBase.create(CardData.CardSubType.PEACH)
+		helper.determined_cards.append(peach)
+		if tim_rescues: tim.hand.append(null)
+		game.turn_manager.current_player_idx = sally.seat_index
+		game.turn_manager.play_actor_idx = sally.seat_index
+		var order: Array = []
+		game._tim_breath_ask_override = func(_tim, actor, skill, _valid):
+			if skill != "抽烟" or actor != sally: return false
+			order.append([actor.hp, actor.is_dying(), actor.gender, actor.sally_smoke_active])
+			return tim_rescues
+		game._rps_override = func(p): return GameManager.RPS_ROCK if p == tim else GameManager.RPS_SCISSORS
+		game._tim_breath_win_override = func(_tim, _actor, _options, _valid):
+			return {"mode": "card", "sub": CardData.CardSubType.PEACH}
+		game._rescue_choice_override = func(rescuer, dying, _options):
+			if rescuer != helper: return -1
+			order.append([dying.hp, helper.determined_cards.has(peach)])
+			return CardData.CardSubType.PEACH
+		var result = await game._perform_sally_smoking(sally)
+		var expected = [[0, true, "female", false]]
+		if not tim_rescues: expected.append([0, true])
+		check(order == expected and helper.determined_cards.has(peach) == tim_rescues and tim.hand_size() == 0,
+			"I05n-Q11 Breath is before ordinary rescue and Tim's Peach suppresses the ordinary request")
+		check(result == GameManager.SallySkillOutcome.APPLIED and sally.hp == 1 and sally.gender == "male"
+			and sally.sally_smoke_active and sally.sally_smoke_uses == 1 and game._dying_contexts.is_empty(),
+			"I05n-Q11 Smoking establishes exactly once after either legitimate way to survive the fee")
+		await dispose_game(game)
+
+func check_smoking_breath_source_death():
+	var game: GameManager = tim_fixture(self)
+	game.lan_enabled = false
+	var tim: Player = game.players[1]
+	var sally: Player = game.players[2]
+	var helper: Player = game.players[3]
+	tim.gender = "female"
+	sally.general_name = "萨利·赛克斯"
+	sally.sally_smoking_enabled = true
+	sally.gender = "female"
+	sally.hp = 1
+	helper.determined_cards.append(CardBase.create(CardData.CardSubType.PEACH))
+	game.turn_manager.current_player_idx = sally.seat_index
+	game.turn_manager.play_actor_idx = sally.seat_index
+	game._tim_breath_ask_override = func(_tim, actor, skill, _valid):
+		return skill == "抽烟" and actor == sally
+	var gestures: Array[Player] = []
+	game._rps_override = func(actor):
+		gestures.append(actor)
+		return GameManager.RPS_ROCK if actor == tim else GameManager.RPS_PAPER
+	var offered_rescue: Array[Player] = []
+	game._rescue_choice_override = func(rescuer, dying, _options):
+		if rescuer == helper: offered_rescue.append(dying)
+		return -1
+	var result = await game._perform_sally_smoking(sally)
+	check(result == GameManager.SallySkillOutcome.COST_FATAL and offered_rescue == [sally]
+		and gestures == [tim, sally] and sally.is_dead() and not game._game_over,
+		"I05n-Q12 Tim loses Breath, then Sally dies from the unpaid rescue in a continuing game")
+	check(tim.hp == 4 and tim.gender == "female" and not tim.sally_smoke_active
+		and not tim.sally_smoke_pending_boost and game._sally_skill_pending.is_empty(),
+		"I05n-Q12 Sally's death cancels borrowed Smoking before Tim pays or changes state")
+	await dispose_game(game)
+
+func check_paid_marker_breath_windows():
+	for scenario in ["han", "gain", "give", "give_to_tim", "invalidated"]:
+		var game: GameManager = tim_fixture(self)
+		game.lan_enabled = false
+		var tim: Player = game.players[1]
+		var actor: Player = game.players[2]
+		var target: Player = tim if scenario == "give_to_tim" else game.players[3]
+		var is_han = scenario == "han"
+		var is_give = scenario in ["give", "give_to_tim"]
+		actor.general_name = "菲利普·霓虹" if is_han else "托尼·巴斯基得博"
+		actor.philipp_han_enabled = is_han
+		actor.tony_basketball_enabled = not is_han
+		var fee = CardBase.create(CardData.CardSubType.PEACH)
+		if is_give:
+			actor.gain_basketball_marks(3, true)
+		else:
+			actor.determined_cards.append(fee)
+		game.turn_manager.current_player_idx = actor.seat_index
+		game.turn_manager.play_actor_idx = actor.seat_index
+		var paid_turn = game.turn_manager.turn_id
+		var offers: Array = []
+		game._tim_breath_ask_override = func(_tim, _actor, skill, _valid):
+			if skill != ("下番" if is_han else "篮球"): return false
+			offers.append([game.deck._discard.count(fee), actor.philipp_han_pending_marks,
+				actor.basketball_marks, target.basketball_marks, target.playing_basketball])
+			return GameManager.CHOICE_INVALID if scenario == "invalidated" else true
+		game._rps_override = func(p): return GameManager.RPS_ROCK if p == tim else GameManager.RPS_PAPER
+		var result: int
+		if is_han:
+			result = await game._activate_philipp_han(actor)
+		elif is_give:
+			result = await game._activate_tony_give_basketball(actor, target, 2)
+		else:
+			result = await game._activate_tony_gain_basketball(actor)
+		var expected = [] if scenario == "give_to_tim" else [[0, 0, 1, 0, false]] if is_give else [[1, 0, 0, 0, false]]
+		check(offers == expected and game.deck._discard.count(fee) == int(not is_give),
+			"I05n-Q7 %s confirms the exact payment before Breath, with no grant yet" % scenario)
+		match scenario:
+			"han":
+				check(result == 1 and actor.philipp_han_pending_marks == 1 and tim.philipp_han_pending_marks == 1
+					and actor.philipp_han_paid_turn == paid_turn and tim.philipp_han_paid_turn == paid_turn
+					and actor.philipp_han_marks == 0 and tim.philipp_han_marks == 0,
+					"I05n-Q7 original and borrowed Han are registered together for later collection")
+			"gain":
+				check(result == 1 and actor.basketball_marks == 1 and actor.playing_basketball
+					and tim.basketball_marks == 1 and tim.playing_basketball,
+					"I05n-Q7 original and borrowed Basketball each grant one mark and playing status")
+			"give", "give_to_tim":
+				check(result == 1 and actor.basketball_marks == 1 and target.basketball_marks == 2
+					and target.playing_basketball and tim.basketball_marks == (2 if target == tim else 1)
+					and tim.playing_basketball and tim.hp == 4,
+					"I05n-Q3 original recipient receives two marks, Tim only gets a separate mark if he joined")
+			"invalidated":
+				check(result == GameManager.CHOICE_INVALID and actor.basketball_marks == 0
+					and not actor.playing_basketball and tim.basketball_marks == 0 and game._tony_skill_pending.is_empty(),
+					"I05n-Q7 a stale Breath callback does not grant a Basketball mark or return the fee")
+		await dispose_game(game)
+
+func check_mountain_breath_window():
+	for move in [false, true]:
+		var game: GameManager = tim_fixture(self)
+		var jim: Player = game.players[0]
+		var tim: Player = game.players[1]
+		jim.general_name = "吉姆·芒顿"
+		game._mountain_rules_enabled = true
+		var mountain = game._spawn_mountain_at(jim, 1, 2)
+		game._spawn_mountain_at(jim, 3, 4)
+		mountain.hp = 3
+		var prior_space = game.mountain_space.markers()
+		var fee = CardBase.create(CardData.CardSubType.PEACH)
+		jim.determined_cards.append(fee)
+		game._jim_mountain_target_override = func(_owner, candidates, _valid):
+			return candidates.find(mountain)
+		game._jim_mountain_destination_override = func(_owner, _mountain, gaps, _valid):
+			return gaps.find([0, 1])
+		var skill = "移山" if move else "护山"
+		var phase_key = "yishan" if move else "hushan"
+		var asked: Array = []
+		game._tim_breath_ask_override = func(_tim, actor, skill_id, _valid):
+			if actor == jim and skill_id == skill:
+				asked.append([game.deck._discard.count(fee), mountain.hp,
+					game.mountain_space.markers() == prior_space, game._mountain_effect_reaches(jim, tim),
+					game.turn_manager.phase_skill_used(phase_key, jim.seat_index)])
+			return false
+		var result = await game._activate_yishan(jim) if move else await game._activate_hushan(jim)
+		check(asked == [[1, 3, true, true, true]],
+			"I05n-Q7 %s spends the card and quota, while Breath uses the original mountain state" % skill)
+		if move:
+			check(result == 1 and game.mountain_space.markers() != prior_space and not game._mountain_effect_reaches(jim, tim),
+				"I05n-Q1/Q7 moving the mountain closes Tim's region only after the window has settled")
+		else:
+			check(result == 1 and mountain.hp == mountain.max_hp and game.mountain_space.markers() == prior_space,
+				"I05n-Q7 healing the mountain occurs after Breath")
+		await dispose_game(game)
 
 func check_woman_borrowed_sword_order():
 	var game: GameManager = tim_fixture(self)
