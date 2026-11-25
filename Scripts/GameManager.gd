@@ -1141,6 +1141,8 @@ func start_game():
 		p.sunny_time_timeweave_enabled = is_sunny_time
 		p.sunny_time_phase_dive_enabled = is_sunny_time
 		p.sunny_time_fracture_enabled = is_sunny_time
+		p.benny_slander_enabled = p.general_name == "本尼·康绸尔"
+		p.benny_follower_enabled = p.benny_slander_enabled
 		p.max_hp = GeneralData.get_max_hp(p.general_name, player_count)
 		# Classic >=5 baseline: identity bonus is separate from
 		# the general snapshot, and must be set before Player._ready initializes HP.

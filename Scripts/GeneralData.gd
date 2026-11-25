@@ -12,6 +12,7 @@ const BENNY_SKILLS = [
 
 # 武将表：general_name -> 数据
 const GENERALS = {
+	"本尼·康绸尔": {"max_hp": 3, "section": "6.17", "avatar": "🎙", "skills": BENNY_SKILLS},
 	"稻草人": {
 		"max_hp": 5,
 		"avatar": "🦊",
@@ -240,7 +241,6 @@ const GENERALS = {
 const METADATA_ONLY_GENERALS = {
 	"卢卡斯·托克": {"max_hp": 5, "section": "6.11"},
 	"史蒂夫·UB": {"max_hp": 4, "section": "6.15"},
-	"本尼·康绸尔": {"max_hp": 3, "section": "6.17", "skills": BENNY_SKILLS},
 	"泰瑞·谢尔": {"max_hp": -1, "section": "6.18"},
 	"杰克·伯德": {"max_hp": 4, "section": "6.20"},
 	"汤姆·伊茨弥": {"max_hp": 4, "section": "6.22"},

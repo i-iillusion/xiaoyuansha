@@ -26,7 +26,7 @@ func run():
 	benny.capture_game_start_state()
 	target.hp = 9
 	await game._deal_damage_result(benny, target, 1, PHYSICAL)
-	check(benny.benny_damage_count(target) == 0, "I05m private capability is off in normal openings")
+	check(benny.benny_damage_count(target) == 0, "I05m changing a name after opening does not enable skills")
 	benny.benny_slander_enabled = true
 	target.hp = 9
 	benny.wine_stacks = 1
@@ -105,6 +105,7 @@ func run():
 	await check_benny_ai_active_skills(fixture)
 	await check_solo_benny_dodge_order(fixture)
 	await check_solo_benny_play_order(fixture)
+	await check_benny_opening()
 	print("RESULT: %d asserts, %d failures" % [checks, failures])
 	quit(int(failures > 0))
 
@@ -1169,6 +1170,55 @@ func check_solo_benny_play_order(fixture):
 	bridge.game = null
 	bridge.queue_free()
 	await fixture.dispose(self, game)
+
+func check_benny_opening():
+	const BENNY = "本尼·康绸尔"
+	var pool = GeneralData.get_available_random_generals()
+	check(pool.size() == 23 and pool.count(BENNY) == 1 and LanSession.GENERALS.count(BENNY) == 1
+		and not GeneralData.METADATA_ONLY_GENERALS.has(BENNY) and LanSession.PROTOCOL == "campus-lan-26",
+		"I05m-5c the public selection pools and protocol agree")
+	var saved = [GameManager.selected_players, GameManager.selected_mode, GameManager.selected_general,
+		GameManager.random_general, GameManager.random_identity, MainMenu.random_mode]
+	MainMenu.random_mode = false
+	var menu = load("res://Scenes/MainMenu.tscn").instantiate()
+	menu.set_script(load("res://Test/leo_menu_observer.gd"))
+	root.add_child(menu)
+	await process_frame
+	for spec in [[3, GameModes.FREE_FOR_ALL], [5, GameModes.CLASSIC], [6, GameModes.AMBITIOUS]]:
+		menu._start_test_game(spec[0], spec[1])
+		await process_frame
+		var buttons = menu.get_node("Center/Box/Page").get_children().filter(func(node):
+			return node is Button and not node.is_queued_for_deletion() and BENNY in node.text)
+		check(buttons.size() == 1, "I05m-5c native menu includes Benny once")
+		if buttons.size() == 1:
+			buttons[0].pressed.emit()
+			check(menu.launches.back() == [spec[0], spec[1], BENNY, false, false], "I05m-5c native menu launches Benny")
+		GameManager.selected_players = spec[0]
+		GameManager.selected_mode = spec[1]
+		GameManager.selected_general = BENNY
+		GameManager.random_general = false
+		GameManager.random_identity = false
+		var game: GameManager = load("res://Scenes/Game.tscn").instantiate()
+		game.auto_start = false
+		root.add_child(game)
+		game.start_game()
+		game._halt_countdown()
+		var hero = game.players[0]
+		check(hero.general_name == BENNY and hero.hp == 3 + hero.identity_max_hp_bonus
+			and hero.has_benny_slander() and hero.has_benny_follower_skill()
+			and game.players.slice(1).all(func(p): return not p.benny_slander_enabled and not p.benny_follower_enabled),
+			"I05m-5c native opening activates Benny only and preserves the identity bonus")
+		game._game_over = true
+		game.queue_free()
+		for i in 3: await process_frame
+	menu.queue_free()
+	await process_frame
+	GameManager.selected_players = saved[0]
+	GameManager.selected_mode = saved[1]
+	GameManager.selected_general = saved[2]
+	GameManager.random_general = saved[3]
+	GameManager.random_identity = saved[4]
+	MainMenu.random_mode = saved[5]
 
 func check_follower_spy_order(mode: String):
 	var fixture = load("res://Test/h02_integration_cases.gd").new()
