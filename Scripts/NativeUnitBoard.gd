@@ -2,7 +2,7 @@ class_name NativeUnitBoard
 extends PanelContainer
 
 # Units are a separate interaction surface, never additional spatial seats.
-var _signature := ""
+var _last_state: Array = []
 var _list: VBoxContainer
 var _row_index := 0
 
@@ -33,9 +33,9 @@ func refresh(game: GameManager):
 	for unit in game.unit_registry.turn_units():
 		if game._is_human(unit):
 			for card in unit.determined_cards: originals.append(card.get_instance_id())
-	var signature = var_to_str([rows, originals, game.turn_manager.get_context_revision(), game._game_over, game._selecting_strike_targets(), game.mountain_space.markers()])
-	if signature == _signature: return
-	_signature = signature
+	var state_key = [rows, originals, game.turn_manager.get_context_revision(), game._game_over, game._selecting_strike_targets(), game.mountain_space.markers()]
+	if state_key == _last_state: return
+	_last_state = state_key
 	# Reuse the visible controls: phase/HP changes must not recreate and reshape
 	# the whole board. No timers or update throttling are involved.
 	_row_index = 0

@@ -14,10 +14,23 @@ static func ordered(players: Array, preserve_space: bool = false) -> Array[Playe
 	return result
 
 static func distance(players: Array, source: Player, target: Player, preserve_space: bool = false) -> int:
-	var circle = ordered(players, preserve_space)
-	var a = circle.find(source)
-	var b = circle.find(target)
-	if a < 0 or b < 0:
+	if preserve_space:
+		var n := 0
+		var a := -1
+		var b := -1
+		for p in players:
+			if p != null and not p.is_dead():
+				if a < 0 and p == source: a = n
+				if b < 0 and p == target: b = n
+				n += 1
+		if a < 0 or b < 0:
+			return UNREACHABLE
+		var gap_fast := absi(a - b)
+		return mini(gap_fast, n - gap_fast)
+	var circle = ordered(players, false)
+	var idx_a = circle.find(source)
+	var idx_b = circle.find(target)
+	if idx_a < 0 or idx_b < 0:
 		return UNREACHABLE
-	var gap = absi(a - b)
+	var gap = absi(idx_a - idx_b)
 	return mini(gap, circle.size() - gap)

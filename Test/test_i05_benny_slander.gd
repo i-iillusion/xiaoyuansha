@@ -305,6 +305,13 @@ func check_follower_strike_order(fixture):
 	game._restore_play_skill_buttons()
 	game._start_play_countdown(17.0)
 	game.turn_manager.use_strike(active.seat_index)
+	game.players[4].general_name = "蒂姆·斯哈"
+	game.players[4].tim_breath_enabled = true
+	var breath_windows: Array = []
+	game._tim_breath_ask_override = func(_tim, actor, skill_id, _valid):
+		if actor == benny and skill_id == "信徒":
+			breath_windows.append([game._benny_followers.has(follower), follower.hand_size(), target.hp])
+		return false
 	var bridge = LanGameBridge.new()
 	root.add_child(bridge)
 	bridge.game = game
@@ -316,6 +323,7 @@ func check_follower_strike_order(fixture):
 	var selected = controls.token(bridge, 0, "令%s对%s使用【杀】" % [follower.player_name, target.player_name])
 	check(bridge.submit(0, selected) and target.hp == 4 and follower.hand_size() == 1
 		and not game._benny_followers.has(follower), "BN-Q2 confirmation uses the follower's physical hand and marker")
+	check(breath_windows == [[false, 2, 5]], "I05n-Q1 Breath sees the spent follower mark before the ordered Strike")
 	check(game.turn_manager._get_turn_count("strike", follower.seat_index) == 1
 		and game.turn_manager._get_turn_count("strike", active.seat_index) == 1
 		and game.turn_manager._get_turn_count("strike", benny.seat_index) == 0,
@@ -1125,6 +1133,13 @@ func check_solo_benny_dodge_order(fixture):
 	game._dodge_override = Callable()
 	game._ai_response_override = func(_view, _kind, _options): return -1
 	var original_hp = follower.hp
+	game.players[4].general_name = "蒂姆·斯哈"
+	game.players[4].tim_breath_enabled = true
+	var breath_windows: Array = []
+	game._tim_breath_ask_override = func(_tim, actor, skill_id, _valid):
+		if actor == benny and skill_id == "信徒":
+			breath_windows.append([game._benny_followers.has(follower), follower.hand_size()])
+		return false
 	var finished: Array = []
 	run_benny_test_card(game, follower, CardData.CardSubType.STRIKE, finished)
 	check(finished.is_empty() and bridge.submit(0, controls.token(bridge, 0, "命令信徒出闪")),
@@ -1132,6 +1147,7 @@ func check_solo_benny_dodge_order(fixture):
 	check(finished == [true] and follower.hp == original_hp and follower.hand_size() == 0
 		and not game._benny_followers.has(follower) and game._choice_prompt_stack.is_empty(),
 		"I05m-5b the follower pays its own Dodge and the original Strike resumes")
+	check(breath_windows == [[false, 1]], "I05n-Q1 solo Benny's Dodge order offers Breath before the Dodge is paid")
 	bridge.game = null
 	bridge.queue_free()
 	await fixture.dispose(self, game)
@@ -1174,8 +1190,8 @@ func check_solo_benny_play_order(fixture):
 func check_benny_opening():
 	const BENNY = "本尼·康绸尔"
 	var pool = GeneralData.get_available_random_generals()
-	check(pool.size() == 23 and pool.count(BENNY) == 1 and LanSession.GENERALS.count(BENNY) == 1
-		and not GeneralData.METADATA_ONLY_GENERALS.has(BENNY) and LanSession.PROTOCOL == "campus-lan-26",
+	check(pool.size() == 24 and pool.count(BENNY) == 1 and LanSession.GENERALS.count(BENNY) == 1
+		and not GeneralData.METADATA_ONLY_GENERALS.has(BENNY) and LanSession.PROTOCOL == "campus-lan-27",
 		"I05m-5c the public selection pools and protocol agree")
 	var saved = [GameManager.selected_players, GameManager.selected_mode, GameManager.selected_general,
 		GameManager.random_general, GameManager.random_identity, MainMenu.random_mode]

@@ -26,7 +26,9 @@ func _arrange_children():
 	for i in children.size():
 		var child = children[i]
 		if child is Control:
-			child.position = Vector2(start_x + i * spacing, (size.y - child.size.y) / 2.0)
+			var pos = Vector2(start_x + i * spacing, (size.y - child.size.y) / 2.0)
+			if child.position != pos:
+				child.position = pos
 
 # ---- 便捷方法 ----
 

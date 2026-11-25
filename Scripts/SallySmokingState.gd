@@ -7,6 +7,12 @@ static func enabled(p: Player) -> bool:
 	return is_instance_valid(p) and p.sally_smoking_enabled and p.general_name == "萨利·赛克斯" \
 		and not p.is_dead() and not p.unit_disappeared
 
+static func _active_or_borrowed(p: Player) -> bool:
+	return is_instance_valid(p) and not p.is_dead() and not p.unit_disappeared \
+		and (enabled(p) or (p.tim_breath_enabled and p.general_name == "蒂姆·斯哈" \
+			and (p.sally_smoke_active or p.sally_smoke_pending_boost \
+				or p.sally_boost_turn >= 0 or p.sally_female_end_turn >= 0)))
+
 static func can_smoke(p: Player) -> bool:
 	return enabled(p) and p.is_alive() and p.gender == "female"
 
@@ -21,8 +27,10 @@ static func note_payment(p: Player) -> bool:
 
 # No counter write here. Under Q14 the GM terminates the old caller on Sage;
 # this raw helper cannot authorize that caller to resume after restoration.
-static func establish_after_rescue(p: Player) -> bool:
-	if not enabled(p) or not p.is_alive(): return false
+static func establish_after_rescue(p: Player, allow_borrowed: bool = false) -> bool:
+	if not is_instance_valid(p) or not p.is_alive() or p.unit_disappeared: return false
+	if not allow_borrowed and not enabled(p): return false
+	if allow_borrowed and not enabled(p) and not (p.tim_breath_enabled and p.general_name == "蒂姆·斯哈"): return false
 	p.gender = "male"
 	p.sally_smoke_active = true
 	p.sally_smoke_pending_boost = true
@@ -54,7 +62,7 @@ static func advance_round(p: Player, round_id: int) -> bool:
 # A full skipped turn consumes its receipt but advances none of these effects.
 # A granted PLAY never calls this method; only an actual turn may supply a key.
 static func start_turn(p: Player, turn: int, skipped: bool) -> bool:
-	if not enabled(p) or not p.is_alive() or turn < 0 or turn <= p.sally_smoke_last_start: return false
+	if not _active_or_borrowed(p) or not p.is_alive() or turn < 0 or turn <= p.sally_smoke_last_start: return false
 	p.sally_smoke_last_start = turn
 	if skipped: return true
 	# I05g-Q16: a sealed START does not end an already established protection.
@@ -68,7 +76,7 @@ static func start_turn(p: Player, turn: int, skipped: bool) -> bool:
 	return true
 
 static func end_turn(p: Player, turn: int, skipped: bool) -> bool:
-	if not enabled(p) or not p.is_alive() or turn < 0 or turn != p.sally_smoke_last_start \
+	if not _active_or_borrowed(p) or not p.is_alive() or turn < 0 or turn != p.sally_smoke_last_start \
 		or turn <= p.sally_smoke_last_end: return false
 	p.sally_smoke_last_end = turn
 	if skipped: return true
@@ -79,7 +87,7 @@ static func end_turn(p: Player, turn: int, skipped: bool) -> bool:
 # Gender changes at entry to END; the response boost lasts through all END
 # continuations and is retired only by end_turn at the full-turn boundary.
 static func enter_end(p: Player, turn: int, skipped: bool, restore_gender: bool = true) -> bool:
-	if not enabled(p) or not p.is_alive() or skipped or turn != p.sally_smoke_last_start \
+	if not _active_or_borrowed(p) or not p.is_alive() or skipped or turn != p.sally_smoke_last_start \
 		or p.sally_female_end_turn != turn: return false
 	if restore_gender:
 		p.gender = "female"
@@ -87,7 +95,7 @@ static func enter_end(p: Player, turn: int, skipped: bool, restore_gender: bool 
 	return true
 
 static func protects_hp(p: Player, outside_turn: bool) -> bool:
-	return enabled(p) and p.sally_smoke_active and outside_turn
+	return _active_or_borrowed(p) and p.sally_smoke_active and outside_turn
 
 static func doubles_response(p: Player, turn: int) -> bool:
-	return enabled(p) and p.sally_boost_turn == turn and turn >= 0
+	return _active_or_borrowed(p) and p.sally_boost_turn == turn and turn >= 0

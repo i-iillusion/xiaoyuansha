@@ -14,6 +14,7 @@ var _space: Array[int] = []
 var _pending: Array[int] = []
 var _frames: Array[Dictionary] = []
 var _last_ordinary := -1
+var _space_relocated := false
 
 func initialize(seats: Array[int]) -> bool:
 	if not _fixed.is_empty() or seats.is_empty(): return false
@@ -34,6 +35,7 @@ func _valid_live(live: Array[int]) -> bool:
 
 func fixed_seats() -> Array[int]: return _fixed.duplicate()
 func space_order() -> Array[int]: return _space.duplicate()
+func is_default_space() -> bool: return not _space_relocated
 func pending_seats() -> Array[int]: return _pending.duplicate()
 func current() -> Dictionary:
 	return _frames.back().duplicate() if not _frames.is_empty() else {}
@@ -99,6 +101,7 @@ func relocate_before(seat: int, before: int) -> bool:
 	if seat == before or not _fixed.has(seat) or not _fixed.has(before): return false
 	_space.erase(seat)
 	_space.insert(_space.find(before), seat)
+	_space_relocated = (_space != _fixed)
 	space_relocated.emit(seat, before)
 	return true
 

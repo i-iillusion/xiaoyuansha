@@ -111,6 +111,11 @@ func _populate():
 			skills.append("【相位俯冲】回合开始阶段可选：1.本回合决斗不可响应且距离≤3（对杰基仍须先出2杀）；2.本回合决斗伤害+1。")
 		if _player.has_sunny_time_fracture():
 			skills.append("【时空断裂】锁定技，同区正式玩家死亡时，你立即获得1个额外回合（打断外层结算）。")
+	if skills.is_empty() and _player.general_name == "蒂姆·斯哈":
+		if _player.has_tim_breath():
+			skills.append("【呼吸】同区其他角色发动有明确结算的武将技能（含锁定/觉醒/限定技）后，可与之拼点：赢则对其用1张牌或造成1点伤害；输则成为目标之一或失去1点体力。")
+		if _player.has_tim_penalty():
+			skills.append("【惩罚游戏】出牌阶段限一次，选择含你在内的X名同区非下跪/未封锁存活角色（含显形火龙，X≥2）猜拳至唯一输家，其下一轮装备失效。")
 	if skills.is_empty():
 		var skill_label = Label.new()
 		var status = GeneralData.get_implementation_status(_player.general_name)
@@ -161,6 +166,8 @@ func _populate():
 				_add_skill_btn("信徒", sk)
 			elif _viewer == _player and _player.has_benny_follower_skill() and sk.begins_with("【科学演讲】"):
 				_add_skill_btn("科学演讲", sk)
+			elif _viewer == _player and _player.has_tim_penalty() and sk.begins_with("【惩罚游戏】"):
+				_add_skill_btn("惩罚游戏", sk)
 			elif _viewer == _player and _player.simba_good_deeds_enabled and sk.begins_with("【做好事】"):
 				_add_skill_btn("做好事", sk)
 			elif _viewer == _player and _player.has_jiegui() and sk.begins_with("【姐贵】"):
@@ -291,6 +298,13 @@ func _populate():
 		var ball_status = Label.new()
 		ball_status.text = "🏀 打球状态"
 		_status_container.add_child(ball_status)
+		has_status = true
+
+	if _player.tim_equip_nullified:
+		var equip_null_status = Label.new()
+		equip_null_status.text = "🚫 装备失效（惩罚游戏：一轮内所有装备效果失效，原牌保留）"
+		equip_null_status.add_theme_color_override("font_color", Color(1.0, 0.55, 0.55))
+		_status_container.add_child(equip_null_status)
 		has_status = true
 
 	var ei_disabled = _player.active_ei_disabled_skills()

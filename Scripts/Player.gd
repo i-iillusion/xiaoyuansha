@@ -77,6 +77,22 @@ func has_jack_angle_skills() -> bool:
 func has_nathaniel_skills() -> bool:
 	return nathaniel_enabled and has_general_skill("纳撒尼尔·艾尔可霍") and not is_dead() and not unit_disappeared
 
+# I05n private server capabilities for 6.29 蒂姆·斯哈; NOT in GENERAL_STATE_FIELDS.
+var tim_breath_enabled := false
+var tim_penalty_enabled := false
+# External 1-round equipment nullification from 【惩罚游戏】 (cleared on expiry or restart).
+var tim_equip_nullified := false
+var tim_borrowed_yourong_turn := -1
+
+func has_tim_breath() -> bool:
+	return tim_breath_enabled and has_general_skill("蒂姆·斯哈") and not is_dead() and not unit_disappeared
+
+func has_tim_penalty() -> bool:
+	return tim_penalty_enabled and has_general_skill("蒂姆·斯哈") and not is_dead() and not unit_disappeared
+
+func equipment_nullified() -> bool:
+	return philipp_sealed or tim_equip_nullified
+
 func has_general_skill(expected_general: String) -> bool:
 	return not philipp_sealed and general_name == expected_general
 
@@ -140,6 +156,8 @@ func disable_skill_for_turn(skill_id: String, current_turn_id: int) -> void:
 	ei_disabled_skills[skill_id] = current_turn_id
 
 func active_ei_disabled_skills(current_turn_id: int = -1) -> Array[String]:
+	if ei_disabled_skills.is_empty():
+		return []
 	var active: Array[String] = []
 	for key in ei_disabled_skills:
 		if current_turn_id < 0 or int(ei_disabled_skills[key]) == current_turn_id:
@@ -313,7 +331,7 @@ const GENERAL_STATE_FIELDS = ["general_name", "gender", "awoken", "sally_first_d
 	"jack_prestige", "jack_revenge_source_id", "_benny_damage_counts",
 	"basketball_marks", "playing_basketball", "tony_match_round",
 	"christine_yourong_turn", "christine_ei_used_turn", "ei_disabled_skills",
-	"sunny_time_phase_dive_mode", "sunny_time_phase_dive_turn"]
+	"sunny_time_phase_dive_mode", "sunny_time_phase_dive_turn", "tim_borrowed_yourong_turn"]
 # I05c-3a: limited-skill state belongs to the general, identities do not.
 var spy_used := false
 # I05b-2a: general-card resources, restored by Sage; not physical cards.
@@ -547,7 +565,7 @@ func restore_game_start_state():
 
 # 当前手牌上限（弃牌阶段用）：体力及现行技能/装备加成。
 func hand_limit() -> int:
-	var bonus = 0 if philipp_sealed else hand_limit_bonus
+	var bonus = 0 if equipment_nullified() else hand_limit_bonus
 	if simba_lord_skill_enabled and has_general_skill("辛巴·古德曼") and has_lord_skill_authority():
 		bonus += 2
 	# 【圣光白衣】：你的手牌上限+2（锁定被动，装备即生效，失去/替换自动恢复）
@@ -735,7 +753,7 @@ func remove_equipment(slot: String, loss_effects: bool = true) -> CardBase:
 	# 【白银狮子】：当你失去装备区里的白银狮子时，回复 1 点体力（上限内，死亡角色不回复）
 	# I02-Q1: attached disappearance removes resources/state, not loss effects.
 	# Any future equipment-loss trigger must honor this flag as well.
-	if loss_effects and sub == CardData.CardSubType.SILVER_LION and is_alive() and not philipp_sealed:
+	if loss_effects and sub == CardData.CardSubType.SILVER_LION and is_alive() and not equipment_nullified():
 		heal(1)
 	match sub:
 		CardData.CardSubType.MOUNT_PLUS:
@@ -779,7 +797,7 @@ func detach_equipment_quiet(slot: String) -> CardBase:
 	equipment.erase(slot)
 	equipment_cards.erase(slot)
 	_clear_equipment_state(sub)
-	if sub == CardData.CardSubType.SILVER_LION and is_alive() and not philipp_sealed:
+	if sub == CardData.CardSubType.SILVER_LION and is_alive() and not equipment_nullified():
 		heal(1)
 	return card
 
@@ -852,6 +870,7 @@ func seat_distance_to(other: Player) -> int:
 
 # 是否装备了 -1劣马（仅其他角色到本人的距离减1）
 func has_mule_minus() -> bool:
+	if equipment.is_empty(): return false
 	for s in MOUNT_SLOTS:
 		if equipment.get(s, -1) == CardData.CardSubType.MULE_MINUS:
 			return true
@@ -859,6 +878,7 @@ func has_mule_minus() -> bool:
 
 # 是否装备了 +1劣马（仅本人到其他角色的距离加1）
 func has_mule_plus() -> bool:
+	if equipment.is_empty(): return false
 	for s in MOUNT_SLOTS:
 		if equipment.get(s, -1) == CardData.CardSubType.MULE_PLUS:
 			return true
@@ -870,14 +890,15 @@ func has_mule_plus() -> bool:
 func attack_distance_to(target: Player) -> int:
 	var dist = seat_distance_to(target)
 	if dist == LivingTable.UNREACHABLE: return dist
-	if not philipp_sealed: dist -= mount_minus
-	if not target.philipp_sealed: dist += target.mount_plus
+	if not equipment_nullified(): dist -= mount_minus
+	if not target.equipment_nullified(): dist += target.mount_plus
 	# 读取实际双方的劣马，不遍历第三方；单位不借用控制者的装备。
-	var parent_node = get_parent()
-	if parent_node != null and parent_node.has_method("_mule_distance_mod"):
-		var mod: Vector2i = parent_node._mule_distance_mod(self, target)
-		dist -= mod.x
-		dist += mod.y
+	if not equipment.is_empty() or not target.equipment.is_empty():
+		var parent_node = get_parent()
+		if parent_node != null and parent_node.has_method("_mule_distance_mod"):
+			var mod: Vector2i = parent_node._mule_distance_mod(self, target)
+			dist -= mod.x
+			dist += mod.y
 	return maxi(dist, 1)    # 距离最小为 1
 
 # 此目标是否在攻击范围内（攻击范围恒为 1，只由马决定距离）
@@ -980,10 +1001,10 @@ func get_armor() -> CardData.CardSubType:
 
 # Equipment remains installed while sealed and can still leave its slot.
 func effective_weapon() -> CardData.CardSubType:
-	return -1 if philipp_sealed else get_weapon()
+	return -1 if equipment_nullified() else get_weapon()
 
 func effective_armor() -> CardData.CardSubType:
-	return -1 if philipp_sealed else get_armor()
+	return -1 if equipment_nullified() else get_armor()
 
 # 本回合可使用的【杀】次数上限（-1 = 无次数限制）
 # 无武器：1 次；连弩：2 次（每回合可额外打出一张杀）；诸葛连弩：无限制

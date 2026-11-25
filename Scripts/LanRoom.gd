@@ -208,6 +208,7 @@ func _state_changed(state: Dictionary) -> void:
 		if int(player.prep) > 0: text += "\n预习标记：%d" % player.prep
 		if int(player.wine) > 0: text += "\n酒：%d" % player.wine
 		if player.get("philipp_sealed", false): text += "\n九莲宝灯封锁"
+		if player.get("tim_equip_nullified", false): text += "\n🚫 装备失效（惩罚游戏）"
 		if player.has("han"): text += "\n番：%d（待到账%d）" % [player.han, player.han_pending]
 		if int(player.get("good_deed_marks", 0)) > 0: text += "\n好事：%d" % player.good_deed_marks
 		if player.has("benny_follower_owner"): text += "\n信徒（%d号施加）" % (int(player.benny_follower_owner) + 1)
@@ -253,6 +254,7 @@ func _state_changed(state: Dictionary) -> void:
 			if unit.has("benny_follower_owner"): text += "\n信徒（%d号施加）" % (int(unit.benny_follower_owner) + 1)
 			if int(unit.get("basketball_marks", 0)) > 0: text += "\n篮球：%d" % unit.basketball_marks
 			if unit.get("playing_basketball", false): text += "\n打球中"
+			if unit.get("tim_equip_nullified", false): text += "\n🚫 装备失效（惩罚游戏）"
 			if unit.gender == "none": text += "\n无性别"
 			var judgments: Array[String] = []
 			for sub in unit.judgments: judgments.append(CardData.get_type_name(int(sub)))

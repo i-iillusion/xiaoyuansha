@@ -68,14 +68,16 @@ static func _find_player_card(p: Player, sub: CardData.CardSubType, response: bo
 	return blank
 
 static func has_card(p: Player, sub: CardData.CardSubType) -> bool:
-	return not _find_player_card(p, sub, false).is_empty()
+	if p == null: return false
+	return find_index(p.hand, sub) >= 0 or find_index(p.determined_cards, sub) >= 0
 
 static func take_card(p: Player, sub: CardData.CardSubType) -> CardBase:
 	var selected := _find_player_card(p, sub, false)
 	return _take_player_selection(p,selected,sub)
 
 static func has_response(p: Player, expected: CardData.CardSubType) -> bool:
-	return not _find_player_card(p, expected, true).is_empty()
+	if p == null: return false
+	return find_response_index(p.hand, expected) >= 0 or find_response_index(p.determined_cards, expected) >= 0
 
 static func take_player_response(p: Player, expected: CardData.CardSubType) -> CardBase:
 	var selected := _find_player_card(p, expected, true)

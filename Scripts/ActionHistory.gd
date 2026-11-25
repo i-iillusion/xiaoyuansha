@@ -40,7 +40,7 @@ func append(kind: String, text: String, turn: int, phase: int, actor: int = -1,
 		targets: Array = [], details: Dictionary = {}) -> void:
 	sequence += 1
 	_retain({"seq": sequence, "kind": kind, "text": text, "turn": turn,
-		"phase": phase, "actor": actor, "targets": targets.duplicate(), "details": details.duplicate(true)})
+		"phase": phase, "actor": actor, "targets": [] if targets.is_empty() else targets.duplicate(), "details": {} if details.is_empty() else details.duplicate(true)})
 	changed.emit()
 
 func packet(after: int = 0) -> Dictionary:

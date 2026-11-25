@@ -1,0 +1,767 @@
+extends SceneTree
+
+const TIM = "蒂姆·斯哈"
+const PHYSICAL = EffectChain.DamageType.PHYSICAL
+
+var checks := 0
+var failures := 0
+
+func _initialize():
+	run.call_deferred()
+
+func check(ok: bool, description: String) -> void:
+	checks += 1
+	if not ok:
+		failures += 1
+	print(("PASS: " if ok else "FAIL: ") + description)
+
+func tim_fixture(t, count: int = 5):
+	var game = load("res://Test/h02_integration_cases.gd").new().fixture(t, count, GameModes.FREE_FOR_ALL)
+	game.lan_enabled = true
+	game._nullify_override = func(): return false
+	game._dodge_override = func(): return false
+	game._sacrifice_actor_override = func(_p, _t, _a): return false
+	game._paixiong_override = func(): return false
+	game._hand_discard_override = func(snapshot, cnt, _mandatory): return snapshot.defaults(cnt)
+	game._christine_ei_override = Callable()
+	game._christine_yourong_override = Callable()
+	game._tim_breath_ask_override = Callable()
+	game._tim_breath_win_override = Callable()
+	game._tim_penalty_targets_override = Callable()
+	game._rps_override = Callable()
+	for p in game.players:
+		p.hand.clear()
+		p.determined_cards.clear()
+		p.judgment_cards.clear()
+		p.general_name = "稻草人"
+		p.gender = "male"
+		p.max_hp = 5
+		p.hp = 5
+		p.tim_breath_enabled = false
+		p.tim_penalty_enabled = false
+		p.tim_equip_nullified = false
+		p.christine_yourong_enabled = false
+		p.christine_ei_enabled = false
+	var tim: Player = game.players[1]
+	tim.general_name = TIM
+	tim.gender = "male"
+	tim.max_hp = 4
+	tim.hp = 4
+	tim.tim_breath_enabled = true
+	tim.tim_penalty_enabled = true
+	for p in game.players:
+		p.capture_game_start_state()
+	game.turn_manager.current_player_idx = 0
+	game.turn_manager.play_actor_idx = 0
+	game.turn_manager.current_phase = TurnManager.Phase.PLAY
+	game._set_input_player(game.players[0])
+	return game
+
+func dispose_game(game) -> void:
+	await load("res://Test/i05_sally_jiegui_cases.gd").new().dispose(self, game)
+
+func run():
+	await load("res://Test/i05_tim_public_opening_cases.gd").new().run(self)
+	await check_breath_scope_and_ei_order()
+	await check_breath_paixiong_interaction()
+	await check_breath_win_cards()
+	await check_remote_breath_reward_owner()
+	await check_breath_lose_targets()
+	await check_penalty_game_and_expiry()
+	print("RESULT: %d asserts, %d failures" % [checks, failures])
+	quit(1 if failures > 0 else 0)
+
+func check_remote_breath_reward_owner():
+	var game: GameManager = tim_fixture(self)
+	var tim: Player = game.players[1]
+	var actor: Player = game.players[0]
+	actor.hp = 3
+	var peach = CardBase.create(CardData.CardSubType.PEACH)
+	tim.determined_cards.append(peach)
+	var bridge = LanGameBridge.new()
+	root.add_child(bridge)
+	bridge.game = game
+	var controls = load("res://Test/i05_sally_smoking_action_cases.gd").new()
+	var done: Array = []
+	var win = func(): done.append(await game._resolve_tim_breath_win(tim, actor))
+	win.call()
+	var reward = controls.token(bridge, 1, "对其使用一张牌")
+	check(not reward.is_empty() and not bridge.submit(0, reward) and bridge.submit(1, reward),
+		"I05n remote Tim owns the reward selection")
+	var card = controls.token(bridge, 1, "桃")
+	check(bridge.input_owner() == 1 and not card.is_empty() and not bridge.submit(0, card) and bridge.submit(1, card),
+		"I05n remote Tim also owns the subsequent card selection")
+	check(done == [0] and actor.hp == 4 and tim.hand_size() == 0 and game.deck._discard.has(peach)
+		and bridge.input_owner() == 0,
+		"I05n Breath pays the actual card and returns input to the original actor")
+	bridge.game = null
+	bridge.queue_free()
+	await dispose_game(game)
+
+func check_breath_paixiong_interaction():
+	for tim_wins in [true, false]:
+		var game: GameManager = tim_fixture(self)
+		var tim: Player = game.players[1]
+		var stephen: Player = game.players[0]
+		stephen.general_name = "史蒂芬·彼特先斯"
+		tim.hand.assign([null, null, null])
+		var chest_windows: Array = []
+		var breath_windows: Array = []
+		game._paixiong_override = func():
+			chest_windows.append(true)
+			return true
+		game._tim_breath_ask_override = func(_tim, _actor, skill, _valid):
+			breath_windows.append(skill)
+			return true
+		game._rps_override = func(actor): return 0 if (actor == tim) == tim_wins else 2
+		game._tim_breath_win_override = func(_tim, _actor, _options, _valid): return {"mode": "damage"}
+		var result = await game._resolve_borrowed_strike(tim, [stephen], CardData.CardSubType.STRIKE, func(): return true)
+		check(result == 1 and breath_windows == ["拍胸脯"] and game._tim_paixiong_reward_pairs.is_empty(),
+			"I05n-Q6 only the original Pat Chest offers Breath and the reward scope clears")
+		if tim_wins:
+			check(chest_windows.size() == 2 and tim.hp == 4 and stephen.hp == 3 and tim.hand_size() == 0,
+				"I05n-Q6 both Pat Chest costs and damage resolve without a recursive Breath window")
+		else:
+			check(chest_windows.size() == 1 and tim.hp == 3 and stephen.hp == 4 and tim.hand_size() == 1,
+				"I05n-Q6 losing the original Breath costs 1 HP and its Strike continues")
+		await dispose_game(game)
+
+func check_breath_scope_and_ei_order():
+	# 1) Same-region vs Cross-mountain, self exclusion, static passives exclusion, locked/awakening/limited skills
+	var game = tim_fixture(self, 5)
+	var tim: Player = game.players[1]
+	var same_actor: Player = game.players[2]
+	var cross_actor: Player = game.players[4]
+	var wall_owner: Player = game.players[0]
+	wall_owner.general_name = "吉姆·芒顿"
+	game._spawn_mountain_at(wall_owner, 0, 1)
+	game._spawn_mountain_at(wall_owner, 3, 4)
+
+	var asked: Array = []
+	game._tim_breath_ask_override = func(t_p, actor, skill_id, _valid):
+		asked.append([t_p, actor, skill_id])
+		return false
+
+	# Static passives never ask Tim
+	same_actor.general_name = "凯文·罗本"
+	var _dist = same_actor.attack_distance_to(tim)
+	var _rb = game._rage_bonus(same_actor)
+	check(asked.is_empty(), "I05n-Q1A static passives never trigger Breath")
+
+	# Same-region Bill locked Yingzi DRAW triggers Breath
+	same_actor.general_name = "比尔·盖伊"
+	await game._draw_phase_cards(same_actor, false)
+	check(asked.size() == 1 and asked[0] == [tim, same_actor, "英姿"],
+		"I05n-Q1A same-region locked skill 英姿 triggers Breath")
+
+	# Cross-mountain Bill DRAW never triggers Breath
+	asked.clear()
+	cross_actor.general_name = "比尔·盖伊"
+	await game._draw_phase_cards(cross_actor, false)
+	check(asked.is_empty(), "I05n-Q1A cross-mountain skill never triggers Breath")
+
+	# Same-region Awakening (Stephen) and Limited (Philipp Nine Gates) trigger Breath
+	asked.clear()
+	same_actor.general_name = "史蒂芬·彼特先斯"
+	same_actor.hand.clear()
+	same_actor.determined_cards.clear()
+	game._awaken_pick_override = func(): return 1
+	await game._await_hand_awakening(same_actor)
+	game._awaken_pick_override = Callable()
+	check(asked.size() == 1 and asked[0][2] == "觉醒",
+		"I05n-Q1A same-region awakening skill 觉醒 triggers Breath")
+
+	asked.clear()
+	same_actor.general_name = "菲利普·霓虹"
+	same_actor.awoken = false
+	same_actor.max_hp = 10; same_actor.hp = 10
+	same_actor.philipp_han_enabled = true
+	same_actor.philipp_han_marks = 9
+	same_actor.philipp_lantern_enabled = true
+	game.turn_manager.current_player_idx = same_actor.seat_index
+	game.turn_manager.play_actor_idx = same_actor.seat_index
+	var controls = load("res://Test/i05_sally_smoking_action_cases.gd").new()
+	var bridge = LanGameBridge.new()
+	root.add_child(bridge)
+	bridge.game = game
+	game._perform_philipp_lantern(same_actor)
+	await process_frame
+	var target_p: Player = game.players[3]
+	var tok = controls.token(bridge, same_actor.seat_index, target_p.player_name)
+	if not tok.is_empty():
+		bridge.submit(same_actor.seat_index, tok)
+	await process_frame
+	bridge.game = null
+	bridge.queue_free()
+	check(asked.any(func(item): return item[1] == same_actor and item[2] == "九莲宝灯"),
+		"I05n-Q1A same-region limited skill 九莲宝灯 triggers Breath")
+
+	# Tim's own skills never trigger his own Breath
+	asked.clear()
+	game.turn_manager.current_player_idx = tim.seat_index
+	game.turn_manager.play_actor_idx = tim.seat_index
+	game._rps_override = func(p): return GameManager.RPS_ROCK if p == tim else GameManager.RPS_PAPER
+	await game._perform_tim_penalty(tim, [game.players[3]])
+	check(not asked.any(func(item): return item[1] == tim),
+		"I05n-Q1A Tim's own skills never trigger Tim's own Breath")
+	await dispose_game(game)
+
+	# 2) Christine 【èi】 vs 【呼吸】 exact ordering
+	var g2 = tim_fixture(self, 5)
+	var christine: Player = g2.players[0]
+	var tim2: Player = g2.players[1]
+	var tony: Player = g2.players[2]
+	christine.general_name = "克莉丝汀·艾"
+	christine.max_hp = 3; christine.hp = 3
+	christine.christine_ei_enabled = true
+	christine.christine_yourong_enabled = true
+	tony.general_name = "托尼·巴斯基得博"
+	tony.tony_basketball_enabled = true
+	tony.hand.assign([CardBase.create(CardData.CardSubType.STRIKE)])
+	g2.turn_manager.current_player_idx = tony.seat_index
+	g2.turn_manager.play_actor_idx = tony.seat_index
+
+	var timeline: Array = []
+	g2._rps_override = func(p): return GameManager.RPS_ROCK if p == tim2 else GameManager.RPS_SCISSORS
+	g2._christine_ei_override = func(_c, _target, skill_id, _valid):
+		timeline.append("ei_ask:" + skill_id)
+		return "hp"
+	g2._tim_breath_ask_override = func(_t, _actor, skill_id, _valid):
+		timeline.append("breath_ask:" + skill_id)
+		return false
+	await g2._activate_tony_gain_basketball(tony)
+	check(timeline == ["ei_ask:篮球", "breath_ask:èi"] and tony.hand_size() == 1 and tony.basketball_marks == 0,
+		"I05n-Q1B èi cancels Tony skill before cost payment and never offers Breath on 篮球")
+
+	# Advance turn cleanly without firing AI turn loop, so Christine resets èi quota and can èi Tim's Breath!
+	g2.turn_manager.turn_id += 1
+	g2._reset_turn_flags()
+	g2.turn_manager.current_player_idx = tony.seat_index
+	g2.turn_manager.play_actor_idx = tony.seat_index
+	g2.turn_manager.current_phase = TurnManager.Phase.PLAY
+	timeline.clear()
+	g2._christine_ei_override = func(_c, _target, skill_id, _valid):
+		timeline.append("ei_ask:" + skill_id)
+		return "hp" if skill_id == "呼吸" else "decline"
+	g2._tim_breath_ask_override = func(_t, _actor, skill_id, _valid):
+		timeline.append("breath_ask:" + skill_id)
+		return true
+	await g2._activate_tony_gain_basketball(tony)
+	check(timeline == ["ei_ask:篮球", "breath_ask:篮球", "ei_ask:呼吸"]
+		and tony.hand_size() == 0 and tony.basketball_marks == 1
+		and tim2.is_skill_disabled_by_ei("呼吸", g2.turn_manager.turn_id),
+		"I05n-Q1B declining èi lets actor pay cost, asks Breath, and lets Christine èi Breath itself")
+	await dispose_game(g2)
+
+func check_breath_win_cards():
+	var game = tim_fixture(self, 5)
+	var tim: Player = game.players[1]
+	var actor: Player = game.players[3]
+	var bystander: Player = game.players[2]
+	actor.general_name = "史蒂芬·彼特先斯"
+	game._rps_override = func(p): return GameManager.RPS_ROCK if p == tim else GameManager.RPS_SCISSORS
+	game._tim_breath_ask_override = func(_t, _a, _s, _v): return true
+
+	# A1: explicit damage mode
+	game._tim_breath_win_override = func(_t, _a, _opts, _v): return {"mode": "damage"}
+	var hp_before = actor.hp
+	await game._check_tim_breath(actor, "觉醒")
+	check(actor.hp == hp_before - 1, "I05n-Q2A win damage mode deals 1 physical damage")
+
+	# A2: empty hand falls back to 1 physical damage
+	tim.hand.clear(); tim.determined_cards.clear()
+	hp_before = actor.hp
+	await game._check_tim_breath(actor, "觉醒")
+	check(actor.hp == hp_before - 1, "I05n-Q2A win with no cards defaults to 1 damage")
+
+	# A3: cancel / timeout reply falls back to 1 physical damage
+	tim.determined_cards.assign([CardBase.create(CardData.CardSubType.STRIKE)])
+	game._tim_breath_win_override = func(_t, _a, _opts, _v): return -1
+	hp_before = actor.hp
+	await game._check_tim_breath(actor, "觉醒")
+	check(actor.hp == hp_before - 1 and tim.hand_size() == 1,
+		"I05n-Q2A cancel/timeout defaults to 1 damage without consuming hand card")
+
+	# B1: forbidden card types excluded from options; exhausted quotas do not block Strike/Duel
+	actor.hp = 5
+	tim.determined_cards.assign([
+		CardBase.create(CardData.CardSubType.DODGE),
+		CardBase.create(CardData.CardSubType.NULLIFICATION),
+		CardBase.create(CardData.CardSubType.SACRIFICE),
+		CardBase.create(CardData.CardSubType.HIDDEN_EQUIPMENT),
+		CardBase.create(CardData.CardSubType.FIRE_STRIKE),
+	])
+	var seen_subs: Array = []
+	game.turn_manager._set_turn_count("strike", 5, tim.seat_index)
+	game.turn_manager._set_turn_count("duel", 5, tim.seat_index)
+	game.turn_manager._set_turn_count("steal", 5, tim.seat_index)
+	actor.equip_card_to_slot("armor", CardBase.create(CardData.CardSubType.TENGJIA))
+	actor.equip_card_to_slot("mount_1", CardBase.create(CardData.CardSubType.MOUNT_PLUS))
+	actor.equip_card_to_slot("mount_2", CardBase.create(CardData.CardSubType.MOUNT_PLUS))
+	game._tim_breath_win_override = func(_t, _a, opts, _v):
+		seen_subs.assign(opts.map(func(o): return int(o.sub)))
+		return {"mode": "card", "sub": CardData.CardSubType.FIRE_STRIKE}
+	await game._check_tim_breath(actor, "觉醒")
+	check(seen_subs.has(CardData.CardSubType.FIRE_STRIKE)
+		and not seen_subs.has(CardData.CardSubType.DODGE)
+		and not seen_subs.has(CardData.CardSubType.NULLIFICATION)
+		and not seen_subs.has(CardData.CardSubType.SACRIFICE)
+		and not seen_subs.has(CardData.CardSubType.HIDDEN_EQUIPMENT)
+		and actor.hp == 4 and game.turn_manager._get_turn_count("strike", tim.seat_index) == 5,
+		"I05n-Q2B excludes Dodge/Nullification/Sacrifice/Hidden and bypasses distance, Tengjia, and quota")
+
+	# B2: Strike at moment of Bruce kneeling hits BEFORE kneeling activates
+	var bruce: Player = game.players[4]
+	bruce.general_name = "布鲁斯·萨维奇"
+	bruce.max_hp = 4; bruce.hp = 3; bruce.hand.clear(); bruce.determined_cards.clear()
+	tim.determined_cards.assign([CardBase.create(CardData.CardSubType.STRIKE)])
+	game._kneel_override = func(): return true
+	game._tim_breath_win_override = func(_t, _a, _opts, _v): return {"mode": "card", "sub": CardData.CardSubType.STRIKE}
+	game._kneel_execution_generation += 1
+	var ko: int = game._kneel_execution_generation
+	game._kneel_execution_owner = ko
+	await game._execute_kneel_pending(bruce, ko)
+	if game._kneel_execution_owner == ko:
+		game._kneel_execution_owner = -1
+	check(bruce.hp == 2 and bruce.kneeling, "I05n-Q2B Strike on Bruce kneeling moment hits before kneeling state")
+
+	# B3: Duel bypassing Zhanqi & Awakening option 2; Peach/Wine valid & empty-cast
+	actor.remove_equipment("armor", false)
+	actor.equip_card_to_slot("armor", CardBase.create(CardData.CardSubType.ZHANQI))
+	actor.awoken = true
+	actor.awake_choice = 2
+	actor.hp = 4
+	tim.determined_cards.assign([
+		CardBase.create(CardData.CardSubType.DUEL),
+		CardBase.create(CardData.CardSubType.PEACH),
+		CardBase.create(CardData.CardSubType.WINE),
+	])
+	game._duel_respond_override = func(): return false
+	game._tim_breath_win_override = func(_t, _a, _opts, _v): return {"mode": "card", "sub": CardData.CardSubType.DUEL}
+	await game._check_tim_breath(actor, "觉醒")
+	check(actor.hp == 3 and game.turn_manager._get_turn_count("duel", tim.seat_index) == 5,
+		"I05n-Q2B Duel bypasses Zhanqi, awakening opt 2, and ordinary Duel quota")
+
+	game._tim_breath_win_override = func(_t, _a, _opts, _v): return {"mode": "card", "sub": CardData.CardSubType.PEACH}
+	await game._check_tim_breath(actor, "觉醒")
+	check(actor.hp == 4, "I05n-Q2B Peach heals wounded actor")
+	tim.determined_cards.append(CardBase.create(CardData.CardSubType.PEACH))
+	actor.hp = actor.max_hp
+	await game._check_tim_breath(actor, "觉醒")
+	check(actor.hp == actor.max_hp and not tim.determined_cards.any(func(c): return c.sub_type == CardData.CardSubType.PEACH),
+		"I05n-Q2B Peach on full-HP actor empty-casts into discard")
+
+	game._tim_breath_win_override = func(_t, _a, _opts, _v): return {"mode": "card", "sub": CardData.CardSubType.WINE}
+	await game._check_tim_breath(actor, "觉醒")
+	check(actor.wine_attack_bonus() > 0, "I05n-Q2B Wine applies attack bonus to actor")
+
+	# B4: Snatch/Dismantle & Borrowed Sword empty-cast vs normal; Delayed Trick placement & duplicate empty-cast
+	actor.hand.clear(); actor.determined_cards.clear()
+	for s in actor.get_equip_slots(): actor.remove_equipment(s, false)
+	actor.judgment_cards.clear()
+	tim.determined_cards.assign([
+		CardBase.create(CardData.CardSubType.SNATCH),
+		CardBase.create(CardData.CardSubType.BORROWED_SWORD),
+		CardBase.create(CardData.CardSubType.INDULGENCE),
+		CardBase.create(CardData.CardSubType.INDULGENCE),
+	])
+	game._tim_breath_win_override = func(_t, _a, _opts, _v): return {"mode": "card", "sub": CardData.CardSubType.SNATCH}
+	await game._check_tim_breath(actor, "觉醒")
+	check(actor.hand_size() == 0 and tim.hand_size() == 3, "I05n-Q2B Snatch on cardless actor empty-casts cleanly")
+
+	game._tim_breath_win_override = func(_t, _a, _opts, _v): return {"mode": "card", "sub": CardData.CardSubType.BORROWED_SWORD}
+	await game._check_tim_breath(actor, "觉醒")
+	check(tim.hand_size() == 2, "I05n-Q2B Borrowed Sword without weapon empty-casts cleanly")
+
+	game._tim_breath_win_override = func(_t, _a, _opts, _v): return {"mode": "card", "sub": CardData.CardSubType.INDULGENCE}
+	await game._check_tim_breath(actor, "觉醒")
+	check(actor.judgment_cards.size() == 1 and actor.judgment_cards[0].sub_type == CardData.CardSubType.INDULGENCE,
+		"I05n-Q2B Delayed Trick places directly into actor judgment zone")
+	var discard_before = game.deck._discard.size()
+	await game._check_tim_breath(actor, "觉醒")
+	check(actor.judgment_cards.size() == 1 and game.deck._discard.size() == discard_before + 1,
+		"I05n-Q2B Duplicate Delayed Trick empty-casts into discard")
+
+	# Borrowed Sword with weapon + valid second target -> actor refuses -> Tim gets weapon!
+	actor.judgment_cards.clear()
+	var zhangba = CardBase.create(CardData.CardSubType.ZHANGBA_SPEAR)
+	actor.equip_card_to_slot("weapon", zhangba)
+	tim.determined_cards.assign([CardBase.create(CardData.CardSubType.BORROWED_SWORD)])
+	game._borrowed_second_target_override = func(cands): return cands.find(bystander) if cands.has(bystander) else 0
+	game._borrowed_strike_override = func(): return false
+	game._tim_breath_win_override = func(_t, _a, _opts, _v): return {"mode": "card", "sub": CardData.CardSubType.BORROWED_SWORD}
+	await game._check_tim_breath(actor, "觉醒")
+	check(actor.get_weapon() == -1 and tim.determined_cards.has(zhangba),
+		"I05n-Q2B Borrowed Sword transfers refused weapon to Tim")
+	tim.determined_cards.erase(zhangba)
+
+	# B5: Single-target AOE & Global tricks (Barbarian, Peach Garden, Harvest, Disarm) only affect actor
+	bystander.hp = 3
+	bystander.equip_card_to_slot("armor", CardBase.create(CardData.CardSubType.BAGUA_ZHEN))
+	actor.hp = 4
+	actor.equip_card_to_slot("weapon", CardBase.create(CardData.CardSubType.LIANNU))
+	tim.determined_cards.assign([
+		CardBase.create(CardData.CardSubType.BARBARIAN_INVASION),
+		CardBase.create(CardData.CardSubType.PEACH_GARDEN),
+		CardBase.create(CardData.CardSubType.DISARM),
+	])
+	game._tim_breath_win_override = func(_t, _a, _opts, _v): return {"mode": "card", "sub": CardData.CardSubType.BARBARIAN_INVASION}
+	await game._check_tim_breath(actor, "觉醒")
+	check(actor.hp == 3 and bystander.hp == 3, "I05n-Q2B single-target Barbarian Invasion leaves bystander untouched")
+
+	game._tim_breath_win_override = func(_t, _a, _opts, _v): return {"mode": "card", "sub": CardData.CardSubType.PEACH_GARDEN}
+	await game._check_tim_breath(actor, "觉醒")
+	check(actor.hp == 4 and bystander.hp == 3, "I05n-Q2B single-target Peach Garden heals only actor")
+
+	var actor_hand_before = actor.hand_size()
+	game._tim_breath_win_override = func(_t, _a, _opts, _v): return {"mode": "card", "sub": CardData.CardSubType.DISARM}
+	await game._check_tim_breath(actor, "觉醒")
+	check(actor.get_weapon() == -1 and actor.hand_size() == actor_hand_before + 1
+		and bystander.get_armor() == CardData.CardSubType.BAGUA_ZHEN,
+		"I05n-Q2B single-target Disarm discards actor equips & draws equal count without touching bystander")
+
+	# B6: Forced equipment: Silver Lion heals on replace, Hidden weapon forces non-dup declare, 4 full mounts quiet hidden discard
+	var lion = CardBase.create(CardData.CardSubType.SILVER_LION)
+	actor.hp = 3
+	actor.equip_card_to_slot("armor", lion)
+	tim.determined_cards.assign([CardBase.create(CardData.CardSubType.RENWANG_DUN)])
+	game._tim_breath_win_override = func(_t, _a, _opts, _v): return {"mode": "card", "sub": CardData.CardSubType.RENWANG_DUN}
+	await game._check_tim_breath(actor, "觉醒")
+	check(actor.hp == 4 and actor.get_armor() == CardData.CardSubType.RENWANG_DUN,
+		"I05n-Q2b replacing Silver Lion heals 1 HP")
+
+	var hidden_wp = CardBase.create(CardData.CardSubType.HIDDEN_EQUIPMENT)
+	hidden_wp.hidden_category = "weapon"
+	actor.equip_hidden_card_to_slot("weapon", hidden_wp)
+	var declared_wp = CardData.CardSubType.GUANSHI_AXE
+	game._sao_transfer_declare_override = func(): return declared_wp
+	tim.determined_cards.assign([CardBase.create(CardData.CardSubType.FANGTIAN_HALBERD)])
+	game._tim_breath_win_override = func(_t, _a, _opts, _v): return {"mode": "card", "sub": CardData.CardSubType.FANGTIAN_HALBERD}
+	await game._check_tim_breath(actor, "觉醒")
+	check(actor.get_weapon() == CardData.CardSubType.FANGTIAN_HALBERD
+		and hidden_wp.sub_type == declared_wp and game.equipment_pool.is_claimed(declared_wp),
+		"I05n-Q2b replacing hidden 【苕】 weapon declares non-duplicate name and claims it")
+
+	var hidden_mt = CardBase.create(CardData.CardSubType.HIDDEN_EQUIPMENT)
+	hidden_mt.hidden_category = "mount"
+	actor.equip_hidden_card_to_slot("mount_1", hidden_mt)
+	actor.equip_card_to_slot("mount_2", CardBase.create(CardData.CardSubType.MOUNT_PLUS))
+	actor.equip_card_to_slot("mount_3", CardBase.create(CardData.CardSubType.MOUNT_MINUS))
+	actor.equip_card_to_slot("mount_4", CardBase.create(CardData.CardSubType.MULE_PLUS))
+	var decl_calls := [0]
+	game._sao_transfer_declare_override = func():
+		decl_calls[0] += 1
+		return CardData.CardSubType.MULE_MINUS
+	tim.determined_cards.assign([CardBase.create(CardData.CardSubType.MOUNT_PLUS)])
+	game._tim_breath_win_override = func(_t, _a, _opts, _v):
+		return {"mode": "card", "sub": CardData.CardSubType.MOUNT_PLUS, "mount_slot": "mount_1"}
+	await game._check_tim_breath(actor, "觉醒")
+	check(actor.equipment["mount_1"] == CardData.CardSubType.MOUNT_PLUS and decl_calls[0] == 0
+		and hidden_mt.sub_type == CardData.CardSubType.HIDDEN_EQUIPMENT and game.deck._discard.has(hidden_mt),
+		"I05n-Q2b replacing hidden 【苕】 mount when 4 slots full discards quietly without declaring")
+	await dispose_game(game)
+
+func check_breath_lose_targets():
+	# 1) Excluded when Tim already in targets (玩烂梗, 预大习, 篮球比赛, 装傻, 聚山)
+	var game = tim_fixture(self, 5)
+	var tim: Player = game.players[1]
+	var asked: Array = []
+	game._tim_breath_ask_override = func(_t, _a, skill_id, _v):
+		asked.append(skill_id)
+		return true
+	game._rps_override = func(p): return GameManager.RPS_PAPER if p == tim else GameManager.RPS_ROCK
+
+	var actor: Player = game.players[0]
+	actor.general_name = "海因里希·迷因"
+	actor.heinrich_meme_enabled = true
+	await game._check_tim_breath(actor, "玩烂梗", [tim, game.players[2]])
+	actor.general_name = "里奥·普利威尔"
+	await game._check_tim_breath(actor, "预大习", [tim])
+	actor.general_name = "安普提·斯丢皮得"
+	await game._check_tim_breath(actor, "装傻", [tim])
+	actor.general_name = "托尼·巴斯基得博"
+	await game._check_tim_breath(actor, "篮球比赛", [tim])
+	actor.general_name = "吉姆·芒顿"
+	await game._check_tim_breath(actor, "聚山", [tim])
+	check(asked.is_empty(), "I05n-Q3B skills where Tim is already a target never trigger Breath")
+
+	# 2) 有容: Tim draws 1 card immediately and loses 1 HP at current turn's END without discard option
+	var christine: Player = game.players[0]
+	christine.general_name = "克莉丝汀·艾"
+	christine.christine_yourong_enabled = true
+	christine.christine_ei_enabled = true
+	game._christine_yourong_override = func(_p, _g, _v): return true
+	game._christine_ei_override = func(_c, _t, _s, _v): return "decline"
+	game._tim_breath_ask_override = func(_t, _a, _s, _v): return true
+	game._rps_override = func(p): return GameManager.RPS_PAPER if p == tim else GameManager.RPS_SCISSORS
+	var tim_hand_before = tim.hand_size()
+	var tim_hp_before = tim.hp
+	await game._draw_phase_cards(christine, true)
+	check(tim.hand_size() == tim_hand_before + 1 and tim.tim_borrowed_yourong_turn == game.turn_manager.turn_id,
+		"I05n-Q3b1 losing Breath on Yourong draws 1 card immediately")
+	game.turn_manager.current_player_idx = christine.seat_index
+	game.turn_manager.current_phase = TurnManager.Phase.END
+	await game._do_end(christine.seat_index)
+	check(tim.hp == tim_hp_before - 1 and tim.tim_borrowed_yourong_turn == -1,
+		"I05n-Q3b1 borrowed Yourong without using ei loses 1 HP at END without discard option")
+	await dispose_game(game)
+
+	# 3) 种田: David immediate field gain + upgrade without paying 2 cards + good field Nullification / Peach / DRAW
+	var g_david = tim_fixture(self, 5)
+	var td: Player = g_david.players[1]
+	var david: Player = g_david.players[0]
+	david.general_name = "大卫·法米尔"
+	g_david._david_rules_enabled = true
+	g_david._rps_override = func(p): return GameManager.RPS_PAPER if p == td else GameManager.RPS_SCISSORS
+	g_david._tim_breath_ask_override = func(_t, _a, _s, _v): return true
+	david.determined_cards.assign([CardBase.create(CardData.CardSubType.WINE), CardBase.create(CardData.CardSubType.DUEL)])
+	await g_david.play_card(CardData.CardSubType.WINE)
+	await g_david.execute_card_on_target(g_david.players[2], CardData.CardSubType.DUEL)
+	await g_david._flush_tim_farming_gains()
+	check(td.farm_empty_fields == 1, "I05n-Q3b1 losing Breath on David farming gives Tim 1 borrowed empty field")
+	david.hand.assign([CardBase.create(CardData.CardSubType.STRIKE), CardBase.create(CardData.CardSubType.STRIKE)])
+	td.hand.assign([CardBase.create(CardData.CardSubType.PEACH)])
+	var td_hand_before = td.hand_size()
+	await g_david._activate_farming_upgrade(david)
+	check(td.farm_empty_fields == 0 and td.farm_good_fields == 1 and td.hand_size() == td_hand_before,
+		"I05n-Q3b1 David upgrade upgrades Tim empty field to good field without discarding 2 cards")
+	check(g_david._can_pay_farming_peach(td) and not g_david._farming_nullification_choices(td).is_empty(),
+		"I05n-Q3b1 Tim can use borrowed good field as Peach and Nullification")
+	td.hp = 3
+	await g_david._pay_farming_peach(td, td, func(): return true)
+	check(td.hp == 4 and td.farm_empty_fields == 1 and td.farm_good_fields == 0,
+		"I05n-Q3b1 using borrowed good field as Peach heals Tim and leaves 1 empty field")
+	# Tim DRAW adds +good_fields
+	td.farm_good_fields = 1
+	td.hand.clear()
+	await g_david._draw_phase_cards(td, false)
+	check(td.hand_size() == 3, "I05n-Q3b1 borrowed good field adds +1 card in Tim DRAW")
+	# Upgrade with 0 empty fields loses 1 HP
+	td.farm_empty_fields = 0; td.farm_good_fields = 0
+	david.farm_empty_fields = 1
+	david.hand.assign([CardBase.create(CardData.CardSubType.STRIKE), CardBase.create(CardData.CardSubType.STRIKE)])
+	var td_hp_before = td.hp
+	await g_david._activate_farming_upgrade(david)
+	check(td.hp == td_hp_before - 1, "I05n-Q3b1 upgrading without empty field loses 1 HP")
+	await dispose_game(g_david)
+
+	# 4) 相位俯冲 no-op, 时光交错 & 下跪 invalid lose 1 HP, 杠 >=4 vs <4 prestige, 装逼/校园霸主 extra discard
+	var g_misc = tim_fixture(self, 5)
+	var tm: Player = g_misc.players[1]
+	var a0: Player = g_misc.players[0]
+	g_misc._tim_breath_ask_override = func(_t, _a, _s, _v): return true
+	g_misc._rps_override = func(p): return GameManager.RPS_ROCK if p == tm else GameManager.RPS_PAPER
+
+	# 相位俯冲 lose -> no-op
+	a0.general_name = "桑尼·泰姆"
+	a0.sunny_time_phase_dive_enabled = true
+	g_misc._sunny_time_phase_dive_override = func(_p, _v): return 1
+	var tm_hp = tm.hp
+	await g_misc._run_sunny_time_phase_dive(a0, func(): return true)
+	check(tm.hp == tm_hp, "I05n-Q3b2 Phase Dive lose is a legal no-op (0 HP loss)")
+
+	# 时光交错 lose -> 1 HP loss
+	await g_misc._check_tim_breath(a0, "时光交错")
+	check(tm.hp == tm_hp - 1, "I05n-Q3b2 Timeweave invalid target loses 1 HP")
+
+	# 杠: <4 prestige loses 1 HP, >=4 pays 4 prestige & draws 1
+	tm.hp = 4
+	await g_misc._check_tim_breath(a0, "杠", [], func(t_p): return 0 if t_p.jack_prestige < 4 else 1)
+	check(tm.hp == 3, "I05n-Q3b3 Gang with <4 prestige loses 1 HP")
+	tm.jack_prestige = 4
+	var tm_h0 = tm.hand_size()
+	await g_misc._draw_for_jack_gang(tm, false)
+	check(tm.jack_prestige == 0 and tm.hand_size() == tm_h0 + 1, "I05n-Q3b3 Gang with >=4 prestige pays 4 prestige & draws 1")
+
+	# 没用: 3-way clockwise rotation (a0 -> g2 -> tm -> a0)
+	var g2_p: Player = g_misc.players[2]
+	var eq_a = CardBase.create(CardData.CardSubType.LIANNU)
+	var eq_b = CardBase.create(CardData.CardSubType.QINGGANG_SWORD)
+	var eq_t = CardBase.create(CardData.CardSubType.GUANSHI_AXE)
+	a0.general_name = "麦克斯·欧尼斯特"
+	a0.hand.assign([CardBase.create(CardData.CardSubType.STRIKE)])
+	a0.equip_card_to_slot("weapon", eq_a)
+	g2_p.equip_card_to_slot("weapon", eq_b)
+	tm.equip_card_to_slot("weapon", eq_t)
+	g_misc.turn_manager.current_player_idx = a0.seat_index
+	g_misc.turn_manager.play_actor_idx = a0.seat_index
+	g_misc._set_input_player(a0)
+	g_misc._lanzhonghou_used = false
+	var lz_step := [0]
+	g_misc._lanzhonghou_zone_override = func():
+		lz_step[0] += 1
+		return "weapon" if lz_step[0] == 1 else "done"
+	await g_misc._run_lanzhonghou(a0, g2_p)
+	check(a0.equipment_cards.get("weapon") == eq_b
+		and tm.equipment_cards.get("weapon") == eq_a
+		and g2_p.equipment_cards.get("weapon") == eq_t,
+		"I05n-Q3b4 Meiyong losing Breath performs 3-way clockwise equipment rotation")
+
+	# 间谍: 3-way clockwise non-lord identity rotation
+	g_misc._spy_rules_enabled = true
+	g_misc.game_mode = GameManager.MODE_CLASSIC_IDENTITY
+	var sp0: Player = g_misc.players[0]
+	g_misc.turn_manager.current_player_idx = sp0.seat_index
+	g_misc.turn_manager.play_actor_idx = sp0.seat_index
+	sp0.general_name = "桑尼·斯派"
+	sp0.spy_used = false
+	var t_a: Player = g_misc.players[2]
+	var t_b: Player = g_misc.players[3]
+	a0.identity = "主公"; t_a.identity = "忠臣"; t_b.identity = "反贼"; tm.identity = "内奸"
+	var spy_targets: Array[Player] = [t_a, t_b]
+	await g_misc._perform_spy_with_breath(sp0, spy_targets)
+	check(tm.identity == "反贼" and t_a.identity == "内奸" and t_b.identity == "忠臣",
+		"I05n-Q3b4 Spy losing Breath rotates non-lord identities 3-way clockwise")
+
+	# 校园霸主 (before Sally smoking so Tim HP is unprotected): Tim joins RPS and discards 1 extra card
+	var jackie: Player = g_misc.players[0]
+	g_misc.turn_manager.current_player_idx = jackie.seat_index
+	g_misc.turn_manager.play_actor_idx = jackie.seat_index
+	jackie.general_name = "杰基·斯特朗"
+	jackie.hand.assign([CardBase.create(CardData.CardSubType.STRIKE)])
+	var orig_t: Player = g_misc.players[3]
+	orig_t.hand.assign([CardBase.create(CardData.CardSubType.STRIKE)])
+	tm.hand.assign([CardBase.create(CardData.CardSubType.STRIKE)])
+	tm.hp = 3
+	var rps_idx := [0]
+	g_misc._rps_override = func(p):
+		rps_idx[0] += 1
+		if rps_idx[0] <= 2:
+			return GameManager.RPS_ROCK if p == tm else GameManager.RPS_PAPER
+		return GameManager.RPS_ROCK if p == jackie else GameManager.RPS_SCISSORS
+	g_misc._target_confirm_override = Callable()
+	await g_misc._execute_campus_dominator(jackie, orig_t)
+	check(tm.hand_size() == 0 and tm.hp == 2 and orig_t.hp == 4,
+		"I05n-Q3b1 Campus Bully losing Breath discards 1 card and joins RPS combat")
+
+	# 女人 + 抽烟: SallySmokingState establishes borrowed smoke for Tim (use AI seat so prompt resolves directly)
+	g_misc._rps_override = func(p): return GameManager.RPS_ROCK if p == tm else GameManager.RPS_PAPER
+	var sally: Player = g_misc.players[2]
+	sally.general_name = "萨利·赛克斯"
+	sally.gender = "female"
+	sally.sally_woman_enabled = true
+	sally.sally_smoking_enabled = true
+	sally.hp = 3
+	sally.hand.assign([CardBase.create(CardData.CardSubType.PEACH)])
+	tm.gender = "male"; tm.hp = 4
+	g_misc.turn_manager.current_player_idx = sally.seat_index
+	g_misc.turn_manager.play_actor_idx = sally.seat_index
+	g_misc.lan_enabled = false
+	await g_misc._perform_sally_woman(sally, g_misc.players[4])
+	check(tm.gender == "female", "I05n-Q3b4 losing Breath on Woman converts Tim to female")
+	g_misc._dying_peach_override = func(): return false
+	await g_misc._perform_sally_smoking(sally, false)
+	g_misc.lan_enabled = true
+	check(tm.gender == "male" and tm.sally_smoke_active and not SallySmokingState.enabled(tm),
+		"I05n-Q3b4 losing Breath on Smoking establishes borrowed smoking state while keeping enabled(Tim) false")
+	await dispose_game(g_misc)
+
+func check_penalty_game_and_expiry():
+	var game = tim_fixture(self, 5)
+	var tim: Player = game.players[1]
+	var d_owner: Player = game.players[2]
+	var sealed_p: Player = game.players[3]
+	var cross_p: Player = game.players[4]
+	var jim: Player = game.players[0]
+
+	# Mountains, cross-mountain, kneeling/sealed exclusion vs visible Fire Dragon inclusion
+	jim.general_name = "吉姆·芒顿"
+	var m_body = game._spawn_mountain_at(jim, 0, 1)
+	game._spawn_mountain_at(jim, 3, 4)
+	sealed_p.philipp_sealed = true
+
+	d_owner.general_name = "克里斯·西弗"
+	d_owner.fire_dragon_eggs = 1
+	d_owner.hand.assign([
+		CardBase.create(CardData.CardSubType.STRIKE),
+		CardBase.create(CardData.CardSubType.STRIKE),
+		CardBase.create(CardData.CardSubType.STRIKE),
+	])
+	game.turn_manager.current_player_idx = d_owner.seat_index
+	game.turn_manager.play_actor_idx = d_owner.seat_index
+	game._tim_breath_ask_override = func(_t, _a, _s, _v): return false
+	await game._perform_summon_dragon(d_owner)
+	var dragon: Player = game.unit_registry.turn_units()[0]
+	var d_id = game.unit_registry.id_for(dragon)
+
+	# Stealth dragon is excluded; once revealed (record_use), visible dragon IS included!
+	var cands_stealth = game._tim_penalty_candidates(tim)
+	check(not cands_stealth.has(m_body) and not cands_stealth.has(sealed_p)
+		and not cands_stealth.has(cross_p) and not cands_stealth.has(dragon) and cands_stealth.has(d_owner),
+		"I05n-Q4A excludes mountains, sealed, cross-mountain, and stealth Fire Dragon")
+
+	var rev_to: Array[Player] = [tim]
+	game.fire_dragon_state.record_use(d_id, game.turn_manager.turn_id, rev_to)
+	var cands_visible = game._tim_penalty_candidates(tim)
+	check(cands_visible.has(dragon), "I05n-Q4A includes revealed same-region Fire Dragon")
+	await dispose_game(game)
+
+	# Fresh open-region fixture for multi-round RPS-03 + physical card preservation + expiry checks
+	var gp = tim_fixture(self, 5)
+	var tp: Player = gp.players[1]
+	var loser: Player = gp.players[2]
+	var winner_a: Player = gp.players[0]
+	var winner_b: Player = gp.players[4]
+	loser.hp = 3; loser.max_hp = 4
+	var wp = CardBase.create(CardData.CardSubType.QILING_BOW)
+	var ar = CardBase.create(CardData.CardSubType.SILVER_LION)
+	var mt = CardBase.create(CardData.CardSubType.MOUNT_MINUS)
+	loser.equip_card_to_slot("weapon", wp)
+	loser.equip_card_to_slot("armor", ar)
+	loser.equip_card_to_slot("mount_1", mt)
+
+	# 4-way RPS (seat_index keys):
+	# R1: 3 distinct -> tie! R2: all same -> tie! R3: ROCK beats SCISSORS -> winners exit! R4: SCISSORS beats PAPER -> sole loser!
+	var round_seq = [
+		{tp.seat_index: GameManager.RPS_ROCK, winner_a.seat_index: GameManager.RPS_SCISSORS, loser.seat_index: GameManager.RPS_PAPER, winner_b.seat_index: GameManager.RPS_ROCK},
+		{tp.seat_index: GameManager.RPS_ROCK, winner_a.seat_index: GameManager.RPS_ROCK, loser.seat_index: GameManager.RPS_ROCK, winner_b.seat_index: GameManager.RPS_ROCK},
+		{tp.seat_index: GameManager.RPS_ROCK, winner_a.seat_index: GameManager.RPS_ROCK, loser.seat_index: GameManager.RPS_SCISSORS, winner_b.seat_index: GameManager.RPS_SCISSORS},
+		{loser.seat_index: GameManager.RPS_PAPER, winner_b.seat_index: GameManager.RPS_SCISSORS},
+	]
+	var r_idx := [0]
+	var seen_in_round := [0]
+	gp._rps_override = func(p):
+		var cur: Dictionary = round_seq[r_idx[0]]
+		var g: int = cur[p.seat_index]
+		seen_in_round[0] += 1
+		if seen_in_round[0] >= cur.size():
+			r_idx[0] += 1
+			seen_in_round[0] = 0
+		return g
+
+	gp.turn_manager.current_player_idx = tp.seat_index
+	gp.turn_manager.play_actor_idx = tp.seat_index
+	var dist_before = loser.attack_distance_to(winner_b)
+	var res = await gp._perform_tim_penalty(tp, [winner_a, loser, winner_b])
+	check(res == 1 and r_idx[0] == 4 and loser.tim_equip_nullified
+		and not tp.tim_equip_nullified and not winner_a.tim_equip_nullified and not winner_b.tim_equip_nullified,
+		"I05n-Q4A RPS-03 3-distinct tie, all-same tie, winner exit, and sole loser selection work")
+	check(not gp._can_use_tim_penalty(tp), "I05n-Q4A once per PLAY phase enforced")
+	check(loser.equipment_cards.get("weapon") == wp and loser.equipment_cards.get("armor") == ar
+		and loser.equipment_cards.get("mount_1") == mt and loser.effective_weapon() == -1
+		and loser.effective_armor() == -1 and loser.attack_distance_to(winner_b) == dist_before + 1,
+		"I05n-Q4B nullified loser keeps physical cards in slots while weapon/armor/mount effects are disabled")
+
+	# Sage restoration preserves external tim_equip_nullified; live Silver Lion loses without healing while nullified
+	loser.restore_game_start_state()
+	check(loser.tim_equip_nullified, "I05n-Q4B Sage restoration does not prematurely clear Penalty Game")
+	loser.hp = 3
+	loser.remove_equipment("armor", true)
+	check(loser.hp == 3, "I05n-Q4B Silver Lion does not heal while equipment is nullified")
+
+	# Expiry at Tim's next START phase
+	gp.turn_manager.turn_id += 1
+	gp._expire_tim_penalties(tp)
+	check(not loser.tim_equip_nullified, "I05n-Q4B Penalty Game clears at Tim's next START phase")
+
+	# If Tim dies, expiry precedes the next living spatial successor's START effects.
+	loser.tim_equip_nullified = true
+	gp._tim_penalties[loser] = {"source": tp, "turn": gp.turn_manager.turn_id}
+	gp.turn_manager.turn_id += 1
+	tp.hp = 0
+	tp.mark_dead()
+	gp._expire_tim_penalties(winner_a) # seat 0 (upstream, NOT Tim's successor seat 2!)
+	check(loser.tim_equip_nullified, "I05n-Q4B dead Tim penalty does NOT clear on wrong player START")
+	gp._expire_tim_penalties(loser) # seat 2 IS Tim's next alive spatial successor!
+	check(not loser.tim_equip_nullified, "I05n-Q4B dead Tim penalty clears before the next living spatial successor's START effects")
+	await dispose_game(gp)

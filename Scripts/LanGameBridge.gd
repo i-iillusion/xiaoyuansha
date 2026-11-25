@@ -7,7 +7,7 @@ var game: GameManager
 var viewport: SubViewport
 var winner := ""
 var _epoch := 0
-var _signature := ""
+var _last_shape: Array = []
 var _commands: Dictionary = {}
 var _controls: Array = []
 var _labels: Array = []
@@ -132,42 +132,48 @@ func _refresh_commands() -> void:
 	for p in game.players:
 		shape.append([p.hp, p.hand_size(), p.kneeling, p.kneel_used, p.is_dead(), p.farm_empty_fields, p.farm_good_fields, p.wrestle_round, p.spy_used, p.identity, p.identity_revealed, p.good_deed_marks, p.tuanfei_extra_draws])
 		shape.append([p.gender, PlayerObservation.sally_status(p), p.philipp_han_marks, p.philipp_han_pending_marks, p.philipp_sealed, p.basketball_marks, p.playing_basketball, p.tony_match_round])
-		shape.append([p.max_hp, PlayerObservation.nathaniel_status(p), p.wine_attack_bonus(), p.christine_yourong_turn, p.christine_ei_used_turn, p.active_ei_disabled_skills(), p.sunny_time_phase_dive_mode, p.sunny_time_phase_dive_turn])
+		shape.append([p.max_hp, PlayerObservation.nathaniel_status(p), p.wine_attack_bonus(), p.christine_yourong_turn, p.christine_ei_used_turn, p.active_ei_disabled_skills(), p.sunny_time_phase_dive_mode, p.sunny_time_phase_dive_turn, p.tim_equip_nullified, p.tim_borrowed_yourong_turn])
 	var owner = input_owner()
 	var philipp_actions: Array[String] = []
 	var tony_actions: Array[String] = []
+	var tim_can_penalty := false
 	var benny_can_place := false
 	var benny_can_speak := false
 	if owner >= 0 and root == null and not _targeting():
 		var actor: Player = game.players[owner]
 		if game._can_use_play_skill(actor) and not game._play_skill_execution_busy():
-			benny_can_place = not game._benny_follower_candidates(actor).is_empty()
-			benny_can_speak = not game._benny_speech_candidates(actor).is_empty()
+			if actor.has_benny_follower_skill():
+				benny_can_place = not game._benny_follower_candidates(actor).is_empty()
+				benny_can_speak = not game._benny_speech_candidates(actor).is_empty()
+			if actor.tim_penalty_enabled:
+				tim_can_penalty = game._can_use_tim_penalty(actor)
 			if actor.has_philipp_han() and game._skill_active_for_turn(actor, "下番") and (actor.hand_size() > 0 or actor.philipp_han_marks > 0):
 				philipp_actions.append("下番")
 			if actor.has_philipp_lantern() and game._skill_active_for_turn(actor, "九莲宝灯") and not game._philipp_lantern_targets(actor).is_empty():
 				philipp_actions.append("九莲宝灯")
 			if actor.has_tony_basketball() and game._skill_active_for_turn(actor, "篮球") and (actor.hand_size() > 0 or (actor.basketball_marks > 0 and not game._tony_give_targets(actor).is_empty())):
 				tony_actions.append("篮球")
-			if game._can_use_basketball_match(actor):
+			if actor.tony_match_enabled and game._can_use_basketball_match(actor):
 				tony_actions.append("篮球比赛")
 	shape.append(philipp_actions)
 	shape.append(tony_actions)
+	shape.append(tim_can_penalty)
 	shape.append(benny_can_place)
 	shape.append(benny_can_speak)
 	var gang_seats: Array[int] = []
 	var benny_dodge_orders: Array[int] = []
 	var benny_strike_orders: Array[int] = []
+	var has_followers = not game._benny_followers.is_empty()
 	for p in game.players:
-		if game._can_start_jack_gang(p): gang_seats.append(p.seat_index)
-		if game._benny_dodge_order_target(p) != null: benny_dodge_orders.append(p.seat_index)
-		if game._can_open_benny_strike_order(p): benny_strike_orders.append(p.seat_index)
+		if p.jack_angle_enabled and game._can_start_jack_gang(p): gang_seats.append(p.seat_index)
+		if has_followers:
+			if game._benny_dodge_order_target(p) != null: benny_dodge_orders.append(p.seat_index)
+			if game._can_open_benny_strike_order(p): benny_strike_orders.append(p.seat_index)
 	shape.append(gang_seats)
 	shape.append(benny_dodge_orders)
 	shape.append(benny_strike_orders)
-	var signature = var_to_str(shape)
-	if signature == _signature: return
-	_signature = signature
+	if shape == _last_shape: return
+	_last_shape = shape
 	_epoch += 1
 	_commands.clear()
 	_controls.clear()
@@ -183,6 +189,9 @@ func _refresh_commands() -> void:
 	for skill in tony_actions:
 		var token = _add_command(owner, "tony_skill", skill)
 		_controls.append({"id": token, "text": skill, "disabled": false, "toggle": false, "pressed": false, "hint": ""})
+	if tim_can_penalty:
+		var token = _add_command(owner, "tim_penalty", "惩罚游戏")
+		_controls.append({"id": token, "text": "惩罚游戏", "disabled": false, "toggle": false, "pressed": false, "hint": ""})
 	if benny_can_speak:
 		var token = _add_command(owner, "benny_speech", "科学演讲")
 		_controls.append({"id": token, "text": "科学演讲", "disabled": false, "toggle": false, "pressed": false, "hint": ""})
@@ -271,7 +280,7 @@ func submit(seat: int, token: String) -> bool:
 	if command.kind not in ["kneel", "jack_gang", "benny_dodge", "benny_strike"] and seat != input_owner(): return false
 	# Consume the whole view before invoking callbacks (including synchronous ones).
 	_commands.clear()
-	_signature = ""
+	_last_shape.clear()
 	game._set_input_player(game.players[seat])
 	match command.kind:
 		"button":
@@ -296,7 +305,7 @@ func submit(seat: int, token: String) -> bool:
 			event.button_index = MOUSE_BUTTON_LEFT
 			game._on_player_panel_click(event, panel)
 			panel.free()
-		"philipp_skill", "tony_skill", "benny_follower", "benny_speech":
+		"philipp_skill", "tony_skill", "tim_penalty", "benny_follower", "benny_speech":
 			game._on_detail_skill_clicked(command.value, game.players[seat])
 		"kneel":
 			game._on_kneel_skill_clicked(game.players[seat])
