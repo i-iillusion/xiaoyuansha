@@ -73,6 +73,8 @@ func run():
 	await check_follower_snatch_order(fixture, true)
 	for mode in ["manual", "partial_timeout", "both_timeout"]:
 		await check_follower_spy_order(mode)
+	for mode in ["partial_timeout", "region_timeout", "two_pairs_timeout"]:
+		await check_follower_swap_order(fixture, mode)
 	await check_speech(fixture)
 	await check_david_skill_loss(fixture)
 	await check_christine_skill_loss(fixture)
@@ -91,6 +93,8 @@ func run():
 	await check_suppressed_dragon_turn()
 	await check_simba_skill_losses(fixture)
 	await check_tony_match_dependency(fixture)
+	await check_philipp_han_skill_loss(fixture)
+	await check_native_sao_skill_loss(fixture)
 	print("RESULT: %d asserts, %d failures" % [checks, failures])
 	quit(int(failures > 0))
 
@@ -750,6 +754,72 @@ func check_bill_skill_losses(fixture):
 	check(bill.hand_size() == 4 and target.hp == 4, "BN-Q5 losing Gay prevents payment and healing")
 	await fixture.dispose(self, game)
 
+func check_philipp_han_skill_loss(fixture):
+	var game: GameManager = fixture.fixture(self)
+	var philipp: Player = game.players[1]
+	var anchor: Player = game.players[0]
+	philipp.general_name = "菲利普·霓虹"
+	philipp.philipp_han_enabled = true
+	philipp.philipp_han_marks = 2
+	philipp.philipp_han_pending_marks = 1
+	philipp.philipp_han_paid_turn = game.turn_manager.turn_id - 1
+	check(game._benny_supported_skill_losses(philipp) == ["日式英语", "下番", "九莲宝灯"]
+		and game._apply_benny_skill_loss(philipp, "下番"), "BN-Q5 Philipp may temporarily lose Han")
+	game.turn_manager.current_player_idx = 1
+	game.turn_manager.current_phase = TurnManager.Phase.START
+	game.turn_manager.skip_full_turn = true
+	game._collect_philipp_han(philipp)
+	check(philipp.philipp_han_pending_marks == 1, "BN-Q5 skipped turns do not process pending Han")
+	game.turn_manager.skip_full_turn = false
+	game._collect_philipp_han(philipp)
+	check(philipp.philipp_han_pending_marks == 0 and philipp.philipp_han_marks == 2,
+		"BN-Q5 an eligible START during temporary Han loss forfeits only the pending markers")
+	game.turn_manager.turn_id += 1
+	game._expire_benny_skill_losses(anchor)
+	game._collect_philipp_han(philipp)
+	check(not game._benny_has_skill_loss(philipp, "下番") and philipp.philipp_han_marks == 2,
+		"BN-Q5 restoring Han does not return the forfeited markers")
+	philipp.philipp_han_pending_marks = 1
+	game._collect_philipp_han(philipp)
+	check(philipp.philipp_han_pending_marks == 0 and philipp.philipp_han_marks == 3,
+		"BN-Q5 a newly registered marker can be collected after Han returns")
+	await fixture.dispose(self, game)
+
+func check_native_sao_skill_loss(fixture):
+	var game: GameManager = fixture.fixture(self)
+	var benny: Player = game.players[0]
+	var amp: Player = game.players[1]
+	benny.general_name = "本尼·康绸尔"
+	benny.benny_slander_enabled = true
+	amp.general_name = "安普提·斯丢皮得"
+	amp.hand.clear()
+	for slot in ["weapon", "armor"]:
+		var hidden = CardBase.create(CardData.CardSubType.HIDDEN_EQUIPMENT)
+		hidden.hidden_category = slot
+		amp.equip_hidden_card_to_slot(slot, hidden)
+	benny.note_benny_damage_to(amp)
+	var bridge = LanGameBridge.new()
+	root.add_child(bridge)
+	bridge.game = game
+	var controls = load("res://Test/i05_sally_smoking_action_cases.gd").new()
+	var outcomes: Array = []
+	start_slander_damage(game, benny, amp, outcomes)
+	check(bridge.submit(0, controls.token(bridge, 0, "发动"))
+		and bridge.submit(1, controls.token(bridge, 1, "暂失【苕】")) and outcomes.is_empty(),
+		"BN-Q5 native Sao loss pauses the outer effect for mandatory declarations")
+	check(bridge.submit(1, controls.token(bridge, 1, "防具位")),
+		"BN-Q5 the forced slot chooser lets Amp declare armor before weapon")
+	check(bridge.submit(1, controls.token(bridge, 1, CardData.get_type_name(CardData.CardSubType.SILVER_LION)))
+		and amp.equipment.get("armor") == CardData.CardSubType.SILVER_LION and outcomes.is_empty(),
+		"BN-Q5 Amp picks the physical slot and first equipment name")
+	check(bridge.submit(1, controls.token(bridge, 1, "取消"))
+		and amp.equipment.get("weapon") == CardData.CardSubType.CALAMITY_SWORD and not amp.has_hidden_equip()
+		and outcomes.size() == 1 and game._skill_active_for_turn(amp, "是~啊~"),
+		"BN-Q5 cancelling the name picker uses the existing default and resumes the effect")
+	bridge.game = null
+	bridge.queue_free()
+	await fixture.dispose(self, game)
+
 func check_follower_spy_order(mode: String):
 	var fixture = load("res://Test/h02_integration_cases.gd").new()
 	var game: GameManager = fixture.fixture(self, 5, GameModes.CLASSIC)
@@ -867,6 +937,61 @@ func check_sunny_spy_skill_losses(fixture):
 		check(await game._resolve_corruption_batch(batch) == 0 and offers[0] == (0 if lost == "贪污" else 1)
 			and drawer.hand_size() == 2, "BN-Q5 only Corruption loss suppresses the extra draw prompt: " + lost)
 		await fixture.dispose(self, game)
+
+func check_follower_swap_order(fixture, mode: String):
+	var game: GameManager = fixture.fixture(self, 1)
+	var benny: Player = game.players[0]
+	var max_player: Player = game.players[1]
+	var second: Player = game.players[2]
+	benny.general_name = "本尼·康绸尔"
+	benny.benny_follower_enabled = true
+	max_player.general_name = "麦克斯·欧尼斯特"
+	max_player.hand.assign([null, null])
+	game._hand_discard_override = Callable()
+	var weapon = CardBase.create(CardData.CardSubType.LIANNU)
+	var armor = CardBase.create(CardData.CardSubType.SILVER_LION)
+	second.equip_card_to_slot("weapon", weapon)
+	second.equip_card_to_slot("armor", armor)
+	game._benny_followers[max_player] = benny
+	game._restore_play_skill_buttons()
+	game._start_play_countdown(17.0)
+	var bridge = LanGameBridge.new()
+	root.add_child(bridge)
+	bridge.game = game
+	var controls = load("res://Test/i05_sally_smoking_action_cases.gd").new()
+	game.turn_manager.current_player_idx = second.seat_index
+	check(not game._benny_strike_orders(benny).any(func(option): return option.get("skill") == "没用"),
+		"BN-Q8 cannot order Max in another character's turn")
+	game.turn_manager.current_player_idx = max_player.seat_index
+	check(bridge.submit(0, bridge.snapshot(0).benny_strike)
+		and bridge.submit(0, controls.token(bridge, 0, "令%s发动【没用】" % max_player.player_name))
+		and bridge.input_owner() == max_player.seat_index and not game._benny_followers.has(max_player),
+		"BN-Q8 the real Max PLAY actor owns the exchange choices")
+	var first = second if mode == "partial_timeout" else max_player
+	var recipient = benny if mode == "partial_timeout" else max_player
+	var first_pick = controls.token(bridge, 1, first.player_name)
+	game._process(4.0)
+	check(not bridge.submit(0, first_pick) and bridge.submit(1, first_pick)
+		and game._step_remaining == GameManager.STEP_SECONDS - 4.0,
+		"BN-Q8 Max alone selects and shares the original choice timer: " + mode)
+	if mode != "partial_timeout":
+		check(bridge.submit(1, controls.token(bridge, 1, second.player_name)),
+			"BN-Q8 Max can specify the second target")
+	if mode == "two_pairs_timeout":
+		check(bridge.submit(1, controls.token(bridge, 1, "武器")) and bridge.submit(1, controls.token(bridge, 1, "防具"))
+			and not controls.token(bridge, 1, "完成交换（弃 2 张牌）").is_empty(),
+			"BN-Q8 Max may leave two complete pairs pending confirmation")
+	game._countdown_on_timeout.call()
+	var pays_two = mode == "two_pairs_timeout"
+	check(game._lanzhonghou_used and recipient.get_equipment_card("weapon") == weapon
+		and (recipient.get_equipment_card("armor") == armor) == pays_two
+		and max_player.hand_size() == (0 if pays_two else 1),
+		"BN-Q8 timeout fills one pair or preserves both complete pairs and pays the matching cost: " + mode)
+	check(bridge.input_owner() == max_player.seat_index and game._play_actor() == max_player
+		and game._step_remaining == 17.0, "BN-Q8 Max's original play window resumes")
+	bridge.game = null
+	bridge.queue_free()
+	await fixture.dispose(self, game)
 
 func check_max_skill_losses(fixture):
 	for lost in ["没用", "烂忠厚"]:

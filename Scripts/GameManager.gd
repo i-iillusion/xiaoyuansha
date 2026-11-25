@@ -40,6 +40,8 @@ const BENNY_SKILL_LOSS_TARGETS = {
 	"克里斯·西弗": ["偷药品", "火龙", "恶龙咆哮"],
 	"辛巴·古德曼": ["做好事", "急救"],
 	"托尼·巴斯基得博": ["篮球", "篮球比赛"],
+	"菲利普·霓虹": ["日式英语", "下番", "九莲宝灯"],
+	"安普提·斯丢皮得": ["苕", "是~啊~"],
 }
 var _benny_skill_losses: Dictionary = {}
 var _benny_followers: Dictionary[Player, Player] = {}
@@ -3745,6 +3747,7 @@ func _before_philipp_english(action: CardActionEvent, effective: int, targets: A
 			and ledger == turn_manager.rounds and played_round == ledger.round_id
 	var allowed = func():
 		return current.call() and p.is_alive() and p.has_philipp_english() and reset == p.general_reset_revision \
+			and _skill_active_for_turn(p, "日式英语") \
 			and p.philipp_english_round != played_round and _pending_card_actions.get(action.id, {}).get("event") == action
 	if not allowed.call(): return 0
 	var previous = _input_seat
@@ -9445,6 +9448,41 @@ func _do_sao_reveal(p: Player) -> int:
 	if ei_sao_rev == 1: return 0
 	return 1 if _reveal_hidden_slot_as(p, reveal_slot, source, chosen) else CHOICE_INVALID
 
+func _declare_hidden_slots_after_sao_loss(p: Player, allowed: Callable) -> int:
+	while allowed.call() and p.has_hidden_equip():
+		var slots: Array[String] = []
+		for slot in Player.EQUIP_SLOTS:
+			if p.get_hidden_equipment_card(slot) != null:
+				slots.append(slot)
+		if slots.is_empty(): break
+		var slot = slots[0]
+		if _is_human(p):
+			_set_input_player(p)
+			if slots.size() > 1:
+				var labels = slots.map(func(key): return "武器位" if key == "weapon" else ("防具位" if key == "armor" else "坐骑位%s" % key.trim_prefix("mount_")))
+				var pick = await _show_sao_reveal_picker(labels, allowed, "失去【苕】：请选择要声明的装备槽位")
+				if pick == CHOICE_INVALID or not allowed.call(): return CHOICE_INVALID
+				if pick >= 0: slot = slots[pick]
+		var source = p.get_hidden_equipment_card(slot)
+		if source == null: return CHOICE_INVALID
+		var options = _hidden_declaration_options(source)
+		if options.is_empty():
+			_discard_exhausted_hidden_category(source.hidden_category)
+			if p.get_hidden_equipment_card(slot) == source: return CHOICE_INVALID
+			continue
+		var current = func(): return allowed.call() and p.get_hidden_equipment_card(slot) == source \
+			and _hidden_declaration_options(source) == options
+		var chosen := -1
+		if _is_human(p):
+			var names = options.map(func(sub): return CardData.get_type_name(sub))
+			_set_input_player(p)
+			var pick = await _show_sao_reveal_picker(names, current, "失去【苕】：请选择装备的具体名称")
+			if pick == CHOICE_INVALID or not current.call(): return CHOICE_INVALID
+			if pick >= 0: chosen = options[pick]
+		if chosen < 0: chosen = _default_stolen_hidden_sub(source, options)
+		if not current.call() or not _reveal_hidden_slot_as(p, slot, source, chosen): return CHOICE_INVALID
+	return 0 if allowed.call() else CHOICE_INVALID
+
 # 执行明置：占位变为具体装备（武器/防具进唯一性占用；坐骑按类型计数）
 func _reveal_hidden_as(p: Player, sub: CardData.CardSubType) -> bool:
 	var slot = p.hidden_equip_slot
@@ -9507,13 +9545,15 @@ func _try_sao_preempt(equipper: Player, sub: CardData.CardSubType, type_key: Str
 	if not action_valid.call():
 		return true
 	for owner in players:
-		if owner == equipper or owner.general_name != "安普提·斯丢皮得" or not owner.is_alive() or owner.philipp_sealed:
+		if owner == equipper or owner.general_name != "安普提·斯丢皮得" or not owner.is_alive() or owner.philipp_sealed \
+				or _benny_has_skill_loss(owner, "苕"):
 			continue
 		var original = owner.get_hidden_equipment_card(type_key)
 		if original == null or not _hidden_declaration_options(original).has(sub):
 			continue
 		var owner_valid = func():
 			return players.has(owner) and owner.is_alive() and not owner.philipp_sealed and owner.general_name == "安普提·斯丢皮得" \
+				and not _benny_has_skill_loss(owner, "苕") \
 				and owner.get_hidden_equipment_card(type_key) == original \
 				and not equipment_pool.is_claimed(sub) and _hidden_declaration_options(original).has(sub)
 		var choice_valid = func(): return action_valid.call() and owner_valid.call()
@@ -10797,8 +10837,11 @@ func _collect_philipp_han(p: Player) -> void:
 			or _phase_actor(turn_manager.current_player_idx) != p or p.philipp_han_paid_turn >= turn_manager.turn_id:
 		return
 	var gained = p.philipp_han_pending_marks
-	p.philipp_han_marks += gained
 	p.philipp_han_pending_marks = 0
+	if _benny_has_skill_loss(p, "下番"):
+		_public_result("%s 暂失【下番】，取消%d个待到账的番" % [p.player_name, gained])
+		return
+	p.philipp_han_marks += gained
 	_public_result("%s 的【下番】：获得%d个番（现有%d个）" % [p.player_name, gained, p.philipp_han_marks])
 
 func _activate_philipp_han(p: Player) -> int:
@@ -11631,6 +11674,13 @@ func _try_benny_slander(record: DamageRecord) -> int:
 	if not _commit_benny_slander_choice(source, target, lost): return CHOICE_INVALID
 	var outcome = "失去1点体力上限" if lost.is_empty() else "暂失【%s】" % lost
 	_public_result("%s 发动【恶意中伤他人】，%s %s" % [source.player_name, target.player_name, outcome])
+	if lost == "苕":
+		var declaration_valid = func():
+			return not _game_over and generation == _dying_lifecycle_generation and turn_manager.same_effect_context(revision) \
+				and _has_character_body(target) and target.is_alive() and target.general_reset_revision == target_reset \
+				and _benny_has_skill_loss(target, "苕")
+		if await _declare_hidden_slots_after_sao_loss(target, declaration_valid) == CHOICE_INVALID:
+			return CHOICE_INVALID
 	if target.max_hp == 0 and await _resolve_dying(target, source, "benny_zero_max_hp") == CHOICE_INVALID:
 		return CHOICE_INVALID
 	return 1
@@ -11850,6 +11900,8 @@ func _benny_strike_orders(source: Player) -> Array[Dictionary]:
 		if actor_key == null: continue
 		if _benny_spy_order_available(body) and players.filter(func(target): return _spy_target_valid(body,target)).size() >= 2:
 			options.append({"body": body, "skill": "间谍"})
+		if _benny_swap_order_available(body) and not _benny_swap_targets(body).is_empty():
+			options.append({"body": body, "skill": "没用"})
 		var snatch = CardData.CardSubType.SNATCH
 		if turn_manager.can_use("steal", -1, actor_key) and HandPayment.has_card(body, snatch):
 			for target in get_trick_targets(body, snatch):
@@ -11896,6 +11948,8 @@ func _perform_benny_strike_order(source: Player) -> void:
 			if not chosen.body.philipp_sealed and _paid_skill_target_allowed(source, chosen.body):
 				if chosen.get("skill", "") == "间谍":
 					await _resolve_benny_spy(chosen.body, same_play)
+				elif chosen.get("skill", "") == "没用":
+					await _resolve_benny_swap(chosen.body, same_play)
 				elif chosen.sub == CardData.CardSubType.SNATCH:
 					await _resolve_benny_snatch(chosen.body, chosen.target, same_play, revision)
 				else:
@@ -11910,6 +11964,101 @@ func _perform_benny_strike_order(source: Player) -> void:
 
 func _benny_spy_order_available(body: Player) -> bool:
 	return _spy_eligible(body) and _phase_actor(turn_manager.current_player_idx) == body
+
+func _benny_swap_order_available(body: Player) -> bool:
+	return _can_use_play_skill(body) and _phase_actor(turn_manager.current_player_idx) == body \
+		and body.general_name == "麦克斯·欧尼斯特" and body.hand_size() > 0 \
+		and not _lanzhonghou_used and _skill_active_for_turn(body, "没用")
+
+func _benny_swap_targets(body: Player, first: Player = null) -> Array[Player]:
+	var candidates: Array[Player] = []
+	for target in _character_targets(body):
+		if target != first and _equipment_swap_target_valid(body, target):
+			candidates.append(target)
+	var available: Array[Player] = []
+	for target in candidates:
+		if first != null:
+			if not _benny_swap_pairs(first, target, []).is_empty(): available.append(target)
+		else:
+			for other in candidates:
+				if target == other or _benny_swap_pairs(target, other, []).is_empty(): continue
+				available.append(target)
+				break
+	return available
+
+func _benny_swap_pairs(a: Player, b: Player, picked: Array) -> Array[Dictionary]:
+	var pairs: Array[Dictionary] = []
+	for slot_a in Player.EQUIP_SLOTS:
+		for slot_b in Player.EQUIP_SLOTS:
+			var zone = "mount" if Player.MOUNT_SLOTS.has(slot_a) else slot_a
+			if slot_a != slot_b and (zone != "mount" or not Player.MOUNT_SLOTS.has(slot_b)): continue
+			if picked.any(func(entry): return entry.slot_a == slot_a or entry.slot_b == slot_b): continue
+			if not a.equipment.has(slot_a) and not b.equipment.has(slot_b): continue
+			if zone == "mount" and a.equipment.get(slot_a) == CardData.CardSubType.HIDDEN_EQUIPMENT \
+					and b.equipment.get(slot_b) == CardData.CardSubType.HIDDEN_EQUIPMENT: continue
+			pairs.append({"zone": zone, "a": a, "slot_a": slot_a, "b": b, "slot_b": slot_b,
+				"card_a": _equipment_resource_for_pick(a, slot_a), "card_b": _equipment_resource_for_pick(b, slot_b), "ok": true})
+	return pairs
+
+func _resolve_benny_swap(body: Player, same_play: Callable) -> void:
+	var reset = body.general_reset_revision
+	var remaining = [STEP_SECONDS if _is_human(body) else 0.0]
+	var generation = _dying_lifecycle_generation
+	var current = func():
+		return same_play.call() and generation == _dying_lifecycle_generation and body.general_reset_revision == reset \
+			and _benny_swap_order_available(body)
+	var targets: Array[Player] = []
+	for i in 2:
+		var first: Player = targets[0] if i == 1 else null
+		var candidates = _benny_swap_targets(body, first)
+		var valid = func(): return current.call() and _benny_swap_targets(body, first) == candidates
+		if not valid.call() or candidates.is_empty(): return
+		var pick := 0
+		if remaining[0] > 0:
+			_set_input_player(body)
+			var labels = candidates.map(func(target): return target.player_name)
+			pick = await _show_choice_popup("【没用】选择第 %d 名交换对象" % (i + 1),
+				labels, valid, false, remaining[0], remaining, true)
+			if pick == CHOICE_INVALID or not valid.call(): return
+			if pick < 0: remaining[0] = 0.0
+		targets.append(candidates[maxi(pick, 0)])
+	var a = targets[0]
+	var b = targets[1]
+	# After payment this exchange owns its continuation, even if no cards remain.
+	var action_valid = func():
+		return same_play.call() and generation == _dying_lifecycle_generation and body.general_reset_revision == reset \
+			and _can_use_play_skill(body) and (_lanzhonghou_used or _skill_active_for_turn(body, "没用")) \
+			and _equipment_swap_target_valid(body, a) and _equipment_swap_target_valid(body, b)
+	var picked: Array = []
+	while action_valid.call():
+		var budget = body.hand_size()
+		var options = _benny_swap_pairs(a, b, picked) if picked.size() < budget else []
+		var valid = func():
+			return current.call() and action_valid.call() and body.hand_size() == budget \
+				and (picked.size() >= budget or _benny_swap_pairs(a, b, picked) == options)
+		if not valid.call(): return
+		if remaining[0] <= 0:
+			if picked.is_empty() and not options.is_empty(): picked.append(options[0])
+			break
+		if options.is_empty() and picked.is_empty(): return
+		var labels = options.map(func(entry):
+			if entry.zone == "weapon": return "武器"
+			if entry.zone == "armor": return "防具"
+			return "%s 坐骑%s ↔ %s 坐骑%s" % [a.player_name, entry.slot_a.trim_prefix("mount_"),
+				b.player_name, entry.slot_b.trim_prefix("mount_")])
+		if not picked.is_empty(): labels.append("完成交换（弃 %d 张牌）" % picked.size())
+		_set_input_player(body)
+		var pick = await _show_choice_popup("【没用】选择交换区域（已选 %d 对）" % picked.size(),
+			labels, valid, false, remaining[0], remaining, true)
+		if pick == CHOICE_INVALID or not valid.call(): return
+		if pick < 0:
+			remaining[0] = 0.0
+			if picked.is_empty(): picked.append(options[0])
+			break
+		if pick == options.size(): break
+		picked.append(options[pick])
+	if action_valid.call() and not picked.is_empty():
+		await _commit_lanzhonghou_swap(body, a, b, picked, action_valid, remaining[0])
 
 func _resolve_benny_spy(body: Player, same_play: Callable) -> void:
 	var reset = body.general_reset_revision
@@ -13808,6 +13957,10 @@ func _run_lanzhonghou_pending(a: Player, b: Player, owner: int) -> void:
 					continue
 				pending.append({"zone": "mount", "a": a, "slot_a": slot_a, "b": b, "slot_b": slot_b,
 					"card_a": _equipment_resource_for_pick(a, slot_a), "card_b": _equipment_resource_for_pick(b, slot_b), "ok": true})
+	await _commit_lanzhonghou_swap(p, a, b, pending, action_valid)
+
+func _commit_lanzhonghou_swap(p: Player, a: Player, b: Player, pending: Array, action_valid: Callable,
+		command_payment_step: float = -1.0) -> void:
 	var x = pending.size()
 	if x <= 0:
 		_update_debug("没有选择任何区域，取消【没用】")
@@ -13835,7 +13988,8 @@ func _run_lanzhonghou_pending(a: Player, b: Player, owner: int) -> void:
 		for entry in pending:
 			if _equipment_resource_for_pick(entry.a, entry.slot_a) != entry.card_a or _equipment_resource_for_pick(entry.b, entry.slot_b) != entry.card_b: return false
 		return true
-	if not await _select_hand_discard(p, x, false, valid):
+	if await _select_hand_discard_result(p, x, command_payment_step >= 0, valid, null, "chixiong",
+			command_payment_step if command_payment_step >= 0 else STEP_SECONDS) != HandDiscardOutcome.PAID:
 		pending.clear()
 		return
 	if not valid.call():
@@ -15849,7 +16003,8 @@ func _select_hand_discard(p: Player, count: int, mandatory: bool, allowed: Calla
 	var outcome = await _select_hand_discard_result(p, count, mandatory, allowed)
 	return outcome == HandDiscardOutcome.PAID
 
-func _select_hand_discard_result(p: Player, count: int, mandatory: bool, allowed: Callable = Callable(), external_source: Player = null, external_reason: String = "chixiong") -> HandDiscardOutcome:
+func _select_hand_discard_result(p: Player, count: int, mandatory: bool, allowed: Callable = Callable(), external_source: Player = null, external_reason: String = "chixiong",
+		initial_step: float = STEP_SECONDS) -> HandDiscardOutcome:
 	if p == null or count <= 0:
 		return HandDiscardOutcome.ACTION_INVALIDATED
 	var revision = turn_manager.get_context_revision()
@@ -15867,7 +16022,7 @@ func _select_hand_discard_result(p: Player, count: int, mandatory: bool, allowed
 		var indices: Array[int] = []
 		if _hand_discard_override.is_valid():
 			indices.assign(await _hand_discard_override.call(snapshot, count, mandatory))
-		elif not _is_human(p):
+		elif not _is_human(p) or (mandatory and initial_step <= 0):
 			indices = snapshot.defaults(count)
 		else:
 			var prompt = HandDiscardPrompt.new()
@@ -15884,7 +16039,7 @@ func _select_hand_discard_result(p: Player, count: int, mandatory: bool, allowed
 				reply.indices = chosen.duplicate()
 				answer.submit(1), CONNECT_ONE_SHOT)
 			_set_input_player(p)
-			var result = await _wait_choice_prompt(prompt, answer, valid)
+			var result = await _wait_choice_prompt(prompt, answer, valid, true, initial_step)
 			if result == CHOICE_INVALID:
 				return HandDiscardOutcome.GAME_ENDED if _game_over else HandDiscardOutcome.ACTION_INVALIDATED
 			if result == -1:
