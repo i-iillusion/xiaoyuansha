@@ -44,6 +44,8 @@ const BENNY_SKILL_LOSS_TARGETS = {
 	"安普提·斯丢皮得": ["苕", "是~啊~"],
 	"桑尼·泰姆": ["相位俯冲"],
 	"萨利·赛克斯": ["抽烟", "肺部手术"],
+	# 肉林生效时不累计中伤，封锁时由系统直接扣上限。
+	"纳撒尼尔·艾尔可霍": [],
 }
 var _benny_skill_losses: Dictionary = {}
 var _benny_followers: Dictionary[Player, Player] = {}
@@ -11665,7 +11667,7 @@ func _try_benny_slander(record: DamageRecord) -> int:
 	if intercepted == 1: return 0
 	var skills = _benny_supported_skill_losses(target)
 	var selected := 0
-	if _is_human(target):
+	if _is_human(target) and not target.philipp_sealed:
 		var options = ["失去1点体力上限"]
 		options.append_array(skills.map(func(skill_id): return "暂失【%s】" % skill_id))
 		var choice_valid = func(): return valid.call() and _benny_supported_skill_losses(target) == skills
@@ -11695,6 +11697,8 @@ func _benny_has_skill_loss(target: Player, skill_id: String) -> bool:
 
 func _benny_supported_skill_losses(target: Player) -> Array[String]:
 	var candidates: Array[String] = []
+	if target.philipp_sealed:
+		return candidates
 	candidates.assign(BENNY_SKILL_LOSS_TARGETS.get(target.general_name, []))
 	if target.general_name == "史蒂芬·彼特先斯" and target.awoken and STEPHEN_AWAKENED_IMMUNITIES.has(target.awake_choice):
 		candidates.append(STEPHEN_AWAKENED_IMMUNITIES[target.awake_choice])

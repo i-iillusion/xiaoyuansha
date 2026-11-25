@@ -98,6 +98,7 @@ func run():
 	await check_phase_dive_skill_loss(fixture)
 	await check_sally_smoke_skill_loss(fixture)
 	await check_sally_surgery_skill_loss(fixture)
+	await check_sealed_slander_default(fixture)
 	print("RESULT: %d asserts, %d failures" % [checks, failures])
 	quit(int(failures > 0))
 
@@ -950,6 +951,44 @@ func check_sally_surgery_skill_loss(fixture):
 		and smoked == [GameManager.SallySkillOutcome.APPLIED] and sally.hp == 3
 		and sally.sally_smoke_uses == 4 and sally.sally_surgery_active,
 		"BN-Q5 established Surgery still waives the cost of a real Smoking activation")
+	bridge.game = null
+	bridge.queue_free()
+	await fixture.dispose(self, game)
+
+func check_sealed_slander_default(fixture):
+	var game: GameManager = fixture.fixture(self)
+	var benny: Player = game.players[0]
+	var nathaniel: Player = game.players[1]
+	benny.general_name = "本尼·康绸尔"
+	benny.benny_slander_enabled = true
+	benny.hand.assign([null, null])
+	nathaniel.general_name = "纳撒尼尔·艾尔可霍"
+	nathaniel.nathaniel_enabled = true
+	nathaniel.nathaniel_slim = true
+	nathaniel.hp = 4
+	nathaniel.max_hp = 4
+	nathaniel.philipp_sealed = true
+	await game.execute_card_on_target(nathaniel, CardData.CardSubType.STRIKE)
+	check(nathaniel.hp == 3 and benny.benny_damage_count(nathaniel) == 1,
+		"BN-Q5 sealed Meat Forest allows the first ordinary damage to count")
+	var bridge = LanGameBridge.new()
+	root.add_child(bridge)
+	bridge.game = game
+	var controls = load("res://Test/i05_sally_smoking_action_cases.gd").new()
+	var duel: Array = []
+	run_benny_test_card(game, nathaniel, CardData.CardSubType.DUEL, duel)
+	check(nathaniel.hp == 2 and benny.benny_damage_count(nathaniel) == 2
+		and bridge.submit(0, controls.token(bridge, 0, "发动")),
+		"BN-Q5 the second hit offers Slander against sealed Nathaniel")
+	check(duel == [true] and bridge.input_owner() == 0 and game._choice_prompt_stack.is_empty()
+		and nathaniel.max_hp == 3 and nathaniel.hp == 2 and not game._benny_skill_losses.has(nathaniel)
+		and benny.benny_damage_count(nathaniel) == 0,
+		"BN-Q5 the sealed target receives the default max HP loss without a choice window")
+	nathaniel.philipp_sealed = false
+	await game._deal_damage_result(benny, nathaniel, 1, PHYSICAL)
+	check(nathaniel.hp == 1 and benny.benny_damage_count(nathaniel) == 0 and nathaniel.nathaniel_slim
+		and game._skill_active_for_turn(nathaniel, "英姿"),
+		"BN-Q5 the seal ending restores Meat Forest and leaves Yingzi available")
 	bridge.game = null
 	bridge.queue_free()
 	await fixture.dispose(self, game)
