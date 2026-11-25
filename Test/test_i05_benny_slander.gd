@@ -86,6 +86,7 @@ func run():
 	await check_bill_skill_losses(fixture)
 	await check_sunny_spy_skill_losses(fixture)
 	await check_max_skill_losses(fixture)
+	await check_jack_skill_losses(fixture)
 	print("RESULT: %d asserts, %d failures" % [checks, failures])
 	quit(int(failures > 0))
 
@@ -895,4 +896,37 @@ func check_max_skill_losses(fixture):
 			and offers[0] == (1 if donated else 0)
 			and first.hand_size() == (2 if donated else 0) and max_player.hand_size() == before + (1 if donated else 0),
 			"BN-Q5 only gift loss prevents the start prompt and draw")
+		await fixture.dispose(self, game)
+
+func check_jack_skill_losses(fixture):
+	for lost in ["出头", "杠"]:
+		var game: GameManager = fixture.fixture(self)
+		var jack: Player = game.players[0]
+		var attacker: Player = game.players[1]
+		var target: Player = game.players[2]
+		jack.general_name = "杰克·安格"
+		jack.jack_angle_enabled = true
+		jack.jack_prestige = 4
+		jack.hand.assign([null])
+		game._restore_play_skill_buttons()
+		game._start_play_countdown(14.0)
+		check(game._benny_supported_skill_losses(jack) == ["出头", "杠"]
+			and game._apply_benny_skill_loss(jack, lost), "BN-Q5 Jack may lose only one optional skill: " + lost)
+		var injury = DamageRecord.new(attacker, target, null, 1)
+		injury.committed = true
+		check(game._jack_speak_up_choices(jack, injury).is_empty() == (lost == "出头"),
+			"BN-Q5 only Speak Up loss suppresses the retaliation choices: " + lost)
+		check(game._can_start_jack_gang(jack) == (lost != "杠") and jack.jack_prestige == 4,
+			"BN-Q5 only Gang loss suppresses its original entry: " + lost)
+		if lost == "杠":
+			jack.hand.clear()
+			var asked = [false]
+			var offer = func(): asked[0] = true; return false
+			var response = await game._ask_basic_card_response_result(jack, CardData.CardSubType.DODGE, offer)
+			check(response == GameManager.BasicResponseOutcome.DECLINED and not asked[0],
+				"BN-Q5 a player without Dodge gets no placeholder prompt while Gang is absent")
+		jack.jack_revenge_source_id = attacker.get_instance_id()
+		var retaliation = DamageRecord.new(jack, attacker, null, 1)
+		check(retaliation.amount_with_jack_revenge(1) == 2,
+			"BN-Q5 locked Revenge doubles the matching damage while another skill is lost")
 		await fixture.dispose(self, game)
