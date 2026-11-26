@@ -80,6 +80,8 @@ func run():
 	await check_roar_after_breath_death()
 	await check_sao_hide_breath_replacement()
 	await check_sao_mount_after_breath()
+	await check_nathaniel_awakens_before_breath()
+	await check_awakening_releases_state_after_invalid_breath()
 	await check_paid_marker_breath_windows()
 	await check_mountain_breath_window()
 	await check_woman_borrowed_sword_order()
@@ -826,6 +828,61 @@ func check_sao_mount_after_breath():
 			and previously_equipped.all(func(card): return amputee.equipment_cards.values().has(card)),
 			"I05n-Q21 only a full board replaces Tim's exact mount; original mounts stay equipped")
 		await dispose_game(game)
+
+func check_nathaniel_awakens_before_breath():
+	var game: GameManager = tim_fixture(self)
+	var attacker: Player = game.players[0]
+	var tim: Player = game.players[1]
+	var nate: Player = game.players[2]
+	nate.general_name = "纳撒尼尔·艾尔可霍"
+	nate.nathaniel_enabled = true
+	nate.hp = 3
+	var peach = CardBase.create(CardData.CardSubType.PEACH)
+	tim.determined_cards.append(peach)
+	var offers: Array = []
+	game._tim_breath_ask_override = func(_tim, actor, skill, _valid):
+		if actor != nate or skill != "减肥成功": return false
+		offers.append([nate.hp, nate.max_hp, nate.hand_size(), nate.nathaniel_slim])
+		return true
+	game._rps_override = func(p):
+		return GameManager.RPS_ROCK if p == tim else GameManager.RPS_SCISSORS
+	game._tim_breath_win_override = func(_tim, _actor, _options, _valid):
+		return {"mode": "card", "sub": CardData.CardSubType.PEACH}
+	var actions: Array[CardActionEvent] = []
+	game.card_action_committed.connect(func(action):
+		if action.sub_type == CardData.CardSubType.PEACH:
+			actions.append(action))
+	var damage = await game._deal_damage_result(attacker, nate, 1, PHYSICAL)
+	check(not damage.invalidated and offers == [[2, 2, 2, true]],
+		"I05n-Q22 Meat Forest triggers the complete awakening before Breath")
+	check(nate.hp == 2 and nate.max_hp == 2 and nate.hand_size() == 2
+		and tim.hand_size() == 0 and game.deck._discard.count(peach) == 1,
+		"I05n-Q22 Tim spends the Peach without healing the now-full recipient")
+	check(actions.size() == 1 and actions[0].actor_body == tim and actions[0].card == peach
+		and actions[0].settlement_completed and game._pending_card_actions.is_empty(),
+		"I05n-Q22 the full-HP Peach is a real, completed card use")
+	await dispose_game(game)
+
+func check_awakening_releases_state_after_invalid_breath():
+	var game: GameManager = tim_fixture(self)
+	var stephen: Player = game.players[0]
+	stephen.general_name = "史蒂芬·彼特先斯"
+	stephen.max_hp = 3
+	stephen.hp = 3
+	var offers: Array = []
+	game._awaken_pick_override = func(): return 1
+	game._tim_breath_ask_override = func(_tim, actor, skill, _valid):
+		if actor != stephen or skill != "觉醒": return false
+		offers.append([stephen.hp, stephen.hand_size(), stephen.awake_choice])
+		return GameManager.CHOICE_INVALID
+	var awakened = await game._await_hand_awakening(stephen)
+	check(awakened == GameManager.CHOICE_INVALID and offers == [[2, 2, 1]]
+		and not game._awaken_in_progress.has(stephen),
+		"I05n awakening releases its own resolution state even when Breath is invalidated")
+	check(await game._await_hand_awakening(stephen) == 0 and stephen.max_hp == 2
+		and stephen.hand_size() == 2 and stephen.awake_choice == 1 and offers.size() == 1,
+		"I05n retry preserves the completed awakening without a second draw or Breath")
+	await dispose_game(game)
 
 func check_paid_marker_breath_windows():
 	for scenario in ["han", "gain", "give", "give_to_tim", "invalidated"]:

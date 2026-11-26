@@ -10639,7 +10639,7 @@ func _do_awaken(p: Player, expected_revision: int = -1, expected_lifecycle: int 
 				if await _resolve_corruption_batch(ab) == CHOICE_INVALID: return CHOICE_INVALID
 				await _resolve_awaken_choice(t, t.awakening_revision)
 				return 1
-			if await _check_tim_breath(p, "觉醒", [], lose_aw) == CHOICE_INVALID: return CHOICE_INVALID
+			reaction = await _check_tim_breath(p, "觉醒", [], lose_aw)
 	if _awaken_in_progress.get(p, {}) == lease:
 		_awaken_in_progress.erase(p)
 	# 人类必选窗口被销毁或阶段过期时，重新显示待选择项；不重做已结算效果。
@@ -17157,6 +17157,7 @@ func _resolve_nathaniel_form(p: Player) -> int:
 	var draw = _draw_blank_cards(p, 2, ExtraDrawBatch.Context.EXTRA, false, p.is_dying())
 	if await _resolve_corruption_batch(draw) == CHOICE_INVALID:
 		return CHOICE_INVALID
+	# I05n-Q22: the new form, max HP and awakening draw all settle before Breath.
 	if await _check_tim_breath(p, "减肥成功") == CHOICE_INVALID: return CHOICE_INVALID
 	return 0
 
