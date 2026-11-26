@@ -17102,7 +17102,13 @@ func _run_nathaniel_start(p: Player, allowed: Callable) -> int:
 			if p.is_dying():
 				var rescue = await _resolve_dying(p, null, "nathaniel_diet")
 				return CHOICE_INVALID if rescue == CHOICE_INVALID or not allowed.call() else 0
+			var reached_awakening = p.hp == 2
+			if reached_awakening:
+				# The threshold is reached before Diet's Breath can heal its owner.
+				if await _resolve_nathaniel_form(p) == CHOICE_INVALID or not allowed.call(): return CHOICE_INVALID
+				if p.is_dead(): return 0
 			if await _check_tim_breath(p, "减肥") == CHOICE_INVALID or not allowed.call(): return CHOICE_INVALID
+			if reached_awakening: return 0
 		# NA-Q8: a form gained at this START cannot choose Yingzi until the next normal START.
 		return await _resolve_nathaniel_form(p)
 	var revision = p.general_reset_revision

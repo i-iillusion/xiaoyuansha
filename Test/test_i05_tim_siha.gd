@@ -81,6 +81,7 @@ func run():
 	await check_sao_hide_breath_replacement()
 	await check_sao_mount_after_breath()
 	await check_nathaniel_awakens_before_breath()
+	await check_diet_threshold_before_breath()
 	await check_awakening_releases_state_after_invalid_breath()
 	await check_paid_marker_breath_windows()
 	await check_mountain_breath_window()
@@ -861,6 +862,34 @@ func check_nathaniel_awakens_before_breath():
 	check(actions.size() == 1 and actions[0].actor_body == tim and actions[0].card == peach
 		and actions[0].settlement_completed and game._pending_card_actions.is_empty(),
 		"I05n-Q22 the full-HP Peach is a real, completed card use")
+	await dispose_game(game)
+
+func check_diet_threshold_before_breath():
+	var game: GameManager = tim_fixture(self)
+	var nate: Player = game.players[0]
+	var tim: Player = game.players[1]
+	nate.general_name = "纳撒尼尔·艾尔可霍"
+	nate.nathaniel_enabled = true
+	nate.hp = 3
+	var peach = CardBase.create(CardData.CardSubType.PEACH)
+	tim.determined_cards.append(peach)
+	var offered: Array = []
+	game._tim_breath_ask_override = func(_tim, actor, skill, _valid):
+		if actor != nate: return false
+		offered.append([skill, nate.hp, nate.max_hp, nate.hand_size()])
+		return skill == "减肥"
+	game._rps_override = func(p):
+		return GameManager.RPS_ROCK if p == tim else GameManager.RPS_SCISSORS
+	game._tim_breath_win_override = func(_tim, _actor, _options, _valid):
+		return {"mode": "card", "sub": CardData.CardSubType.PEACH}
+	game.turn_manager.current_phase = TurnManager.Phase.START
+	await game._do_start(nate.seat_index)
+	check(offered.any(func(row): return row == ["减肥成功", 2, 2, 2])
+		and offered.back() == ["减肥", 2, 2, 2] and game.deck._discard.count(peach) == 1,
+		"I05n Diet reaches awakening before its Breath Peach can heal")
+	check(nate.hp == 2 and nate.max_hp == 2 and nate.nathaniel_slim
+		and not nate.nathaniel_extra_draw and nate.hand_size() == 4,
+		"I05n Diet awakening preserves NA-Q8: two awakening cards, ordinary draw, no Yingzi")
 	await dispose_game(game)
 
 func check_awakening_releases_state_after_invalid_breath():
