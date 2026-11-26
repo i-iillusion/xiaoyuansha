@@ -91,8 +91,8 @@ func self_rescue(t):
 	game._simba_emergency_choice_override = func(p, q, _valid): offers.append([p, q]); return 0
 	game._rescue_choice_override = func(p, q, options): return CardData.CardSubType.PEACH if p == owner and q == owner and options.has(CardData.CardSubType.PEACH) else -1
 	var result = await game._deal_damage_result(game.players[2], owner, 2, EffectChain.DamageType.PHYSICAL)
-	t.check(not result.invalidated and offers == [[owner, owner]] and owner.good_deed_marks == 1, "I05d own damage offers one Emergency and one mark without an invented self-target ban")
-	t.check(owner.is_alive() and owner.hp == 1 and owner.hand.is_empty(), "I05d own Emergency net HP zero preserves original negative-HP rescue and pays both Peaches")
+	t.check(not result.invalidated and offers.is_empty() and owner.good_deed_marks == 0, "I05n-Q18 Simba cannot use Emergency on himself")
+	t.check(owner.is_alive() and owner.hp == 1 and owner.hand.is_empty(), "I05n-Q18 Simba follows ordinary rescue for his own damage and pays both Peaches")
 	await dispose(t, game)
 
 func drive(game, target, result):

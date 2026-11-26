@@ -49,7 +49,7 @@ func choose(state) -> String:
 	if helper.find(state, "石头") != "":
 		token = helper.find(state, "石头" if state.actor == source else "剪刀")
 	elif "是否发动【急救】" in text:
-		if ("令" + state.players[hero].name + "获得") in text:
+		if ("令" + state.players[source].name + "获得") in text:
 			ready = true
 			token = helper.find(state, "取消" if emergency_seen or decline else "发动急救")
 			emergency_seen = true

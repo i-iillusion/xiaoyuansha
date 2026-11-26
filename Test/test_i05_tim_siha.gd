@@ -322,8 +322,11 @@ func check_emergency_breath_window():
 		var peach_count = 2 if scenario == "rescued" else 1
 		for i in range(peach_count):
 			rescuer.determined_cards.append(CardBase.create(CardData.CardSubType.PEACH))
+		var emergency_targets: Array[Player] = []
 		game._simba_emergency_choice_override = func(owner, target, _valid):
-			return 0 if owner == simba and target == recipient else -1
+			if owner != simba: return -1
+			emergency_targets.append(target)
+			return 0 if target == recipient else -1
 		var offers: Array = []
 		game._tim_breath_ask_override = func(_tim, actor, skill, _valid):
 			if skill != "急救" or actor != simba: return false
@@ -339,6 +342,7 @@ func check_emergency_breath_window():
 		var damage = await game._deal_damage_result(attacker, recipient, 1, PHYSICAL)
 		check(damage.target == recipient and not damage.invalidated and offers == [[0, 0, 0]],
 			"I05n-Q17 Emergency %s offers Breath after paying and before granting" % scenario)
+		check(emergency_targets == [recipient], "I05n-Q18 Breath damage opens no self-target Emergency")
 		var expected: Array
 		match scenario:
 			"fatal": expected = [[simba, -1, 0], [recipient, 0, 0]]

@@ -53,17 +53,18 @@ func state_changed(state):
 	if not child and session.bridge!=null:
 		var hero=session.bridge.game.players.filter(func(p): return p.general_name==SIMBA)[0].seat_index
 		var view=session.bridge.snapshot(hero)
-		if "是否发动【急救】" in "\n".join(view.labels) and ("令"+session.bridge.game.players[hero].player_name+"获得") in "\n".join(view.labels) and stale_token=="":
+		var source=session.bridge.game.players.filter(func(p): return p.general_name=="凯文·罗本")[0]
+		if "是否发动【急救】" in "\n".join(view.labels) and ("令"+source.player_name+"获得") in "\n".join(view.labels) and stale_token=="":
 			var game=session.bridge.game
 			greed_counts=[game.players[hero].hand_size(),game.players[1 if host_controller else 0].hand_size()]
-			check(facts.size()==4 and not facts[3].settlement_completed,"natural bow, Duel and response complete; original Strike waits at real Emergency before damage-after rewards")
+			check(facts.size()==3 and not facts[1].settlement_completed,"natural Duel waits at Emergency for the other wounded role before damage-after rewards")
 			stale_token=driver.helper.find(view,"发动")
 			for peer in session.members:
 				if session.members[peer].seat!=hero:
 					wrong_checked=true
 					check(not session._apply_action(peer,session.match_id,stale_token),"wrong peer cannot answer actual Simba Emergency window")
 					break
-	if state.owner==state.actor and "是否发动【急救】" in "\n".join(state.labels) and state.players.any(func(p): return p.general==SIMBA and ("令"+p.name+"获得") in "\n".join(state.labels)):
+	if state.owner==state.actor and "是否发动【急救】" in "\n".join(state.labels) and state.players.any(func(p): return p.general=="凯文·罗本" and ("令"+p.name+"获得") in "\n".join(state.labels)):
 		if wait_began==0: wait_began=Time.get_ticks_msec()
 		# A real client deliberates briefly, so authority can audit the
 		# published window before the independent peer answers it.
@@ -134,7 +135,8 @@ func run():
 			var game=session.bridge.game
 			var hero=game.players.filter(func(p): return p.general_name==SIMBA)[0]
 			var view=session.bridge.snapshot(hero.seat_index)
-			if reserve_case and "是否发动【急救】" in "\n".join(view.labels) and ("令"+hero.player_name+"获得") in "\n".join(view.labels) and game._step_remaining<=0 and game._bank_remaining>0 and game._bank_remaining<GameManager.BANK_SECONDS: reserve_observed=true
+			var source=game.players.filter(func(p): return p.general_name=="凯文·罗本")[0]
+			if reserve_case and "是否发动【急救】" in "\n".join(view.labels) and ("令"+source.player_name+"获得") in "\n".join(view.labels) and game._step_remaining<=0 and game._bank_remaining>0 and game._bank_remaining<GameManager.BANK_SECONDS: reserve_observed=true
 			if audit_native(game):
 				session._publish_states(); final_state=session.latest.duplicate(true); final_history=session.history.entries.duplicate(true); digest=signature(final_state)
 				session.set_process(false) # Freeze test publication only after the real completed parent; networking still polls.
@@ -190,8 +192,11 @@ func audit_native(game) -> bool:
 	check(round_cleared,"actual whole-round boundary discards first incomplete remainder before next round's source draws")
 	var expected=hero.max_hp-3
 	check(hero.hp==expected and source.hp==source.max_hp-1 and source.good_deed_marks==0,"native paid grants cross target max HP, then whole-marker recovery preserves actual damage and source HP")
-	check(hero.good_deed_marks==(0 if cancel_case or reserve_case else 1),"first Emergency cancel/confirmation has exact own-mark effect; later Emergency declined")
-	check(history.filter(func(e): return e.kind=="skill" and "【做好事】" in e.text).size()==expected,"Good Deed confirmation alone pays repeated HP costs; cancelled proposal has no effect")
+	var emergency_paid=int(not cancel_case and not reserve_case)
+	check(hero.good_deed_marks==0 and history.filter(func(e): return e.kind=="skill" and "【急救】" in e.text).size()==emergency_paid,
+		"Simba receives no mark from his own damage; only the first legal Emergency can be confirmed")
+	check(history.filter(func(e): return e.kind=="skill" and "【做好事】" in e.text).size()==expected-emergency_paid,
+		"each paid Good Deed and the optional Emergency fund the exact reclaimed marks")
 	check(game.players.filter(func(p): return p!=hero and p!=source).all(func(p): return p.hp==p.max_hp),"failed Burning Camp never damages uninvolved neighbors")
 	var fire=facts.filter(func(e): return e.sub_type==CardData.CardSubType.BURNING_CAMP)
 	check(fire.size()==1 and game.deck._discard.count(fire[0].card)==1 and game.players.all(func(p): return p.judgment_cards.is_empty()),"Wanci discards original native Burning Camp once without generating new fire")

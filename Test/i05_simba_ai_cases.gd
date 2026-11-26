@@ -88,7 +88,7 @@ func responses(t):
 	var result = await game._deal_damage_result(game.players[2], target, 1, EffectChain.DamageType.PHYSICAL)
 	t.check(not result.invalidated and target.hp == 1 and target.good_deed_marks == 1 and owner.hp == 4 and game._choice_prompt_stack.is_empty(), "I05d AI Emergency rescues visible ally through actual damage common entry")
 	await game._deal_damage_result(game.players[2], owner, 1, EffectChain.DamageType.PHYSICAL)
-	t.check(owner.hp == 3 and owner.good_deed_marks == 1, "I05d AI own Emergency keeps original damage loss, net cost/grant zero")
+	t.check(owner.hp == 3 and owner.good_deed_marks == 0, "I05n-Q18 AI takes its own damage without an Emergency grant")
 	owner.hp = 1
 	t.check(await game._choose_ai_response(owner, "simba_emergency", [0], {"target": 0}) == -1, "I05d conservative AI declines lethal help to others as strategy only")
 	await dispose(t, game)

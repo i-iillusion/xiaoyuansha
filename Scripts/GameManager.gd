@@ -14837,7 +14837,7 @@ func _simba_emergency_enabled(owner: Player) -> bool:
 		and owner.simba_emergency_enabled and owner.has_general_skill("辛巴·古德曼") and not _is_kneeling(owner) and _skill_active_for_turn(owner, "急救")
 
 func _emergency_target_allowed(owner: Player, target: Player) -> bool:
-	return is_instance_valid(target) and _has_character_body(target) and not target.is_dead() \
+	return target != owner and is_instance_valid(target) and _has_character_body(target) and not target.is_dead() \
 		and not _is_kneeling(target) and _can_target_body(owner, target) \
 		and _mountain_effect_reaches(_retained_effect_anchor(owner), target)
 
@@ -14889,11 +14889,8 @@ func _try_simba_emergency(target: Player, chain: EffectChain) -> int:
 			target.receive_good_deed()
 			_history_event("skill", "%s 发动【急救】：失去1体力，%s获得1额外体力和1好事" % [owner.player_name, target.player_name], owner, [target])
 		_sync_all_ui()
-		# SI-Q3b: ordinary fee rescue starts after the grant. Self-use
-		# retains the original damage parent for any remaining rescue.
-		var rescue = 0
-		if owner != target:
-			rescue = await _resolve_dying(owner, null, "emergency_cost")
+		# SI-Q3b: ordinary fee rescue starts after the grant.
+		var rescue = await _resolve_dying(owner, null, "emergency_cost")
 		_restore_input_owner()
 		if rescue == CHOICE_INVALID or generation != _dying_lifecycle_generation \
 				or not turn_manager.same_effect_context(revision): return CHOICE_INVALID

@@ -29,7 +29,7 @@ static func choose(view: Dictionary, kind: String, options: Array) -> int:
 	if own.is_empty(): return -1
 	if kind == "simba_emergency":
 		var key = view.response.get("target", -1)
-		if typeof(key) == typeof(view.actor) and key == view.actor: return options[0]
+		if typeof(key) == typeof(view.actor) and key == view.actor: return -1
 		var target = body(view, key)
 		return options[0] if own.hp > 1 and allied(view, key) and not target.is_empty() and target.hp < target.max_hp else -1
 	if kind not in ["simba_give", "simba_reclaim"]: return -1

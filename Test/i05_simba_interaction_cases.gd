@@ -47,7 +47,8 @@ func prevented_aoe(t):
 	game.players[3].hand.append(null)
 	await game.play_card(CardData.CardSubType.BARBARIAN_INVASION)
 	t.check(peter.hp == 5 and peter.good_deed_marks == 0 and not victims.has(peter), "I05d actual Peter AOE immunity prevents damage and therefore opens no Emergency")
-	t.check(victims.size() == 3 and owner.hp == 4 and game._pending_card_actions.is_empty(), "I05d paid AOE completes other damage targets and declined Emergency normally")
+	t.check(victims.size() == 2 and not victims.has(owner) and owner.hp == 4 and game._pending_card_actions.is_empty(),
+		"I05n-Q18 paid AOE damages Simba without offering Emergency for him and continues the other targets")
 	await dispose(t, game)
 
 func deductions(t):
