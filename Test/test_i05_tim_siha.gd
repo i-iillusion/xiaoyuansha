@@ -75,6 +75,9 @@ func run():
 	await check_lantern_breath_rescue_order()
 	await check_han_paid_heal_breath()
 	await check_yes_ah_breath_rescue_order()
+	await check_egg_heal_breath_window()
+	await check_summon_breath_window()
+	await check_roar_after_breath_death()
 	await check_paid_marker_breath_windows()
 	await check_mountain_breath_window()
 	await check_woman_borrowed_sword_order()
@@ -649,6 +652,100 @@ func check_yes_ah_breath_rescue_order():
 			[amputee, CardData.CardSubType.NULLIFICATION, true, 1 if tim_rescues else 0, not tim_rescues]],
 			"I05n-Q16 the virtual counter commits after rescue or final death under Q20")
 		await dispose_game(game)
+
+func check_egg_heal_breath_window():
+	for self_rescue in [false, true]:
+		var game: GameManager = tim_fixture(self)
+		var chris: Player = game.players[0]
+		var tim: Player = game.players[1]
+		chris.general_name = "克里斯·西弗"
+		chris.hp = 0 if self_rescue else 2
+		chris.fire_dragon_eggs = 1
+		var offers: Array = []
+		game._tim_breath_ask_override = func(_tim, actor, skill, _valid):
+			if actor != chris or skill != "火龙": return false
+			offers.append([chris.fire_dragon_eggs, chris.hp])
+			return true
+		game._rps_override = func(p):
+			return GameManager.RPS_ROCK if p == tim else GameManager.RPS_SCISSORS
+		var card_serial = game._card_action_serial
+		if self_rescue:
+			game._rescue_choice_override = func(rescuer, dying, options):
+				return GameManager.RESCUE_EGG if rescuer == chris and dying == chris and options.has(GameManager.RESCUE_EGG) else -1
+			await game._resolve_dying(chris, null, "test_egg_rescue")
+		else:
+			game._egg_heal_override = func(): return 0
+			await game._on_egg_heal_clicked(chris)
+		check(offers == [[0, 0 if self_rescue else 2]] and chris.fire_dragon_eggs == 0,
+			"I05n-Q7 %s spends the egg before Breath and heals afterward" % ("rescue" if self_rescue else "play"))
+		check(chris.hp == (1 if self_rescue else 3) and game._card_action_serial == card_serial
+			and game._dying_contexts.is_empty() and game._egg_rescue_turns.is_empty(),
+			"I05n-Q7 Breath damage settles before the 2 HP egg heal without making a card action")
+		await dispose_game(game)
+
+func check_summon_breath_window():
+	for fatal in [false, true]:
+		var game: GameManager = tim_fixture(self)
+		var chris: Player = game.players[0]
+		var tim: Player = game.players[1]
+		chris.general_name = "克里斯·西弗"
+		chris.hp = 1
+		chris.hand.assign([null, null, null])
+		chris.fire_dragon_eggs = 1
+		var offers: Array = []
+		game._tim_breath_ask_override = func(_tim, actor, skill, _valid):
+			if actor != chris or skill != "火龙": return false
+			offers.append([chris.hand_size(), chris.fire_dragon_eggs, game.unit_registry.active_units().size()])
+			return fatal
+		game._rps_override = func(p):
+			return GameManager.RPS_ROCK if p == tim else GameManager.RPS_SCISSORS
+		var result = await game._perform_summon_dragon(chris)
+		check(result == 1 and offers == [[0, 0, 0]] and chris.hand_size() == 0 and chris.fire_dragon_eggs == 0,
+			"I05n-Q7 both summon costs are paid before Breath and no unit has been placed")
+		check(chris.is_dead() == fatal and game.unit_registry.active_units().size() == int(not fatal)
+			and not game._game_over and game._summon_dragon_pending.is_empty(),
+			"I05n-Q7 paid dragon summon attaches only after the Breath window with a living owner")
+		await dispose_game(game)
+
+func check_roar_after_breath_death():
+	var game: GameManager = tim_fixture(self)
+	var chris: Player = game.players[0]
+	var tim: Player = game.players[1]
+	var target: Player = game.players[2]
+	var helper: Player = game.players[4]
+	chris.general_name = "克里斯·西弗"
+	chris.hp = 1
+	chris.hand.assign([null, null, null])
+	chris.fire_dragon_eggs = 1
+	game._tim_breath_ask_override = func(_tim, _actor, _skill, _valid): return false
+	check(await game._perform_summon_dragon(chris) == 1, "I05n-Q19 setup uses the real paid summon")
+	var dragon = game.unit_registry.active_units()[0]
+	var id = game.unit_registry.id_for(dragon)
+	game.fire_dragon_state.begin_turn(id, 1)
+	game.fire_dragon_state.begin_turn(id, 2)
+	game._roar_choice_override = func(_actor, options):
+		return options.find(options.filter(func(option): return option.target == target)[0])
+	helper.determined_cards.append(CardBase.create(CardData.CardSubType.PEACH))
+	var offers: Array = []
+	game._tim_breath_ask_override = func(_tim, actor, skill, _valid):
+		if actor != chris or skill != "恶龙咆哮": return false
+		offers.append([chris.fire_dragon_eggs, dragon.is_dead(), target.hp])
+		return true
+	game._rps_override = func(p):
+		return GameManager.RPS_ROCK if p == tim else GameManager.RPS_SCISSORS
+	var rescues: Array = []
+	game._rescue_choice_override = func(rescuer, dying, _options):
+		if rescuer == helper:
+			var context = game._dying_contexts[dying]
+			rescues.append([dying, context.killer, context.effect_chain.damage.element, context.effect_chain.damage.applied_amount])
+		return -1
+	var result = await game._perform_roar(chris)
+	check(result == 1 and offers == [[0, true, 5]] and chris.is_dead() and target.is_dead() and target.hp == -1,
+		"I05n-Q19 Roar pays once and deals six to its original target despite Chris's death")
+	check(rescues == [[chris, tim, PHYSICAL, 1], [target, null, EffectChain.DamageType.FIRE, 6]]
+		and not game._game_over and game._dying_contexts.is_empty(),
+		"I05n-Q19 Roar remains fire damage and has no source after Chris dies")
+	await dispose_game(game)
 
 func check_paid_marker_breath_windows():
 	for scenario in ["han", "gain", "give", "give_to_tim", "invalidated"]:

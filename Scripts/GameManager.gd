@@ -1849,8 +1849,17 @@ func _can_play_egg(p: Player) -> bool:
 		and not _benny_has_skill_loss(p, "火龙") and fire_dragon_state.can_heal(p, p, TurnManager.Phase.PLAY)
 
 # Egg is a skill resource, not a Peach, card payment or staff-assisted heal.
-func _spend_egg_to_heal(p: Player) -> bool:
-	if _benny_has_skill_loss(p, "火龙") or not fire_dragon_state.spend_egg(p): return false
+func _spend_egg_to_heal(p: Player, allowed: Callable) -> bool:
+	var generation = _dying_lifecycle_generation
+	var revision = turn_manager.get_context_revision()
+	var reset = p.general_reset_revision
+	if await _check_christine_ei(p, "火龙") != 0 or not allowed.call() or p.general_reset_revision != reset \
+			or not fire_dragon_state.spend_egg(p):
+		return false
+	if await _check_tim_breath(p, "火龙", [p]) == CHOICE_INVALID or _game_over \
+			or generation != _dying_lifecycle_generation or not turn_manager.same_effect_context(revision) \
+			or not _has_character_body(p) or p.is_dead() or p.general_reset_revision != reset:
+		return false
 	p.heal(2)
 	_history_event("skill", "%s 弃置1颗【火龙蛋】，回复2点体力（%d/%d）" % [p.player_name, p.hp, p.max_hp], p, [p])
 	_sync_all_ui()
@@ -1870,10 +1879,7 @@ func _on_egg_heal_clicked(p: Player) -> void:
 	if _egg_heal_override.is_valid(): choice = await _egg_heal_override.call()
 	else: choice = await _show_choice_popup("弃置1颗【火龙蛋】，回复2点体力？", ["弃蛋回复2体力", "取消"], valid, false)
 	if choice == 0 and valid.call():
-		var ei_egg = await _check_christine_ei(p, "火龙")
-		if ei_egg == 0 and valid.call():
-			if _spend_egg_to_heal(p):
-				await _check_tim_breath(p, "火龙")
+		await _spend_egg_to_heal(p, valid)
 	_egg_heal_pending = false
 	_sync_all_ui()
 
@@ -1918,11 +1924,17 @@ func _summon_dragon_pending_choice(p: Player, lease: int) -> int:
 	if not valid.call():
 		push_error("Summon context changed during synchronous fee commit")
 		return CHOICE_INVALID
-	# No await from committed cards through egg/body/attachment. These calls
-	# have prevalidated membership/capacity and cannot be deferred to asserts.
+	# Both fees commit before Breath. The unit is created only afterward.
+	var reset = p.general_reset_revision
 	var paid_egg = fire_dragon_state.spend_egg(p)
 	assert(paid_egg, "Validated summon must pay its egg")
 	if not paid_egg: return CHOICE_INVALID
+	if await _check_tim_breath(p, "火龙") == CHOICE_INVALID or _game_over \
+			or generation != _dying_lifecycle_generation or not turn_manager.same_effect_context(revision) \
+			or registry_generation != unit_registry.generation() or _summon_dragon_pending.get(p) != lease:
+		return CHOICE_INVALID
+	if p.is_dead() or p.general_reset_revision != reset: return 1
+	if not _can_use_play_skill(p) or fire_dragon_state.has_dragon(p): return CHOICE_INVALID
 	var body = FireDragonState.create_body()
 	var id = _register_unit_body(UnitRegistry.Kind.FIRE_DRAGON, body, p)
 	if id.is_empty():
@@ -1933,7 +1945,6 @@ func _summon_dragon_pending_choice(p: Player, lease: int) -> int:
 	assert(attached, "Newly registered dragon must attach initial state")
 	if not attached: return CHOICE_INVALID
 	_history_event("unit_summoned", "%s 弃置3张手牌及1颗【火龙蛋】，召唤【火龙】" % p.player_name, p, [], {"unit": id, "count": 3})
-	if await _check_tim_breath(p, "火龙") == CHOICE_INVALID: return CHOICE_INVALID
 	return 1
 
 func _roar_options(p: Player) -> Array:
@@ -2572,8 +2583,8 @@ func _run_ai_play(actor: Player):
 	while valid.call() and _can_play_egg(actor) and actor.hp < actor.max_hp:
 		if not await ai_pacer.before_action(self, valid, func(): return _can_play_egg(actor) and actor.hp < actor.max_hp): break
 		if not valid.call() or not _can_play_egg(actor): break
-		if _spend_egg_to_heal(actor):
-			if await _check_tim_breath(actor, "火龙") == CHOICE_INVALID: break
+		var egg_allowed = func(): return valid.call() and _can_play_egg(actor) and actor.hp < actor.max_hp
+		if not await _spend_egg_to_heal(actor, egg_allowed): break
 	await _run_ai_dragon_skills(actor, valid)
 	var before_execute = func(action: Dictionary):
 		var snapshot = _ai_hand_snapshot
@@ -18202,10 +18213,8 @@ func _use_rescue_card(rescuer: Player, dying: Player, sub: int) -> bool:
 	if not _rescue_options(rescuer, dying).has(sub):
 		return false
 	if sub == RESCUE_EGG:
-		var ok = _spend_egg_to_heal(dying)
-		if ok:
-			await _check_tim_breath(dying, "火龙")
-		return ok
+		var egg_allowed = func(): return _rescue_options(rescuer, dying).has(RESCUE_EGG)
+		return await _spend_egg_to_heal(dying, egg_allowed)
 	if sub == RESCUE_HAN: return await _pay_philipp_han_rescue(rescuer, dying)
 	if sub == RESCUE_FIELD_PEACH:
 		return await _pay_farming_peach(rescuer, dying, func(): return _rescue_options(rescuer, dying).has(RESCUE_FIELD_PEACH))
