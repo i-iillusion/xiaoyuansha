@@ -78,6 +78,8 @@ func run():
 	await check_egg_heal_breath_window()
 	await check_summon_breath_window()
 	await check_roar_after_breath_death()
+	await check_sao_hide_breath_replacement()
+	await check_sao_mount_after_breath()
 	await check_paid_marker_breath_windows()
 	await check_mountain_breath_window()
 	await check_woman_borrowed_sword_order()
@@ -746,6 +748,84 @@ func check_roar_after_breath_death():
 		and not game._game_over and game._dying_contexts.is_empty(),
 		"I05n-Q19 Roar remains fire damage and has no source after Chris dies")
 	await dispose_game(game)
+
+func check_sao_hide_breath_replacement():
+	var game: GameManager = tim_fixture(self)
+	var amputee: Player = game.players[0]
+	var tim: Player = game.players[1]
+	amputee.general_name = "安普提·斯丢皮得"
+	amputee.hand.append(null)
+	tim.hand.append(null)
+	game._sao_type_override = func(): return "weapon"
+	var offers: Array = []
+	game._tim_breath_ask_override = func(_tim, actor, skill, _valid):
+		if actor != amputee or skill != "苕": return false
+		offers.append([amputee.hand_size(), amputee.equipment.has("weapon")])
+		return true
+	game._rps_override = func(p): return GameManager.RPS_ROCK if p == tim else GameManager.RPS_SCISSORS
+	game._tim_breath_win_override = func(_tim, _actor, _options, _valid):
+		return {"mode": "card", "sub": CardData.CardSubType.QILING_BOW}
+	var bow_cards: Array[CardBase] = []
+	game.card_action_committed.connect(func(action):
+		if action.actor_body == tim and action.sub_type == CardData.CardSubType.QILING_BOW:
+			bow_cards.append(action.card))
+	await game._do_sao_hide(amputee, false)
+	var hidden = amputee.get_hidden_equipment_card("weapon")
+	check(offers == [[0, false]] and bow_cards.size() == 1 and tim.hand_size() == 0,
+		"I05n-Q20 Breath sees one paid hand card and an empty slot, then commits the actual bow")
+	check(hidden != null and hidden.hidden_category == "weapon" and bow_cards.size() == 1 and game.deck._discard.count(bow_cards[0]) == 1
+		and not game.deck._discard.has(hidden) and game._pending_card_actions.is_empty(),
+		"I05n-Q20 the paid hidden weapon replaces and discards the exact equipped bow")
+	var reveal_offers: Array[CardBase] = []
+	game._sao_reveal_sub_override = func(): return CardData.CardSubType.QINGLONG_BLADE
+	game._tim_breath_ask_override = func(_tim, actor, skill, _valid):
+		if actor == amputee and skill == "苕":
+			reveal_offers.append(amputee.get_hidden_equipment_card("weapon"))
+		return false
+	check(await game._do_sao_reveal(amputee) == 1 and hidden != null and reveal_offers == [hidden]
+		and amputee.get_equipment_card("weapon") == hidden and hidden.sub_type == CardData.CardSubType.QINGLONG_BLADE,
+		"I05n-Q1 voluntary reveal offers Breath before declaring the hidden weapon")
+	await dispose_game(game)
+
+func check_sao_mount_after_breath():
+	for last_slot in [false, true]:
+		var game: GameManager = tim_fixture(self)
+		var amputee: Player = game.players[0]
+		var tim: Player = game.players[1]
+		amputee.general_name = "安普提·斯丢皮得"
+		amputee.hand.append(null)
+		tim.hand.append(null)
+		var previously_equipped: Array[CardBase] = []
+		var initial_count = 3 if last_slot else 2
+		for index in range(initial_count):
+			var mount = CardBase.create(CardData.CardSubType.MOUNT_MINUS)
+			amputee.equip_card_to_slot(Player.MOUNT_SLOTS[index], mount)
+			previously_equipped.append(mount)
+		var first_empty = amputee.get_free_mount_slot()
+		game._sao_type_override = func(): return "mount"
+		var offers: Array = []
+		game._tim_breath_ask_override = func(_tim, actor, skill, _valid):
+			if actor != amputee or skill != "苕": return false
+			offers.append([amputee.hand_size(), amputee.has_hidden_equip(), amputee.get_free_mount_slot()])
+			return true
+		game._rps_override = func(p):
+			return GameManager.RPS_ROCK if p == tim else GameManager.RPS_SCISSORS
+		game._tim_breath_win_override = func(_tim, _actor, _options, _valid):
+			return {"mode": "card", "sub": CardData.CardSubType.MOUNT_PLUS}
+		var gained: Array[CardBase] = []
+		game.card_action_committed.connect(func(action):
+			if action.actor_body == tim and action.sub_type == CardData.CardSubType.MOUNT_PLUS:
+				gained.append(action.card))
+		await game._do_sao_hide(amputee, false)
+		var destination = first_empty if last_slot else Player.MOUNT_SLOTS[initial_count + 1]
+		var hidden = amputee.get_hidden_equipment_card(destination)
+		check(offers == [[0, false, first_empty]] and hidden != null and hidden.hidden_category == "mount",
+			"I05n-Q21 the paid hidden mount settles after Breath in the correct slot")
+		check(gained.size() == 1 and game.deck._discard.count(gained[0]) == int(last_slot)
+			and (last_slot or amputee.get_equipment_card(first_empty) == gained[0])
+			and previously_equipped.all(func(card): return amputee.equipment_cards.values().has(card)),
+			"I05n-Q21 only a full board replaces Tim's exact mount; original mounts stay equipped")
+		await dispose_game(game)
 
 func check_paid_marker_breath_windows():
 	for scenario in ["han", "gain", "give", "give_to_tim", "invalidated"]:

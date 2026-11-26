@@ -9533,6 +9533,9 @@ func _do_sao_hide(p: Player, replace: bool) -> void:
 		_update_debug("没有手牌，无法暗置装备")
 		return
 	var hide_context = turn_manager.get_context_revision()
+	var hide_generation = _dying_lifecycle_generation
+	var hide_reset = p.general_reset_revision
+	var paid_deck = deck
 	var etype: String
 	if _sao_type_override.is_valid():
 		var ov = _sao_type_override.call()
@@ -9567,7 +9570,10 @@ func _do_sao_hide(p: Player, replace: bool) -> void:
 	var ei_sao_hide = await _check_christine_ei(p, "苕")
 	if ei_sao_hide != 0 or _game_over or not p.is_alive() or not turn_manager.can_play_card() \
 			or _play_actor() != p \
-			or not turn_manager.same_effect_context(hide_context) or p.has_hidden_equip():
+			or not turn_manager.same_effect_context(hide_context) or p.has_hidden_equip() \
+			or hide_generation != _dying_lifecycle_generation or hide_reset != p.general_reset_revision \
+			or (etype in ["weapon", "armor"] and p.equipment.has(etype)) \
+			or (etype == "mount" and not p.has_free_mount_slot()):
 		return
 	var source: CardBase = null
 	var blank_index = p.hand.find(null)
@@ -9602,16 +9608,29 @@ func _do_sao_hide(p: Player, replace: bool) -> void:
 		_:
 			slot = p.get_free_mount_slot()
 			type_name = "坐骑"
-	p.equipment[slot] = CardData.CardSubType.HIDDEN_EQUIPMENT
-	p.equipment_cards[slot] = source
-	p.hidden_equip_slot = slot
-	p.hidden_equip_card = source
+	var breath = await _check_tim_breath(p, "苕")
+	if breath == CHOICE_INVALID or hide_generation != _dying_lifecycle_generation \
+			or not turn_manager.same_effect_context(hide_context) or not _can_use_play_skill(p) \
+			or hide_reset != p.general_reset_revision or p.has_hidden_equip():
+		paid_deck.discard(source)
+		_sync_all_ui()
+		return
+	# Q20/Q21: fixed slots replace the intervening equipment. A mount uses
+	# a free slot if possible, otherwise it replaces the mount just fitted.
+	if etype == "mount" and p.has_free_mount_slot():
+		slot = p.get_free_mount_slot()
+	if p.equipment.has(slot):
+		var displaced = p.remove_equipment(slot)
+		if displaced != null: deck.discard(displaced)
+	if not p.equip_hidden_card_to_slot(slot, source):
+		paid_deck.discard(source)
+		_sync_all_ui()
+		return
 	var action = _record_card_action(p, source, CardActionEvent.Kind.USE, true, false)
 	_discard_exhausted_hidden_category(etype)
 	_complete_card_actions([action])
 	if p.get_hidden_equipment_card(slot) == source:
 		_public_result("%s 发动【苕】：暗置了一件%s——你装备了一件装备" % [p.player_name, type_name])
-	await _check_tim_breath(p, "苕")
 	_sync_all_ui()
 	_refresh_detail_popup()
 
@@ -9632,7 +9651,7 @@ func _do_sao_reveal(p: Player) -> int:
 		hidden_sources.append(p.get_hidden_equipment_card(slot))
 	var valid = func():
 		return not _game_over and generation == _dying_lifecycle_generation \
-			and reveal_context == turn_manager.get_context_revision() and _has_character_body(p) and p.is_alive() and not p.philipp_sealed \
+			and turn_manager.same_effect_context(reveal_context) and _has_character_body(p) and p.is_alive() and not p.philipp_sealed \
 			and hidden_slots.all(func(slot): return p.get_hidden_equipment_card(slot) == hidden_sources[hidden_slots.find(slot)])
 	var reveal_slot = hidden_slots[0]
 	var selected_index: int = 0
@@ -9684,9 +9703,9 @@ func _do_sao_reveal(p: Player) -> int:
 	var ei_sao_rev = await _check_christine_ei(p, "苕")
 	if ei_sao_rev == CHOICE_INVALID or not valid.call(): return CHOICE_INVALID
 	if ei_sao_rev == 1: return 0
+	if await _check_tim_breath(p, "苕") == CHOICE_INVALID or not valid.call(): return CHOICE_INVALID
 	var revealed = _reveal_hidden_slot_as(p, reveal_slot, source, chosen)
 	if not revealed: return CHOICE_INVALID
-	if await _check_tim_breath(p, "苕") == CHOICE_INVALID: return CHOICE_INVALID
 	return 1
 
 func _declare_hidden_slots_after_sao_loss(p: Player, allowed: Callable) -> int:
