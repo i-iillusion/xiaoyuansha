@@ -66,6 +66,7 @@ func run():
 	await check_paid_follower_and_woman_breath()
 	await check_paid_skill_after_breath_dying()
 	await check_good_deed_breath_window()
+	await check_emergency_breath_window()
 	await check_surgery_breath_window()
 	await check_smoking_breath_rescue_order()
 	await check_smoking_breath_source_death()
@@ -304,6 +305,49 @@ func check_good_deed_breath_window():
 			and tim.good_deed_marks == int(scenario == "lost") and tim.hp == (5 if scenario == "lost" else 4)
 			and recipient.hand_size() == 0,
 			"I05n-Q9 Good Deed %s grants the original effect once and includes a losing Tim" % scenario)
+		await dispose_game(game)
+
+func check_emergency_breath_window():
+	for scenario in ["fatal", "rescued", "declined"]:
+		var game: GameManager = tim_fixture(self)
+		var attacker: Player = game.players[0]
+		var tim: Player = game.players[1]
+		var simba: Player = game.players[2]
+		var recipient: Player = game.players[3]
+		var rescuer: Player = game.players[4]
+		simba.general_name = "辛巴·古德曼"
+		simba.simba_emergency_enabled = true
+		simba.hp = 1
+		recipient.hp = 1
+		var peach_count = 2 if scenario == "rescued" else 1
+		for i in range(peach_count):
+			rescuer.determined_cards.append(CardBase.create(CardData.CardSubType.PEACH))
+		game._simba_emergency_choice_override = func(owner, target, _valid):
+			return 0 if owner == simba and target == recipient else -1
+		var offers: Array = []
+		game._tim_breath_ask_override = func(_tim, actor, skill, _valid):
+			if skill != "急救" or actor != simba: return false
+			offers.append([simba.hp, recipient.hp, recipient.good_deed_marks])
+			return scenario != "declined"
+		game._rps_override = func(p):
+			return GameManager.RPS_ROCK if p == tim else GameManager.RPS_SCISSORS
+		var rescues: Array = []
+		game._rescue_choice_override = func(actor, dying, _options):
+			if actor != rescuer: return -1
+			rescues.append([dying, dying.hp, recipient.good_deed_marks])
+			return -1 if scenario == "fatal" and dying == simba else CardData.CardSubType.PEACH
+		var damage = await game._deal_damage_result(attacker, recipient, 1, PHYSICAL)
+		check(damage.target == recipient and not damage.invalidated and offers == [[0, 0, 0]],
+			"I05n-Q17 Emergency %s offers Breath after paying and before granting" % scenario)
+		var expected: Array
+		match scenario:
+			"fatal": expected = [[simba, -1, 0], [recipient, 0, 0]]
+			"rescued": expected = [[simba, -1, 0], [simba, 0, 0]]
+			_: expected = [[simba, 0, 1]]
+		check(rescues == expected and recipient.hp == 1 and recipient.good_deed_marks == int(scenario != "fatal")
+			and simba.is_dead() == (scenario == "fatal") and (simba.is_dead() or simba.hp == 1)
+			and not game._game_over and game._dying_contexts.is_empty() and rescuer.determined_cards.is_empty(),
+			"I05n-Q17 Emergency %s retains the proper grant and rescue continuation" % scenario)
 		await dispose_game(game)
 
 func check_surgery_breath_window():

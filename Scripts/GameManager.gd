@@ -14876,17 +14876,27 @@ func _try_simba_emergency(target: Player, chain: EffectChain) -> int:
 			return CHOICE_INVALID
 		if ei_em == 1 or _benny_has_skill_loss(owner, "急救"): continue
 		owner.lose_hp(1)
-		target.receive_good_deed()
-		_history_event("skill", "%s 发动【急救】：失去1体力，%s获得1额外体力和1好事" % [owner.player_name, target.player_name], owner, [target])
+		var breath = await _check_tim_breath(owner, "急救", [target])
+		if breath == CHOICE_INVALID or generation != _dying_lifecycle_generation \
+				or not turn_manager.same_effect_context(revision):
+			_restore_input_owner()
+			return CHOICE_INVALID
+		if _game_over or owner.is_dead():
+			# Q17: resume the original victim's rescue without a grant.
+			_restore_input_owner()
+			return 0
+		if _has_character_body(target) and not target.is_dead():
+			target.receive_good_deed()
+			_history_event("skill", "%s 发动【急救】：失去1体力，%s获得1额外体力和1好事" % [owner.player_name, target.player_name], owner, [target])
 		_sync_all_ui()
-		# SI-Q3b: recipient effect commits before the cost payer's rescue.
-		# For self-use the net HP change is zero; retain the original damage
-		# parent and source for any still-needed rescue, rather than replace it.
+		# SI-Q3b: ordinary fee rescue starts after the grant. Self-use
+		# retains the original damage parent for any remaining rescue.
+		var rescue = 0
 		if owner != target:
-			if await _resolve_dying(owner, null, "emergency_cost") == CHOICE_INVALID: return CHOICE_INVALID
-		if generation != _dying_lifecycle_generation or revision != turn_manager.get_context_revision(): return CHOICE_INVALID
-		if await _check_tim_breath(owner, "急救", [target]) == CHOICE_INVALID: return CHOICE_INVALID
+			rescue = await _resolve_dying(owner, null, "emergency_cost")
 		_restore_input_owner()
+		if rescue == CHOICE_INVALID or generation != _dying_lifecycle_generation \
+				or not turn_manager.same_effect_context(revision): return CHOICE_INVALID
 		return 1
 	_restore_input_owner()
 	return 0
