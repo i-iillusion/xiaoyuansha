@@ -73,6 +73,7 @@ func run():
 	await check_field_nullification_breath()
 	await check_lantern_breath_rescue_order()
 	await check_han_paid_heal_breath()
+	await check_yes_ah_breath_rescue_order()
 	await check_paid_marker_breath_windows()
 	await check_mountain_breath_window()
 	await check_woman_borrowed_sword_order()
@@ -557,6 +558,48 @@ func check_han_paid_heal_breath():
 		check(philipp.philipp_han_marks == 0 and recipient.hp == (1 if rescue else 2)
 			and tim.hp == (3 if rescue else 4) and tim.philipp_han_marks == int(rescue),
 			"I05n-Q7 Han applies the original healing and eligible borrowed healing once")
+		await dispose_game(game)
+
+func check_yes_ah_breath_rescue_order():
+	for tim_rescues in [false, true]:
+		var game: GameManager = tim_fixture(self)
+		var amputee: Player = game.players[0]
+		var tim: Player = game.players[1]
+		var helper: Player = game.players[2]
+		var source: Player = game.players[4]
+		amputee.general_name = "安普提·斯丢皮得"
+		amputee.hp = 1
+		if tim_rescues: tim.determined_cards.append(CardBase.create(CardData.CardSubType.PEACH))
+		var helper_peach = CardBase.create(CardData.CardSubType.PEACH)
+		helper.determined_cards.append(helper_peach)
+		var effects: Array = []
+		game.card_action_committed.connect(func(action):
+			effects.append([action.actor_body, action.sub_type, action.is_virtual, amputee.hp, amputee.is_dead()]))
+		var order: Array = []
+		game._tim_breath_ask_override = func(_tim, actor, skill, _valid):
+			if actor != amputee or skill != "是~啊~": return false
+			order.append([actor.hp, actor.is_dying(), effects.size()])
+			return tim_rescues
+		game._rps_override = func(p): return GameManager.RPS_ROCK if p == tim else GameManager.RPS_SCISSORS
+		game._tim_breath_win_override = func(_tim, _actor, _options, _valid):
+			return {"mode": "card", "sub": CardData.CardSubType.PEACH}
+		game._rescue_choice_override = func(rescuer, dying, _options):
+			if rescuer == helper: order.append([dying.hp, effects.size()])
+			return -1
+		var attempted = [false]
+		game._nullify_override = func():
+			if attempted[0] or game._input_seat != amputee.seat_index: return false
+			attempted[0] = true
+			return true
+		var result = await game._ask_nullification_chain_result("【决斗】", func(): return true, source, source)
+		var expected = [[0, true, 0]]
+		if not tim_rescues: expected.append([0, 0])
+		check(order == expected and helper.determined_cards.has(helper_peach) and game._dying_contexts.is_empty(),
+			"I05n-Q16 Breath sees the fee at zero HP and an effective Peach bypasses ordinary rescue")
+		var counters = effects.filter(func(card): return card[1] == CardData.CardSubType.NULLIFICATION)
+		check(result == GameManager.NullificationOutcome.NULLIFIED and counters == [
+			[amputee, CardData.CardSubType.NULLIFICATION, true, 1 if tim_rescues else 0, not tim_rescues]],
+			"I05n-Q16 the virtual counter commits after rescue or final death under Q20")
 		await dispose_game(game)
 
 func check_paid_marker_breath_windows():

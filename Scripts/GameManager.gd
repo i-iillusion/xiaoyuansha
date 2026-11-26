@@ -9441,13 +9441,13 @@ func _pay_yes_ah_cost_result(p: Player, allow_final_death: bool = false) -> int:
 		return 0
 	p.lose_hp(1)
 	_public_result("%s 发动【是~啊~】：流失 1 点体力（%d/%d）" % [p.player_name, p.hp, p.max_hp])
-	if p.is_dying():
-		if await _resolve_dying(p, null, "yes_ah") == CHOICE_INVALID: return CHOICE_INVALID
-	if revision != turn_manager.get_context_revision() or generation != _dying_lifecycle_generation \
-			or not _has_character_body(p): return CHOICE_INVALID
-	if await _check_tim_breath(p, "是~啊~") == CHOICE_INVALID: return CHOICE_INVALID
-	if revision != turn_manager.get_context_revision() or generation != _dying_lifecycle_generation \
-			or not _has_character_body(p): return CHOICE_INVALID
+	var breath = await _check_tim_breath(p, "是~啊~")
+	var rescue = 0
+	if not _game_over and generation == _dying_lifecycle_generation \
+			and turn_manager.same_effect_context(revision) and p.is_dying():
+		rescue = await _resolve_dying(p, null, "yes_ah")
+	if breath == CHOICE_INVALID or rescue == CHOICE_INVALID or generation != _dying_lifecycle_generation \
+			or not turn_manager.same_effect_context(revision) or not _has_character_body(p): return CHOICE_INVALID
 	# Q20/Q49: explicitly opted-in Nullification/Sacrifice survive final
 	# death after payment. Other virtual uses keep their own payment contract.
 	return 1 if p.is_alive() or (allow_final_death and p.is_dead()) else 0
