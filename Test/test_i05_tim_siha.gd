@@ -69,6 +69,10 @@ func run():
 	await check_surgery_breath_window()
 	await check_smoking_breath_rescue_order()
 	await check_smoking_breath_source_death()
+	await check_field_peach_breath_rescue()
+	await check_field_nullification_breath()
+	await check_lantern_breath_rescue_order()
+	await check_han_paid_heal_breath()
 	await check_paid_marker_breath_windows()
 	await check_mountain_breath_window()
 	await check_woman_borrowed_sword_order()
@@ -399,6 +403,161 @@ func check_smoking_breath_source_death():
 		and not tim.sally_smoke_pending_boost and game._sally_skill_pending.is_empty(),
 		"I05n-Q12 Sally's death cancels borrowed Smoking before Tim pays or changes state")
 	await dispose_game(game)
+
+func check_field_peach_breath_rescue():
+	for fatal in [false, true]:
+		var game: GameManager = tim_fixture(self)
+		game.lan_enabled = false
+		var david: Player = game.players[0]
+		var tim: Player = game.players[1]
+		var victim: Player = game.players[2]
+		var helper: Player = game.players[3]
+		game._david_rules_enabled = true
+		david.general_name = "大卫·法米尔"
+		david.hp = 1
+		david.farm_good_fields = 1
+		victim.hp = 0
+		var helper_peach = CardBase.create(CardData.CardSubType.PEACH)
+		helper.determined_cards.append(helper_peach)
+		var actions: Array[CardActionEvent] = []
+		game.card_action_committed.connect(func(event): actions.append(event))
+		var order: Array = []
+		game._tim_breath_ask_override = func(_tim, actor, skill, _valid):
+			if actor != david or skill != "种田": return false
+			order.append([david.farm_good_fields, david.farm_empty_fields, victim.hp, actions.size()])
+			return fatal
+		game._rps_override = func(p): return GameManager.RPS_ROCK if p == tim else GameManager.RPS_SCISSORS
+		game._rescue_choice_override = func(rescuer, dying, _options):
+			if dying != victim: return -1
+			if rescuer == david: return GameManager.RESCUE_FIELD_PEACH
+			if rescuer != helper: return -1
+			order.append([david.is_dead(), victim.hp])
+			return CardData.CardSubType.PEACH
+		await game._resolve_dying(victim, null, "field_peach_breath")
+		var expected = [[0, 0, 0, 0]]
+		if fatal: expected.append([true, 0])
+		check(order == expected and david.farm_good_fields == 0 and victim.hp == 1
+			and game._dying_contexts.is_empty() and not game._game_over,
+			"I05n-Q13 the field is paid before Breath and an unsuccessful virtual Peach leaves rescue running")
+		check(david.is_dead() == fatal and david.farm_empty_fields == int(not fatal)
+			and actions.size() == 1 and actions[0].is_virtual == (not fatal)
+			and actions[0].actor_body == (helper if fatal else david)
+			and game.deck._discard.has(helper_peach) == fatal,
+			"I05n-Q13 David's Peach and empty field only occur after Breath if David survives")
+		await dispose_game(game)
+
+func check_field_nullification_breath():
+	for good in [false, true]:
+		for fatal in [false, true]:
+			var game: GameManager = tim_fixture(self)
+			var david: Player = game.players[0]
+			var tim: Player = game.players[1]
+			var helper: Player = game.players[2]
+			var source: Player = game.players[4]
+			game._david_rules_enabled = true
+			david.general_name = "大卫·法米尔"
+			david.hp = 1
+			david.farm_good_fields = int(good)
+			david.farm_empty_fields = int(not good)
+			if fatal:
+				helper.determined_cards.append(CardBase.create(CardData.CardSubType.NULLIFICATION))
+			var actions: Array[CardActionEvent] = []
+			game.card_action_committed.connect(func(event): actions.append(event))
+			var observed: Array = []
+			game._nullify_override = func(): return true
+			game._tim_breath_ask_override = func(_tim, actor, skill, _valid):
+				if actor != david or skill != "种田": return false
+				observed.append([david.hp, david.farm_empty_fields, david.farm_good_fields, actions.size()])
+				return fatal
+			game._rps_override = func(p): return GameManager.RPS_ROCK if p == tim else GameManager.RPS_SCISSORS
+			game._rescue_choice_override = func(_p, _dying, _options): return -1
+			var result = await game._ask_nullification_chain_result("【决斗】", func(): return true, source, source)
+			check(observed == [[1, 0, 0, 0]] and game._dying_contexts.is_empty() and not game._game_over,
+				"I05n-Q14 the field is spent before Breath and good-field healing waits")
+			check(result == GameManager.NullificationOutcome.NULLIFIED and actions.size() == 1
+				and actions[0].actor_body == (helper if fatal else david) and actions[0].is_virtual == (not fatal)
+				and david.is_dead() == fatal and david.hp == (0 if fatal else (2 if good else 1)),
+				"I05n-Q14 final death omits the field counter and the next player can counter")
+			await dispose_game(game)
+
+func check_lantern_breath_rescue_order():
+	var game: GameManager = tim_fixture(self)
+	var philipp: Player = game.players[0]
+	var tim: Player = game.players[1]
+	var helper: Player = game.players[2]
+	var target: Player = game.players[3]
+	philipp.general_name = "菲利普·霓虹"
+	philipp.philipp_lantern_enabled = true
+	philipp.hp = 4
+	tim.hand.append(null)
+	for i in 5:
+		helper.determined_cards.append(CardBase.create(CardData.CardSubType.PEACH))
+	var observed: Array = []
+	var rescues: Array = []
+	game._tim_breath_ask_override = func(_tim, actor, skill, _valid):
+		if actor != philipp or skill != "九莲宝灯": return false
+		observed.append([philipp.hp, philipp.is_dying(), target.philipp_sealed])
+		return true
+	game._rps_override = func(p): return GameManager.RPS_ROCK if p == tim else GameManager.RPS_SCISSORS
+	game._tim_breath_win_override = func(_tim, _actor, _options, _valid):
+		return {"mode": "card", "sub": CardData.CardSubType.PEACH}
+	game._rescue_choice_override = func(body, dying, _options):
+		if body != helper: return -1
+		rescues.append([dying.hp, target.philipp_sealed])
+		return CardData.CardSubType.PEACH
+	var bridge = LanGameBridge.new()
+	root.add_child(bridge)
+	bridge.game = game
+	var results: Array = []
+	var launch = func(): results.append(await game._perform_philipp_lantern(philipp))
+	launch.call()
+	var controls = load("res://Test/i05_sally_smoking_action_cases.gd").new()
+	var token = controls.token(bridge, philipp.seat_index, target.player_name)
+	check(not token.is_empty() and bridge.submit(philipp.seat_index, token),
+		"I05n-Q15 the actual Lantern selection confirms the target")
+	check(observed == [[-5, true, false]] and rescues == [[-4, false], [-3, false], [-2, false], [-1, false], [0, false]]
+		and tim.hand_size() == 0 and helper.hand_size() == 0,
+		"I05n-Q15 Tim's peach leaves five ordinary peaches to pay while seal remains pending")
+	check(results == [1] and philipp.hp == 1 and target.philipp_sealed and game._dying_contexts.is_empty(),
+		"I05n-Q15 Lantern seals only after Philipp survives")
+	bridge.game = null
+	bridge.queue_free()
+	await dispose_game(game)
+
+func check_han_paid_heal_breath():
+	for rescue in [false, true]:
+		var game: GameManager = tim_fixture(self)
+		game.lan_enabled = false
+		var tim: Player = game.players[1]
+		var philipp: Player = game.players[2]
+		var recipient: Player = game.players[3] if rescue else philipp
+		philipp.general_name = "菲利普·霓虹"
+		philipp.philipp_han_enabled = true
+		philipp.philipp_han_marks = 3 if rescue else 1
+		philipp.hp = 1
+		tim.philipp_han_marks = 1
+		tim.hp = 3
+		var offered: Array = []
+		game._tim_breath_ask_override = func(_tim, actor, skill, _valid):
+			if actor != philipp or skill != "下番": return false
+			offered.append([philipp.philipp_han_marks, recipient.hp, tim.philipp_han_marks])
+			return not rescue
+		game._rps_override = func(p): return GameManager.RPS_ROCK if p == tim else GameManager.RPS_PAPER
+		game._rescue_choice_override = func(actor, dying, _options):
+			return GameManager.RESCUE_HAN if actor == philipp and dying == recipient else -1
+		if rescue:
+			recipient.hp = 0
+			await game._resolve_dying(recipient, null, "han_breath_rescue")
+		else:
+			game.turn_manager.current_player_idx = philipp.seat_index
+			game.turn_manager.play_actor_idx = philipp.seat_index
+			await game._spend_philipp_han_for_self(philipp, 1)
+		check(offered == [[0, 0 if rescue else 1, 1]],
+			"I05n-Q7 Han spends the marks before Breath, with healing still pending")
+		check(philipp.philipp_han_marks == 0 and recipient.hp == (1 if rescue else 2)
+			and tim.hp == (3 if rescue else 4) and tim.philipp_han_marks == int(rescue),
+			"I05n-Q7 Han applies the original healing and eligible borrowed healing once")
+		await dispose_game(game)
 
 func check_paid_marker_breath_windows():
 	for scenario in ["han", "gain", "give", "give_to_tim", "invalidated"]:

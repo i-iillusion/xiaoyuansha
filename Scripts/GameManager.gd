@@ -8069,19 +8069,26 @@ func _ask_nullification_round_result(desc: String, allowed: Callable = Callable(
 					return {"outcome": NullificationOutcome.INVALIDATED, "actor_name": ""}
 				if ei_fn == 1:
 					continue
-				var healed = 0
+				var reset = p.general_reset_revision
 				if yes_ah == "field_empty": p.farm_empty_fields -= 1
-				else:
-					p.farm_good_fields -= 1
-					var before = p.hp
-					p.heal(1) # Q4: before the next counter, even if this counter is later negated.
-					healed = p.hp - before
+				else: p.farm_good_fields -= 1
+				var breath = await _check_tim_breath(p, "种田", [p])
+				if breath == CHOICE_INVALID or not valid.call():
+					return {"outcome": NullificationOutcome.INVALIDATED, "actor_name": ""}
+				# Q14: payment alone does not commit the counter.
+				if not p.is_alive() or p.general_reset_revision != reset or p.philipp_sealed or _is_kneeling(p):
+					continue
+				if not responder_valid.call():
+					continue
 				paid_response[0] = true
 				action_card = CardBase.create(CardData.CardSubType.NULLIFICATION)
+				var healed = 0
+				if yes_ah == "field_good":
+					var before = p.hp
+					p.heal(1) # D-Q4: resolve before the next counter.
+					healed = p.hp - before
 				_history_event("skill", "%s 发动【种田】：%s当无懈%s" % [p.player_name,
 					"空田" if yes_ah == "field_empty" else "好田", "，回复%d体力" % healed if yes_ah == "field_good" else ""], p)
-				if await _check_tim_breath(p, "种田", [p]) == CHOICE_INVALID or not responder_valid.call():
-					return {"outcome": NullificationOutcome.INVALIDATED, "actor_name": ""}
 			elif yes_ah == "skill":
 				var paid = await _pay_yes_ah_cost_result(p, true)
 				if paid == 1: paid_response[0] = true
@@ -11101,24 +11108,26 @@ func _perform_philipp_lantern(owner: Player) -> int:
 		owner.lose_hp(9)
 		_history_event("skill", "%s 发动【九莲宝灯】：支付9点体力" % owner.player_name, owner, [target])
 		_sync_all_ui()
-		var rescued = await _resolve_dying(owner, null, "philipp_lantern_cost")
-		if rescued == CHOICE_INVALID or not current.call():
+		var seal_targets: Array[Player] = [target]
+		var lose_lan = func(t: Player) -> int:
+			if not _philipp_lantern_targets(owner).has(t): return 0
+			seal_targets.append(t)
+			return 1
+		var breath = await _check_tim_breath(owner, "九莲宝灯", seal_targets, lose_lan)
+		var rescued = 0
+		if not _game_over and generation == _dying_lifecycle_generation \
+				and turn_manager.same_effect_context(revision) and owner.is_dying():
+			rescued = await _resolve_dying(owner, null, "philipp_lantern_cost")
+		if breath == CHOICE_INVALID or rescued == CHOICE_INVALID or not current.call():
 			result = CHOICE_INVALID
-		elif owner.is_alive() and _philipp_lantern_targets(owner).has(target):
-			var seal_targets: Array[Player] = [target]
-			var lose_lan = func(t: Player) -> int:
-				if not _philipp_lantern_targets(owner).has(t): return 0
-				if not seal_targets.has(t): seal_targets.append(t)
-				return 1
-			if await _check_tim_breath(owner, "九莲宝灯", seal_targets, lose_lan) == CHOICE_INVALID:
-				result = CHOICE_INVALID
-			else:
-				for st in seal_targets:
-					if not is_instance_valid(st) or st.is_dead(): continue
-					_philipp_seals[st] = {"source": owner, "turn": turn}
-					st.philipp_sealed = true
-					_on_tony_sealed(st)
-					_public_result("%s 对 %s 的【九莲宝灯】生效" % [owner.player_name, st.player_name])
+		elif owner.is_alive():
+			var legal = _philipp_lantern_targets(owner)
+			for st in seal_targets:
+				if not legal.has(st): continue
+				_philipp_seals[st] = {"source": owner, "turn": turn}
+				st.philipp_sealed = true
+				_on_tony_sealed(st)
+				_public_result("%s 对 %s 的【九莲宝灯】生效" % [owner.player_name, st.player_name])
 				result = 1
 	if is_same(_philipp_lantern_payment, lease): _philipp_lantern_payment = {}
 	_sync_all_ui()
@@ -11248,18 +11257,24 @@ func _spend_philipp_han_for_self(p: Player, amount: int) -> bool:
 	var ei_han = await _check_christine_ei(p, "下番")
 	if ei_han != 0 or not _can_use_play_skill(p) or not p.has_philipp_han() or amount > p.philipp_han_marks:
 		return false
+	var revision = turn_manager.get_context_revision()
+	var generation = _dying_lifecycle_generation
+	var reset = p.general_reset_revision
 	p.philipp_han_marks -= amount
-	var before = p.hp
-	p.heal(p.philipp_han_healing(amount, true))
-	_public_result("%s 发动【下番】：弃置%d个番，回复%d点体力" % [p.player_name, amount, p.hp - before])
+	var recipients: Array[Player] = [p]
 	var lose_han_heal = func(t: Player) -> int:
 		if t.philipp_han_marks < amount: return 0
 		t.philipp_han_marks -= amount
-		var tb = t.hp
-		t.heal(t.philipp_han_healing(amount, true))
-		_public_result("%s 借来的【下番】：弃置%d个番，回复%d点体力" % [t.player_name, amount, t.hp - tb])
+		recipients.append(t)
 		return 1
-	if await _check_tim_breath(p, "下番", [], lose_han_heal) == CHOICE_INVALID: return false
+	if await _check_tim_breath(p, "下番", [], lose_han_heal) == CHOICE_INVALID \
+			or generation != _dying_lifecycle_generation or not turn_manager.same_effect_context(revision) \
+			or not _can_use_play_skill(p) or p.general_reset_revision != reset:
+		return false
+	for body in recipients:
+		var before = body.hp
+		body.heal(body.philipp_han_healing(amount, true))
+		_public_result("%s 的【下番】：弃置%d个番，回复%d点体力" % [body.player_name, amount, body.hp - before])
 	_sync_all_ui()
 	return true
 
@@ -18073,7 +18088,21 @@ func _pay_farming_peach(p: Player, recipient: Player, allowed: Callable) -> bool
 	if not _can_pay_farming_peach(p) or not allowed.is_valid() or not allowed.call(): return false
 	var ei_fp = await _check_christine_ei(p, "种田")
 	if ei_fp != 0 or not _can_pay_farming_peach(p) or not allowed.call(): return false
+	var revision = turn_manager.get_context_revision()
+	var generation = _dying_lifecycle_generation
+	var reset = p.general_reset_revision
 	p.farm_good_fields -= 1
+	var borrowed: Array[Player] = []
+	var lose_fp = func(t: Player) -> int:
+		if t.is_dead() or _is_kneeling(t): return 0
+		borrowed.append(t)
+		return 1
+	# Q13: the field is spent before Breath. The Peach has not been used yet.
+	if await _check_tim_breath(p, "种田", [recipient], lose_fp) == CHOICE_INVALID \
+			or _game_over or generation != _dying_lifecycle_generation or not turn_manager.same_effect_context(revision) \
+			or not _has_character_body(p) or p.is_dead() or p.general_reset_revision != reset \
+			or not _has_character_body(recipient) or recipient.is_dead():
+		return false
 	p.farm_empty_fields += 1
 	var card = CardBase.create(CardData.CardSubType.PEACH)
 	var action = _record_card_action(p, card, CardActionEvent.Kind.USE, false, true, [recipient])
@@ -18086,11 +18115,9 @@ func _pay_farming_peach(p: Player, recipient: Player, allowed: Callable) -> bool
 	var before = recipient.hp
 	_heal_with_staff(p, recipient)
 	_history_event("skill", "%s 发动【种田】：好田当桃，获得1空田，%s回复%d体力" % [p.player_name, recipient.player_name, recipient.hp - before], p, [recipient])
-	var lose_fp = func(t: Player) -> int:
-		if t.is_dead() or _is_kneeling(t): return 0
-		if t.hp < t.max_hp: t.heal(1)
-		return 1
-	if await _check_tim_breath(p, "种田", [recipient], lose_fp) == CHOICE_INVALID: return false
+	for body in borrowed:
+		if _has_character_body(body) and not body.is_dead() and not _is_kneeling(body):
+			body.heal(1)
 	_complete_card_actions([action])
 	_sync_all_ui()
 	return true
@@ -18119,11 +18146,15 @@ func _pay_philipp_han_rescue(rescuer: Player, dying: Player) -> bool:
 	var ei_hr = await _check_christine_ei(rescuer, "下番")
 	if ei_hr != 0 or not current.call(): return false
 	rescuer.philipp_han_marks -= amount
+	if await _check_tim_breath(rescuer, "下番", [dying]) == CHOICE_INVALID \
+			or _game_over or not turn_manager.same_effect_context(revision) or generation != _dying_lifecycle_generation \
+			or _dying_contexts.get(dying) != context or not _has_character_body(dying) or dying.is_dead() \
+			or not _has_character_body(rescuer) or rescuer.is_dead() or rescuer.general_reset_revision != reset:
+		return false
 	var before = dying.hp
 	dying.heal(rescuer.philipp_han_healing(amount, false))
 	_history_event("skill", "%s 发动【下番】：弃置%d个番，%s回复%d点体力" % [
 		rescuer.player_name, amount, dying.player_name, dying.hp - before], rescuer, [dying])
-	if await _check_tim_breath(rescuer, "下番", [dying]) == CHOICE_INVALID: return false
 	_sync_all_ui()
 	return true
 
