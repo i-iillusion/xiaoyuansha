@@ -47,6 +47,7 @@ const BENNY_SKILL_LOSS_TARGETS = {
 	"蒂姆·斯哈": ["呼吸", "惩罚游戏"],
 	# 肉林生效时不累计中伤，封锁时由系统直接扣上限。
 	"纳撒尼尔·艾尔可霍": [],
+	"卢卡斯·托克": ["等一下听我说"],
 }
 var _benny_skill_losses: Dictionary = {}
 var _benny_followers: Dictionary[Player, Player] = {}
@@ -121,6 +122,10 @@ var _tim_penalty_targets_override: Callable = Callable()
 var _pending_tim_farming_gains: Array = []
 var _pending_tim_jiuchi_actors: Array = []
 var _tim_peter_ignored_audiences: Array = []
+var _lucas_interject_override: Callable = Callable()
+var _lucas_interject_pending: Dictionary = {}
+var _lucas_phase_gap_pending := false
+var _lucas_interject_btn: Button = null
 var action_history := ActionHistory.new()
 var _history_hp: Dictionary = {}
 var _history_panel: ActionHistoryPanel
@@ -753,6 +758,17 @@ func _create_ui():
 		_benny_order_btn.offset_top = -64
 		_benny_order_btn.offset_bottom = -16
 		_benny_order_btn.pressed.connect(func(): _perform_benny_strike_order(_local_player()))
+		_lucas_interject_btn = Button.new()
+		_lucas_interject_btn.text = "等一下听我说"
+		_lucas_interject_btn.z_index = 101
+		_lucas_interject_btn.hide()
+		$UI.add_child(_lucas_interject_btn)
+		_lucas_interject_btn.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
+		_lucas_interject_btn.offset_left = -360
+		_lucas_interject_btn.offset_right = -196
+		_lucas_interject_btn.offset_top = -64
+		_lucas_interject_btn.offset_bottom = -16
+		_lucas_interject_btn.pressed.connect(func(): _perform_lucas_play_interject(_local_player()))
 	_debug_label.text = "初始化中..."
 	_countdown_label.text = ""
 	_log_label.text = ""
@@ -1159,6 +1175,9 @@ func start_game():
 		var is_tim = p.general_name == "蒂姆·斯哈"
 		p.tim_breath_enabled = is_tim
 		p.tim_penalty_enabled = is_tim
+		var is_lucas = p.general_name == "卢卡斯·托克"
+		p.lucas_interject_enabled = is_lucas
+		p.lucas_buqu_enabled = is_lucas
 		p.max_hp = GeneralData.get_max_hp(p.general_name, player_count)
 		# Classic >=5 baseline: identity bonus is separate from
 		# the general snapshot, and must be set before Player._ready initializes HP.
@@ -1386,6 +1405,10 @@ func _do_start_pending(pid: int, generation: int):
 	if not current.call(): return
 	_expire_philipp_seals(p, true)
 	_sync_all_ui()
+	if _has_lucas_interject_in_game():
+		var start_gap := "回合开始→结束" if turn_manager.skip_full_turn else "回合开始→判定"
+		if await _offer_lucas_phase_gap(start_gap, current) == CHOICE_INVALID or not current.call():
+			return
 	# advance_phase可同步走到下一角色START；先释放本轮入口，不能锁住合法轮转。
 	if _start_phase_owner == generation: _start_phase_owner = -1
 	turn_manager.advance_phase()
@@ -1408,12 +1431,21 @@ func _do_judge(pid: int):
 	# 已终局的迟到阶段入口不能消费跳过标记或继续推进阶段。
 	if _game_over: return
 	var p = _phase_actor(pid)
+	var revision = turn_manager.get_context_revision()
+	var generation = _dying_lifecycle_generation
+	var finish_judge = func():
+		var valid = func(): return not _game_over and generation == _dying_lifecycle_generation \
+			and revision == turn_manager.get_context_revision() and turn_manager.current_phase == TurnManager.Phase.JUDGE
+		if not valid.call(): return
+		if _has_lucas_interject_in_game():
+			if await _offer_lucas_phase_gap("判定→摸牌", valid) == CHOICE_INVALID or not valid.call(): return
+		turn_manager.advance_phase()
 	# 【神速】（比尔·盖伊）选项1：跳过判定阶段（判定区延时锦囊保留，下回合再判）
 	if turn_manager.skip_judge_phase:
 		turn_manager.skip_judge_phase = false
 		_public_result("%s 发动【神速】：跳过判定阶段（判定区 %d 张牌保留）" % [p.player_name, p.judgment_cards.size()])
 		_sync_all_ui()
-		turn_manager.advance_phase()
+		await finish_judge.call()
 		return
 	# 【烂忠厚】（麦克斯·欧尼斯特）授予的判定阶段：跳过自己的判定，目标角色立刻进行判定阶段
 	# （其乐不思蜀/兵粮寸断失效，闪电/火烧连营正常生效）
@@ -1426,23 +1458,23 @@ func _do_judge(pid: int):
 			if not await _run_judgment(target, true):
 				return
 		_sync_all_ui()
-		turn_manager.advance_phase()
+		await finish_judge.call()
 		return
 	# 【下跪】：下跪状态不会成为任何效果的目标 → 判定牌不结算（保留，解除后下回合再判定）
 	if _is_kneeling(p):
 		_update_debug("%s 处于【下跪】状态，跳过判定（判定区 %d 张牌保留）" % [p.player_name, p.judgment_cards.size()])
 		_sync_all_ui()
-		turn_manager.advance_phase()
+		await finish_judge.call()
 		return
 	if p.judgment_cards.is_empty():
 		_sync_all_ui()
-		turn_manager.advance_phase()
+		await finish_judge.call()
 		return
 
 	if not await _run_judgment(p, false):
 		return
 	_sync_all_ui()
-	turn_manager.advance_phase()
+	await finish_judge.call()
 
 # 判定结算循环（抽取公用）：结算角色 p 判定区的全部延时锦囊（后放置的先判定）
 # granted=true = 【烂忠厚】授予的判定阶段：乐不思蜀/兵粮寸断失效（不触发效果）；闪电/火烧连营正常生效
@@ -1601,6 +1633,9 @@ func _run_judgment_cards(p: Player, granted: bool, deferred: Array[CardBase] = [
 func _do_draw(pid: int):
 	var p = _phase_actor(pid)
 	var revision = turn_manager.get_context_revision()
+	var generation = _dying_lifecycle_generation
+	var draw_valid = func(): return not _game_over and generation == _dying_lifecycle_generation \
+		and revision == turn_manager.get_context_revision() and turn_manager.current_phase == TurnManager.Phase.DRAW
 	# 【烂忠厚】（麦克斯·欧尼斯特）授予的摸牌阶段：跳过自己的摸牌，目标角色立刻获得一个摸牌阶段
 	if turn_manager.granted_draw_target_idx >= 0 or turn_manager.granted_draw_completed:
 		var target = players[turn_manager.granted_draw_target_idx] if turn_manager.granted_draw_target_idx >= 0 else null
@@ -1609,15 +1644,21 @@ func _do_draw(pid: int):
 		turn_manager.granted_draw_completed = false
 		if not completed and target != null and target.is_alive():
 			if not await _draw_phase_cards(target, false): return
-		if revision != turn_manager.get_context_revision() or _game_over: return
+		if not draw_valid.call(): return
 		_sync_all_ui()
+		if _has_lucas_interject_in_game():
+			var draw_gap := "摸牌→弃牌" if (turn_manager.skip_play_phase and turn_manager.granted_play_target_idx < 0) else "摸牌→出牌"
+			if await _offer_lucas_phase_gap(draw_gap, draw_valid) == CHOICE_INVALID or not draw_valid.call(): return
 		turn_manager.advance_phase()
 		return
 	if not await _draw_phase_cards(p): return
-	if revision != turn_manager.get_context_revision() or _game_over: return
+	if not draw_valid.call(): return
 	if _fire_dragon_skill_suppressed(turn_manager.current_unit_id):
 		turn_manager.skip_play_phase = true
 	_sync_all_ui()
+	if _has_lucas_interject_in_game():
+		var draw_gap := "摸牌→弃牌" if (turn_manager.skip_play_phase and turn_manager.granted_play_target_idx < 0) else "摸牌→出牌"
+		if await _offer_lucas_phase_gap(draw_gap, draw_valid) == CHOICE_INVALID or not draw_valid.call(): return
 	turn_manager.advance_phase()
 
 # 获赠摸牌同样执行目标自己的锁定技/已有减益，但不消费源角色的兵粮状态。
@@ -2576,8 +2617,10 @@ func _run_ai_play(actor: Player):
 	# 让阶段调用栈返回；连续AI回合不会同步递归推进。
 	await get_tree().process_frame
 	var offered_benny_orders: Array = []
+	var offered_lucas_interjects: Array = []
 	if not lan_enabled:
 		await _offer_solo_benny_play_orders(offered_benny_orders, valid)
+		await _offer_solo_lucas_play_interjects(offered_lucas_interjects, valid)
 	# Strategy only: heal self before cards when injured; normal skill eligibility
 	# and the same presentation delay are rechecked after every wait.
 	while valid.call() and _can_play_egg(actor) and actor.hp < actor.max_hp:
@@ -2608,6 +2651,7 @@ func _run_ai_play(actor: Player):
 				else _get_strike_targets(actor).has(target)
 		if not lan_enabled:
 			await _offer_solo_benny_play_orders(offered_benny_orders, valid)
+			await _offer_solo_lucas_play_interjects(offered_lucas_interjects, valid)
 		return await ai_pacer.before_action(self, valid, eligible)
 	var result = await ai_driver.run(func(): return _ai_observation(actor),
 		_ai_play_candidates, _execute_ai_action, valid, before_execute)
@@ -2627,6 +2671,9 @@ func _run_ai_play(actor: Player):
 		return
 	if result.reason != "stale" and valid.call():
 		_update_debug("%s 结束出牌阶段" % actor.player_name)
+		if _has_lucas_interject_in_game():
+			var play_gap := "出牌→结束" if turn_manager.skip_play_discard_phase else "出牌→弃牌"
+			if await _offer_lucas_phase_gap(play_gap, valid) == CHOICE_INVALID or not valid.call(): return
 		turn_manager.advance_phase()
 
 func _ai_same_controller(source: Player, target: Player) -> bool:
@@ -2690,6 +2737,9 @@ func _do_discard(pid: int):
 	if not current.call():
 		return
 	_refresh_status_line()
+	if _has_lucas_interject_in_game():
+		if await _offer_lucas_phase_gap("弃牌→结束", current) == CHOICE_INVALID or not current.call():
+			return
 	turn_manager.advance_phase()
 
 func _do_end(pid: int):
@@ -2741,28 +2791,46 @@ func _do_end(pid: int):
 			if await _resolve_dying(ending_body, null, "christine_yourong_penalty") == CHOICE_INVALID or not valid.call():
 				frame.state = "invalid"
 				return
-	var has_borrowed_yourong := false
-	if not turn_manager.skip_full_turn:
-		for bp in players:
-			if is_instance_valid(bp) and bp.tim_borrowed_yourong_turn == turn:
-				has_borrowed_yourong = true
-				break
-	if has_borrowed_yourong:
-		for borrowed_body in _character_order_from(ending_body):
-			if not is_instance_valid(borrowed_body) or not borrowed_body.is_alive(): continue
-			if borrowed_body.tim_borrowed_yourong_turn == turn:
-				borrowed_body.tim_borrowed_yourong_turn = -1
-				if borrowed_body.christine_ei_used_turn != turn:
-					borrowed_body.lose_hp(1)
-					_public_result("%s 借来的【有容】结算：本回合未使用【èi】，失去1点体力" % borrowed_body.player_name)
-					_sync_all_ui()
-					if borrowed_body.hp <= 0:
-						if await _resolve_dying(borrowed_body, null, "tim_borrowed_yourong_penalty") == CHOICE_INVALID or not valid.call():
-							frame.state = "invalid"
-							return
-	if await _settle_tuanfei_end(valid) == CHOICE_INVALID or not valid.call():
-		frame.state = "invalid"
-		return
+	for p in players:
+		if _tuanfei_enabled(p): _ensure_tuanfei_round_connection()
+	# I05p-Q4A 例子1：回合角色自身状态结算完后，按顺时针座次顺序结算【有容】惩罚、【团费】与【不屈】。
+	for body in _character_order_from(ending_body):
+		if not valid.call():
+			frame.state = "invalid"
+			return
+		if not is_instance_valid(body) or not body.is_alive(): continue
+		if not turn_manager.skip_full_turn and body.tim_borrowed_yourong_turn == turn:
+			body.tim_borrowed_yourong_turn = -1
+			if body.christine_ei_used_turn != turn:
+				body.lose_hp(1)
+				_public_result("%s 借来的【有容】结算：本回合未使用【èi】，失去1点体力" % body.player_name)
+				_sync_all_ui()
+				if body.hp <= 0:
+					if await _resolve_dying(body, null, "tim_borrowed_yourong_penalty") == CHOICE_INVALID or not valid.call():
+						frame.state = "invalid"
+						return
+		if not is_instance_valid(body) or not body.is_alive(): continue
+		if _tuanfei_enabled(body) and body.tuanfei_extra_draws >= 3:
+			if await _settle_tuanfei_for_body(body, valid) == CHOICE_INVALID or not valid.call():
+				frame.state = "invalid"
+				return
+		if not is_instance_valid(body) or not body.is_alive(): continue
+		if body.has_lucas_buqu() and body.buqu_records.has(turn):
+			if await _settle_lucas_buqu(body, turn, true, false, valid) == CHOICE_INVALID or not valid.call():
+				frame.state = "invalid"
+				return
+	for _pass in 8:
+		var extra_buqu := false
+		for body in _character_order_from(ending_body):
+			if not valid.call():
+				frame.state = "invalid"
+				return
+			if is_instance_valid(body) and body.is_alive() and body.has_lucas_buqu() and body.buqu_records.has(turn):
+				extra_buqu = true
+				if await _settle_lucas_buqu(body, turn, true, false, valid) == CHOICE_INVALID or not valid.call():
+					frame.state = "invalid"
+					return
+		if not extra_buqu: break
 	frame.state = "finished"
 	SallySmokingState.end_turn(ending_body,turn,turn_manager.skip_full_turn)
 	turn_manager.advance_phase()
@@ -2802,25 +2870,30 @@ func _record_tuanfei_draw(drawer: Player, count: int, context: ExtraDrawBatch.Co
 
 # The END parent owns serialization/phase authorization; this primitive never
 # advances phases. Q11/Q12 now define skips and the round remainder boundary.
+func _settle_tuanfei_for_body(observer: Player, allowed: Callable) -> int:
+	if not allowed.call(): return CHOICE_INVALID
+	if _tuanfei_enabled(observer): _ensure_tuanfei_round_connection()
+	if not _tuanfei_enabled(observer) or not observer.is_alive() or observer.tuanfei_extra_draws < 3: return 0
+	var reward = floori(observer.tuanfei_extra_draws / 3.0)
+	observer.tuanfei_extra_draws %= 3
+	# Q2/Q10: retain remainder, commit one reward batch before awaiting
+	# its real Corruption reaction. Reentry must never award it twice.
+	var batch = _draw_blank_cards(observer, reward)
+	_history_event("skill", "%s 的【团费】：摸%d张牌，累计余数%d" % [observer.player_name, reward, observer.tuanfei_extra_draws], observer)
+	var lose_tf = func(t: Player) -> int:
+		var tb = _draw_blank_cards(t, reward)
+		_public_result("%s 因【呼吸】失败触发【团费】，摸%d张牌" % [t.player_name, reward])
+		if await _resolve_corruption_batch(tb) == CHOICE_INVALID: return CHOICE_INVALID
+		return 1
+	if await _check_tim_breath(observer, "团费", [], lose_tf) == CHOICE_INVALID or not allowed.call(): return CHOICE_INVALID
+	if await _resolve_corruption_batch(batch) == CHOICE_INVALID or not allowed.call(): return CHOICE_INVALID
+	_sync_all_ui()
+	return 0
+
 func _settle_tuanfei_end(allowed: Callable) -> int:
 	for observer in players:
-		if not allowed.call(): return CHOICE_INVALID
-		if _tuanfei_enabled(observer): _ensure_tuanfei_round_connection()
-		if not _tuanfei_enabled(observer) or not observer.is_alive() or observer.tuanfei_extra_draws < 3: continue
-		var reward = floori(observer.tuanfei_extra_draws / 3.0)
-		observer.tuanfei_extra_draws %= 3
-		# Q2/Q10: retain remainder, commit one reward batch before awaiting
-		# its real Corruption reaction. Reentry must never award it twice.
-		var batch = _draw_blank_cards(observer, reward)
-		_history_event("skill", "%s 的【团费】：摸%d张牌，累计余数%d" % [observer.player_name, reward, observer.tuanfei_extra_draws], observer)
-		var lose_tf = func(t: Player) -> int:
-			var tb = _draw_blank_cards(t, reward)
-			_public_result("%s 因【呼吸】失败触发【团费】，摸%d张牌" % [t.player_name, reward])
-			if await _resolve_corruption_batch(tb) == CHOICE_INVALID: return CHOICE_INVALID
-			return 1
-		if await _check_tim_breath(observer, "团费", [], lose_tf) == CHOICE_INVALID or not allowed.call(): return CHOICE_INVALID
-		if await _resolve_corruption_batch(batch) == CHOICE_INVALID or not allowed.call(): return CHOICE_INVALID
-		_sync_all_ui()
+		var res = await _settle_tuanfei_for_body(observer, allowed)
+		if res == CHOICE_INVALID: return CHOICE_INVALID
 	return 0
 
 func _on_turn_ended(pid: int):
@@ -2829,6 +2902,8 @@ func _on_turn_ended(pid: int):
 		return
 	for p in players:
 		p.nathaniel_auto_wine_bonus = 0
+		if is_instance_valid(p) and p.effective_weapon() != CardData.CardSubType.RAGING_AXE:
+			p.consume_wine_bonus()
 	if not turn_manager._extra_frames.is_empty():
 		if await _maybe_timeweave_after_extra(pid):
 			return
@@ -7545,7 +7620,8 @@ func _resolve_chain_propagation(source: Player, damaged: Player, amount: int, el
 	# 先解除本次连环，反伤等嵌套伤害不会重入同一传导。
 	damaged.chained = false
 	for other in linked:
-		other.chained = false
+		if not _lucas_buqu_active(other):
+			other.chained = false
 	for other in linked:
 		if _game_over:
 			break
@@ -8630,6 +8706,10 @@ func _on_chain_trigger(chain: EffectChain, event_name: String, subject: Player, 
 		record.target_modifiers_applied = true
 		if subject == null or subject.is_dead():
 			return true
+		if not record.is_buqu_settlement and _lucas_buqu_active(subject):
+			_record_lucas_buqu(chain, subject, int(data["value"]))
+			data["value"] = 0
+			return true
 		if subject.has_sally_lieqi() and not subject.sally_first_taken:
 			data["value"] += 1
 		if _is_mountain_body(subject):
@@ -9014,6 +9094,754 @@ func _deal_damage_result(source: Player, target: Player, amount: int, element: E
 	var revealed = await _maybe_ask_reveal()
 	result.invalidated = revealed == CHOICE_INVALID or _game_over or not turn_manager.same_effect_context(revision) or generation != _dying_lifecycle_generation
 	return result
+
+func _lucas_buqu_active(p: Player) -> bool:
+	return is_instance_valid(p) and players.has(p) and not p.is_dead() \
+		and p.has_lucas_buqu() and not _is_kneeling(p) and not p.philipp_sealed
+
+func _record_lucas_buqu(chain: EffectChain, target: Player, raw_amount: int) -> void:
+	var amount := maxi(0, raw_amount)
+	if amount <= 0:
+		return
+	var record: DamageRecord = chain.damage
+	record.refresh_source()
+	var effective_source: Player = record.source
+	var revenge_amount := record.amount_with_jack_revenge(amount)
+	if revenge_amount > amount and is_instance_valid(effective_source):
+		effective_source.jack_revenge_source_id = 0
+		effective_source.jack_prestige += 1
+		record.events.append("jack_revenge")
+		amount = revenge_amount
+	if is_instance_valid(effective_source) and not record.is_chain and not record.is_transferred \
+			and effective_source.has_sally_lieqi() and not effective_source.sally_first_dealt.has(target.get_instance_id()):
+		effective_source.note_sally_damage_to(target)
+	var turn := turn_manager.turn_id
+	var entry: Dictionary = target.buqu_records.get(turn, {"amount": 0, "source": null, "element": EffectChain.DamageType.PHYSICAL})
+	entry["amount"] = int(entry.get("amount", 0)) + amount
+	entry["source"] = effective_source
+	entry["element"] = chain.damage_element
+	target.buqu_records[turn] = entry
+	record.deferred_to_buqu = true
+	var src_name = effective_source.player_name if is_instance_valid(effective_source) else "无来源"
+	_public_result("%s 触发【不屈】：记入 %d 点伤害（当前回合累计 %d，来源：%s）" % [target.player_name, amount, int(entry["amount"]), src_name])
+	_sync_all_ui()
+
+func _deal_buqu_damage_result(source: Player, target: Player, amount: int, element: EffectChain.DamageType) -> Dictionary:
+	if _game_over or target == null or target.is_dead() or amount <= 0:
+		return {"target": target, "invalidated": false}
+	var chain = _new_damage_chain(source, target, null, amount, element)
+	chain.damage.is_buqu_settlement = true
+	chain.damage.from_strike = false
+	chain.damage.source_modifiers_applied = true
+	var revision = turn_manager.get_context_revision()
+	var generation = _dying_lifecycle_generation
+	chain.skip_targeting = true
+	chain.skip_response = true
+	await chain.start()
+	await _finish_damage_chain(chain)
+	var result = {"target": chain.damage.final_damage().target, "invalidated": chain.continuation_invalid}
+	if chain.continuation_invalid or not turn_manager.same_effect_context(revision) or generation != _dying_lifecycle_generation:
+		result.invalidated = true
+		return result
+	if chain.damage.final_damage().dealt_damage():
+		if _game_over: return result
+		if await _try_calamity_transfer(chain.source_player) == CHOICE_INVALID:
+			result.invalidated = true
+			return result
+	var revealed = await _maybe_ask_reveal()
+	result.invalidated = revealed == CHOICE_INVALID or _game_over or not turn_manager.same_effect_context(revision) or generation != _dying_lifecycle_generation
+	return result
+
+func _settle_lucas_buqu(lucas: Player, settle_turn: int, ask_breath: bool, force_source_free: bool, allowed: Callable = Callable()) -> int:
+	if _game_over or not is_instance_valid(lucas) or lucas.is_dead() or not lucas.buqu_records.has(settle_turn):
+		return 0
+	if ask_breath:
+		var breath := await _check_tim_breath(lucas, "不屈")
+		if breath == CHOICE_INVALID or _game_over or (allowed.is_valid() and not allowed.call()):
+			return CHOICE_INVALID
+		if not is_instance_valid(lucas) or lucas.is_dead() or not lucas.buqu_records.has(settle_turn):
+			return 0
+	var entry: Dictionary = lucas.buqu_records[settle_turn]
+	lucas.buqu_records.erase(settle_turn)
+	var amount := int(entry.get("amount", 0))
+	if amount <= 0:
+		return 0
+	var src: Player = null if force_source_free else entry.get("source", null)
+	if src != null and (not is_instance_valid(src) or src.is_dead() or src.unit_disappeared):
+		src = null
+	var element_idx := int(entry.get("element", EffectChain.DamageType.PHYSICAL))
+	var element: EffectChain.DamageType = EffectChain.DamageType.FIRE if element_idx == EffectChain.DamageType.FIRE else (EffectChain.DamageType.THUNDER if element_idx == EffectChain.DamageType.THUNDER else EffectChain.DamageType.PHYSICAL)
+	var src_name = src.player_name if is_instance_valid(src) else "无来源"
+	_public_result("%s 结算【不屈】：统一受到 %d 点伤害（来源：%s）" % [lucas.player_name, amount, src_name])
+	var dmg = await _deal_buqu_damage_result(src, lucas, amount, element)
+	if dmg.get("invalidated", false) or (allowed.is_valid() and not allowed.call()):
+		return CHOICE_INVALID
+	return 1
+
+func _on_lucas_sealed(target: Player) -> int:
+	if not is_instance_valid(target) or target.is_dead() or target.buqu_records.is_empty():
+		return 0
+	var turns := target.buqu_records.keys()
+	turns.sort()
+	var generation := _dying_lifecycle_generation
+	var sealed_valid := func(): return not _game_over and generation == _dying_lifecycle_generation
+	for tid in turns:
+		if _game_over or generation != _dying_lifecycle_generation:
+			return CHOICE_INVALID
+		if not is_instance_valid(target) or target.is_dead():
+			break
+		if target.buqu_records.has(tid):
+			if await _settle_lucas_buqu(target, int(tid), false, false, sealed_valid) == CHOICE_INVALID:
+				return CHOICE_INVALID
+	return 0
+
+func _has_lucas_interject_in_game() -> bool:
+	if _game_over or turn_manager == null:
+		return false
+	for p in players:
+		if is_instance_valid(p) and p.is_alive() and p.has_lucas_interject() and _skill_active_for_turn(p, "等一下听我说"):
+			return true
+	return false
+
+func _lucas_can_interject_now(p: Player) -> bool:
+	return not _game_over and is_instance_valid(p) and players.has(p) and p.is_alive() \
+		and p.has_lucas_interject() and _skill_active_for_turn(p, "等一下听我说") \
+		and not _is_kneeling(p) and not p.philipp_sealed and p.hand_size() > 0
+
+func _lucas_trick_quota_available(p: Player, sub: int, actor_key: Variant) -> bool:
+	if actor_key == null or p.blocks_delayed_trick(sub):
+		return false
+	match sub:
+		CardData.CardSubType.DUEL:
+			return turn_manager.can_use("duel", 3 if p.has_general_skill("杰基·斯特朗") else 2, actor_key)
+		CardData.CardSubType.SNATCH, CardData.CardSubType.DISMANTLE:
+			return turn_manager.can_use("steal", -1, actor_key)
+		CardData.CardSubType.BARBARIAN_INVASION, CardData.CardSubType.VOLLEY_OF_ARROWS:
+			return _can_use_attack_aoe(p, actor_key)
+		CardData.CardSubType.PEACH_GARDEN:
+			return turn_manager.can_use("peach_garden", -1, actor_key)
+		CardData.CardSubType.HARVEST:
+			return turn_manager.can_use("harvest", -1, actor_key)
+		CardData.CardSubType.DISARM:
+			return turn_manager.can_use("disarm", -1, actor_key)
+		CardData.CardSubType.BORROWED_SWORD:
+			return turn_manager.can_use("borrowed_sword", -1, actor_key)
+		CardData.CardSubType.INDULGENCE:
+			return turn_manager.can_use("indulgence", -1, actor_key)
+		CardData.CardSubType.SUPPLY_SHORTAGE:
+			return turn_manager.can_use("supply_shortage", -1, actor_key)
+		CardData.CardSubType.LIGHTNING:
+			return not _has_delayed_card(p, sub)
+	return sub in TARGET_TRICKS
+
+func _lucas_can_declare_sub(p: Player, sub: int) -> bool:
+	if not _lucas_can_interject_now(p):
+		return false
+	if sub in [CardData.CardSubType.DODGE, CardData.CardSubType.NULLIFICATION,
+			CardData.CardSubType.SACRIFICE, CardData.CardSubType.HIDDEN_EQUIPMENT]:
+		return false
+	if not HandPayment.has_card(p, sub):
+		return false
+	var actor_key = ActorIdentity.key_for(players, unit_registry, p)
+	if actor_key == null:
+		return false
+	if sub == CardData.CardSubType.PEACH:
+		return p.hp < p.max_hp
+	if sub == CardData.CardSubType.WINE:
+		return p.effective_weapon() == CardData.CardSubType.RAGING_AXE or turn_manager._get_turn_count("wine", actor_key) < 1
+	if sub in [CardData.CardSubType.STRIKE, CardData.CardSubType.FIRE_STRIKE, CardData.CardSubType.THUNDER_STRIKE]:
+		return turn_manager.has_ordinary_strike_available(p.strike_limit(), actor_key) and not _get_strike_targets(p).is_empty()
+	if sub in TARGET_TRICKS:
+		return _lucas_trick_quota_available(p, sub, actor_key) and not get_trick_targets(p, sub).is_empty()
+	if sub in GLOBAL_TRICKS or sub == CardData.CardSubType.LIGHTNING:
+		return _lucas_trick_quota_available(p, sub, actor_key)
+	if CardSelector.EQUIP_WEAPON.has(sub):
+		return _can_play_equipment_instance(p, sub, false) and p.equipment.get("weapon", -1) != sub
+	if CardSelector.EQUIP_ARMOR.has(sub):
+		return _can_play_equipment_instance(p, sub, false) and p.equipment.get("armor", -1) != sub
+	if sub in [CardData.CardSubType.MOUNT_PLUS, CardData.CardSubType.MOUNT_MINUS,
+			CardData.CardSubType.MULE_PLUS, CardData.CardSubType.MULE_MINUS]:
+		return true
+	return false
+
+const _LUCAS_PLAY_SUB_ORDER = [
+	CardData.CardSubType.PEACH,
+	CardData.CardSubType.WINE,
+	CardData.CardSubType.STRIKE,
+	CardData.CardSubType.FIRE_STRIKE,
+	CardData.CardSubType.THUNDER_STRIKE,
+	CardData.CardSubType.SNATCH,
+	CardData.CardSubType.DISMANTLE,
+	CardData.CardSubType.DUEL,
+	CardData.CardSubType.BORROWED_SWORD,
+	CardData.CardSubType.IRON_CHAIN,
+	CardData.CardSubType.BARBARIAN_INVASION,
+	CardData.CardSubType.VOLLEY_OF_ARROWS,
+	CardData.CardSubType.PEACH_GARDEN,
+	CardData.CardSubType.HARVEST,
+	CardData.CardSubType.DISARM,
+	CardData.CardSubType.INDULGENCE,
+	CardData.CardSubType.SUPPLY_SHORTAGE,
+	CardData.CardSubType.BURNING_CAMP,
+	CardData.CardSubType.LIGHTNING,
+]
+
+func _lucas_interject_candidates(p: Player) -> Array:
+	var result: Array = []
+	if not _lucas_can_interject_now(p):
+		return result
+	var checked: Dictionary = {}
+	var ordered: Array[int] = []
+	for sub in _LUCAS_PLAY_SUB_ORDER:
+		checked[sub] = true
+		ordered.append(sub)
+	for sub in CardSelector.EQUIP_WEAPON + CardSelector.EQUIP_ARMOR + [
+		CardData.CardSubType.MOUNT_PLUS, CardData.CardSubType.MOUNT_MINUS,
+		CardData.CardSubType.MULE_PLUS, CardData.CardSubType.MULE_MINUS,
+	]:
+		if not checked.has(sub):
+			checked[sub] = true
+			ordered.append(sub)
+	for sub in ordered:
+		if not _lucas_can_declare_sub(p, sub):
+			continue
+		var target_seats: Array = []
+		if sub in [CardData.CardSubType.STRIKE, CardData.CardSubType.FIRE_STRIKE, CardData.CardSubType.THUNDER_STRIKE]:
+			for t in _get_strike_targets(p):
+				if players.has(t): target_seats.append(t.seat_index)
+		elif sub in TARGET_TRICKS:
+			for t in get_trick_targets(p, sub):
+				if players.has(t): target_seats.append(t.seat_index)
+		result.append({"sub": sub, "targets": target_seats})
+	return result
+
+func _can_open_lucas_play_interject(lucas: Player, solo_ai_turn: bool = false) -> bool:
+	if turn_manager == null or turn_manager.current_phase != TurnManager.Phase.PLAY:
+		return false
+	if not _lucas_can_interject_now(lucas) or _play_actor() == lucas:
+		return false
+	if not _choice_prompt_stack.is_empty() or _cancel_target_btn.visible or _active_play_selector() != null:
+		return false
+	if solo_ai_turn:
+		if lan_enabled or _play_skill_execution_busy() or _detail_popup_root.visible:
+			return false
+	else:
+		if not _end_play_btn.visible or not _can_pause_idle_play_for_gang():
+			return false
+	return not _lucas_interject_candidates(lucas).is_empty()
+
+func _offer_solo_lucas_play_interjects(previous: Array, valid: Callable) -> void:
+	if _game_over or turn_manager == null or turn_manager.current_phase != TurnManager.Phase.PLAY:
+		return
+	var current_actor := _play_actor()
+	if not is_instance_valid(current_actor):
+		return
+	for body in _character_order_from(current_actor):
+		if not valid.call():
+			return
+		if body == current_actor or not _lucas_can_interject_now(body):
+			continue
+		while valid.call() and _can_open_lucas_play_interject(body, true):
+			var candidates := _lucas_interject_candidates(body)
+			if candidates.is_empty():
+				break
+			var sig := [body.seat_index, turn_manager.turn_id, turn_manager.get_context_revision(), candidates]
+			if previous.has(sig):
+				break
+			previous.append(sig)
+			var played := await _perform_lucas_play_interject(body, true)
+			if not played:
+				break
+			previous.clear()
+
+func _perform_lucas_play_interject(lucas: Player, solo_ai_turn: bool = false) -> bool:
+	if not _can_open_lucas_play_interject(lucas, solo_ai_turn):
+		return false
+	var original_actor := _play_actor()
+	var remaining := _step_remaining
+	var revision := turn_manager.get_context_revision()
+	var generation := _dying_lifecycle_generation
+	var same_play := func():
+		return not _game_over and generation == _dying_lifecycle_generation \
+			and turn_manager.same_effect_context(revision) and turn_manager.current_phase == TurnManager.Phase.PLAY \
+			and original_actor == _play_actor()
+	if not solo_ai_turn:
+		_play_btn.hide()
+		_end_play_btn.hide()
+		_halt_countdown()
+	var acted := false
+	while same_play.call() and _lucas_can_interject_now(lucas) and not _lucas_interject_candidates(lucas).is_empty():
+		var outcome := await _perform_lucas_interject_card(lucas, "出牌阶段空闲", same_play)
+		if outcome == CHOICE_INVALID or not same_play.call():
+			return acted
+		if outcome == 0:
+			break
+		acted = true
+		if not solo_ai_turn:
+			break
+	if not same_play.call():
+		return acted
+	if not original_actor.is_alive():
+		end_play_phase()
+		return acted
+	if not solo_ai_turn:
+		_restore_play_skill_buttons()
+		_start_play_countdown(remaining)
+	_sync_all_ui()
+	return acted
+
+func _offer_lucas_phase_gap(gap_label: String, allowed: Callable) -> int:
+	if _game_over or turn_manager == null or not _has_lucas_interject_in_game() or _lucas_phase_gap_pending:
+		return 0
+	var actor := _phase_actor(turn_manager.current_player_idx)
+	if not is_instance_valid(actor):
+		return 0
+	_lucas_phase_gap_pending = true
+	var order := _character_order_from(actor)
+	for body in order:
+		if not allowed.call():
+			_lucas_phase_gap_pending = false
+			return CHOICE_INVALID
+		if not _lucas_can_interject_now(body):
+			continue
+		while allowed.call() and _lucas_can_interject_now(body) and not _lucas_interject_candidates(body).is_empty():
+			var outcome := await _perform_lucas_interject_card(body, gap_label, allowed)
+			if outcome == CHOICE_INVALID or not allowed.call():
+				_lucas_phase_gap_pending = false
+				return CHOICE_INVALID
+			if outcome == 0:
+				break
+	_lucas_phase_gap_pending = false
+	_sync_all_ui()
+	return 0
+
+func _lucas_resolve_target_from_spec(legal: Array[Player], spec: Variant) -> Player:
+	if spec is Player and legal.has(spec):
+		return spec
+	if typeof(spec) == TYPE_INT:
+		var seat := int(spec)
+		for t in legal:
+			if t.seat_index == seat:
+				return t
+	return null
+
+func _perform_lucas_interject_card(lucas: Player, gap_label: String, allowed: Callable) -> int:
+	if not _lucas_can_interject_now(lucas) or not allowed.call():
+		return 0
+	var generation := _dying_lifecycle_generation
+	var revision := turn_manager.get_context_revision()
+	var reset := lucas.general_reset_revision
+	var lease := {"owner": lucas}
+	_lucas_interject_pending = lease
+	var outer_valid := func():
+		return not _game_over and generation == _dying_lifecycle_generation \
+			and turn_manager.same_effect_context(revision) and allowed.call()
+	var current := func():
+		return outer_valid.call() and is_same(_lucas_interject_pending, lease) \
+			and _has_character_body(lucas) and lucas.is_alive() \
+			and lucas.general_reset_revision == reset and _lucas_can_interject_now(lucas)
+	var finish := func(code: int) -> int:
+		if is_same(_lucas_interject_pending, lease):
+			_lucas_interject_pending = {}
+		_restore_input_owner()
+		if code == CHOICE_INVALID and outer_valid.call():
+			return 0
+		return code
+
+	var candidates := _lucas_interject_candidates(lucas)
+	if candidates.is_empty():
+		return finish.call(0)
+
+	var chosen_spec: Dictionary = {}
+	if _lucas_interject_override.is_valid():
+		var reply = await _lucas_interject_override.call(lucas, gap_label, candidates, current)
+		if not current.call():
+			return finish.call(CHOICE_INVALID)
+		if reply == null or (typeof(reply) == TYPE_INT and int(reply) == -1):
+			return finish.call(0)
+		if typeof(reply) == TYPE_INT:
+			if int(reply) == CHOICE_INVALID:
+				return finish.call(CHOICE_INVALID)
+			chosen_spec = {"sub": int(reply)}
+		elif reply is Dictionary:
+			if reply.is_empty() or int(reply.get("sub", -1)) < 0:
+				return finish.call(0)
+			chosen_spec = reply
+	elif not _is_human(lucas):
+		chosen_spec = LucasPolicy.choose_interject_action(_ai_observation(lucas), candidates)
+		if chosen_spec.is_empty():
+			return finish.call(0)
+	else:
+		_set_input_player(lucas)
+		var labels: Array[String] = []
+		for entry in candidates:
+			labels.append("使用【%s】" % CardData.get_type_name(int(entry.sub)))
+		var pick := await _show_choice_popup("【等一下听我说】（%s）是否出牌？" % gap_label, labels, current, true)
+		if pick == CHOICE_INVALID or not current.call():
+			return finish.call(CHOICE_INVALID)
+		if pick < 0 or pick >= candidates.size():
+			return finish.call(0)
+		chosen_spec = {"sub": int(candidates[pick].sub)}
+
+	var chosen_sub_int: int = int(chosen_spec.get("sub", -1))
+	var chosen_sub: CardData.CardSubType = CardData.CardSubType.STRIKE
+	if chosen_sub_int < 0 or not current.call() or not _lucas_can_declare_sub(lucas, chosen_sub_int):
+		return finish.call(0)
+	chosen_sub = chosen_sub_int as CardData.CardSubType
+
+	# Pre-select targets/zone/mount slot cleanly before paying card cost.
+	var selected_targets: Array[Player] = []
+	var selected_zone: String = str(chosen_spec.get("zone", ""))
+	var selected_mount_slot: String = str(chosen_spec.get("mount_slot", ""))
+	if chosen_sub in [CardData.CardSubType.STRIKE, CardData.CardSubType.FIRE_STRIKE, CardData.CardSubType.THUNDER_STRIKE]:
+		var legal_targets := _get_strike_targets(lucas)
+		var spec_list = chosen_spec.get("targets", [])
+		if chosen_spec.has("target"):
+			var t := _lucas_resolve_target_from_spec(legal_targets, chosen_spec.target)
+			if t != null: selected_targets.append(t)
+		elif spec_list is Array and not spec_list.is_empty():
+			for item in spec_list:
+				var t := _lucas_resolve_target_from_spec(legal_targets, item)
+				if t != null and not selected_targets.has(t):
+					selected_targets.append(t)
+					if lucas.effective_weapon() != CardData.CardSubType.FANGTIAN_HALBERD:
+						break
+		elif _is_human(lucas):
+			_set_input_player(lucas)
+			var t_labels = legal_targets.map(func(t): return t.player_name)
+			var tp := await _show_sao_reveal_picker(t_labels, current, "【等一下听我说】选择【%s】目标：" % CardData.get_type_name(chosen_sub))
+			if tp == CHOICE_INVALID or not current.call():
+				return finish.call(CHOICE_INVALID)
+			if tp < 0 or tp >= legal_targets.size():
+				return finish.call(0)
+			selected_targets.append(legal_targets[tp])
+		else:
+			if legal_targets.is_empty():
+				return finish.call(0)
+			selected_targets.append(legal_targets[0])
+		if selected_targets.is_empty():
+			return finish.call(0)
+	elif chosen_sub in TARGET_TRICKS:
+		var legal_targets := get_trick_targets(lucas, chosen_sub)
+		if legal_targets.is_empty():
+			return finish.call(0)
+		if chosen_sub == CardData.CardSubType.IRON_CHAIN:
+			var spec_list = chosen_spec.get("targets", [])
+			if chosen_spec.has("target"):
+				var t := _lucas_resolve_target_from_spec(legal_targets, chosen_spec.target)
+				if t != null: selected_targets.append(t)
+			elif spec_list is Array and not spec_list.is_empty():
+				for item in spec_list:
+					var t := _lucas_resolve_target_from_spec(legal_targets, item)
+					if t != null and not selected_targets.has(t) and selected_targets.size() < 2:
+						selected_targets.append(t)
+			elif _is_human(lucas):
+				_set_input_player(lucas)
+				var first_labels = legal_targets.map(func(t): return t.player_name)
+				var fp := await _show_sao_reveal_picker(first_labels, current, "【等一下听我说】选择【铁索连环】第1个目标：")
+				if fp == CHOICE_INVALID or not current.call():
+					return finish.call(CHOICE_INVALID)
+				if fp < 0 or fp >= legal_targets.size():
+					return finish.call(0)
+				selected_targets.append(legal_targets[fp])
+				var second_candidates: Array[Player] = []
+				for cand in legal_targets:
+					if cand != selected_targets[0]:
+						second_candidates.append(cand)
+				if not second_candidates.is_empty():
+					var second_labels: Array = second_candidates.map(func(t): return t.player_name)
+					second_labels.append("仅选当前1名目标")
+					var sp := await _show_sao_reveal_picker(second_labels, current, "【等一下听我说】选择【铁索连环】第2个目标：")
+					if sp == CHOICE_INVALID or not current.call():
+						return finish.call(CHOICE_INVALID)
+					if sp >= 0 and sp < second_candidates.size():
+						selected_targets.append(second_candidates[sp])
+			else:
+				selected_targets.append(legal_targets[0])
+		else:
+			var spec_list = chosen_spec.get("targets", [])
+			if chosen_spec.has("target"):
+				var t := _lucas_resolve_target_from_spec(legal_targets, chosen_spec.target)
+				if t != null: selected_targets.append(t)
+			elif spec_list is Array and not spec_list.is_empty():
+				var t := _lucas_resolve_target_from_spec(legal_targets, spec_list[0])
+				if t != null: selected_targets.append(t)
+			elif _is_human(lucas):
+				_set_input_player(lucas)
+				var t_labels = legal_targets.map(func(t): return t.player_name)
+				var tp := await _show_sao_reveal_picker(t_labels, current, "【等一下听我说】选择【%s】目标：" % CardData.get_type_name(chosen_sub))
+				if tp == CHOICE_INVALID or not current.call():
+					return finish.call(CHOICE_INVALID)
+				if tp < 0 or tp >= legal_targets.size():
+					return finish.call(0)
+				selected_targets.append(legal_targets[tp])
+			else:
+				selected_targets.append(legal_targets[0])
+		if selected_targets.is_empty():
+			return finish.call(0)
+		if chosen_sub in [CardData.CardSubType.SNATCH, CardData.CardSubType.DISMANTLE] and selected_zone not in ["hand", "equip", "judgment"]:
+			var z_target := selected_targets[0]
+			if _is_human(lucas) and not _lucas_interject_override.is_valid():
+				_set_input_player(lucas)
+				selected_zone = await _show_zone_picker("获取" if chosen_sub == CardData.CardSubType.SNATCH else "弃置", z_target, current)
+				if not current.call():
+					return finish.call(CHOICE_INVALID)
+				if selected_zone == "cancel":
+					return finish.call(0)
+			else:
+				selected_zone = _pick_random_zone(z_target)
+
+	# I05p-Q1 C: 克莉丝汀【èi】在支付任何手牌代价之前判定；生效则不扣牌并禁用本回合剩余时间。
+	var ei_res := await _check_christine_ei(lucas, "等一下听我说")
+	if ei_res == CHOICE_INVALID or (ei_res == 0 and not current.call()):
+		return finish.call(CHOICE_INVALID)
+	if ei_res != 0:
+		return finish.call(0)
+	if not current.call() or not _lucas_can_declare_sub(lucas, chosen_sub):
+		return finish.call(0)
+
+	var actor_key = ActorIdentity.key_for(players, unit_registry, lucas)
+	if actor_key == null:
+		return finish.call(0)
+
+	# Equipment flow
+	if CardSelector.EQUIP_WEAPON.has(chosen_sub) or CardSelector.EQUIP_ARMOR.has(chosen_sub):
+		var eq_slot := "weapon" if CardSelector.EQUIP_WEAPON.has(chosen_sub) else "armor"
+		if not equipment_pool.is_claimed(chosen_sub):
+			if await _try_sao_preempt(lucas, chosen_sub, eq_slot):
+				return finish.call(0 if current.call() else CHOICE_INVALID)
+		if not current.call() or not _can_play_equipment_instance(lucas, chosen_sub, false) or not HandPayment.has_card(lucas, chosen_sub):
+			return finish.call(0)
+		var old_sub: int = lucas.equipment.get(eq_slot, -1)
+		var old_card: CardBase = lucas.get_equipment_card(eq_slot) if old_sub != -1 else null
+		if old_sub == chosen_sub:
+			return finish.call(0)
+		var receipt := _equipment_payment_receipt(lucas, chosen_sub, false)
+		var incoming := HandPayment.take_card(lucas, chosen_sub)
+		if incoming == null:
+			return finish.call(0)
+		_public_result("%s 发动【等一下听我说】（%s）：使用【%s】" % [lucas.player_name, gap_label, CardData.get_type_name(chosen_sub)])
+		var breath := await _check_tim_breath(lucas, "等一下听我说")
+		if breath == CHOICE_INVALID or not outer_valid.call() or not is_instance_valid(lucas) or lucas.is_dead():
+			_restore_equipment_payment(receipt, incoming)
+			return finish.call(CHOICE_INVALID)
+		var prepared := await _prepare_heinrich_equipment(lucas, incoming, eq_slot, old_sub, old_card)
+		if not prepared.proceed:
+			return finish.call(0)
+		var replaced_card: CardBase = lucas.remove_equipment(eq_slot) if old_sub != -1 else null
+		if not lucas.equip_card_to_slot(eq_slot, incoming):
+			if replaced_card != null:
+				if old_sub == CardData.CardSubType.HIDDEN_EQUIPMENT: lucas.equip_hidden_card_to_slot(eq_slot, replaced_card)
+				else: lucas.equip_card_to_slot(eq_slot, replaced_card)
+			_restore_equipment_payment(receipt, incoming)
+			_abandon_card_actions([prepared.action])
+			return finish.call(0)
+		if replaced_card != null:
+			deck.discard(replaced_card)
+		var eq_action: CardActionEvent = prepared.action
+		if eq_action == null: eq_action = _record_card_action(lucas, incoming)
+		_claim_equipment_name(chosen_sub, incoming)
+		if await _await_hand_awakening(lucas) == CHOICE_INVALID:
+			_abandon_card_actions([eq_action])
+			return finish.call(CHOICE_INVALID)
+		_complete_card_actions([eq_action])
+		_sync_all_ui()
+		return finish.call(1)
+
+	if chosen_sub in [CardData.CardSubType.MOUNT_PLUS, CardData.CardSubType.MOUNT_MINUS,
+			CardData.CardSubType.MULE_PLUS, CardData.CardSubType.MULE_MINUS]:
+		var target_slot := lucas.get_free_mount_slot()
+		var replacing := target_slot.is_empty()
+		if replacing:
+			var mount_slots := lucas.get_mount_slots()
+			if selected_mount_slot in mount_slots:
+				target_slot = selected_mount_slot
+			elif _is_human(lucas) and not _lucas_interject_override.is_valid():
+				_set_input_player(lucas)
+				target_slot = await _show_mount_replace_picker(lucas, current)
+				if target_slot == "cancel" or not current.call():
+					return finish.call(0 if current.call() else CHOICE_INVALID)
+			else:
+				target_slot = mount_slots[0]
+		var old_sub: int = lucas.equipment.get(target_slot, -1) if replacing else -1
+		var old_card: CardBase = lucas.get_equipment_card(target_slot) if replacing and old_sub != -1 else null
+		var m_receipt := _equipment_payment_receipt(lucas, chosen_sub, false)
+		var m_card := HandPayment.take_card(lucas, chosen_sub)
+		if m_card == null:
+			return finish.call(0)
+		_public_result("%s 发动【等一下听我说】（%s）：使用【%s】" % [lucas.player_name, gap_label, CardData.get_type_name(chosen_sub)])
+		var breath := await _check_tim_breath(lucas, "等一下听我说")
+		if breath == CHOICE_INVALID or not outer_valid.call() or not is_instance_valid(lucas) or lucas.is_dead():
+			_restore_equipment_payment(m_receipt, m_card)
+			return finish.call(CHOICE_INVALID)
+		var m_prepared := await _prepare_heinrich_equipment(lucas, m_card, target_slot, old_sub, old_card)
+		if not m_prepared.proceed:
+			return finish.call(0)
+		var old_mount: CardBase = lucas.remove_equipment(target_slot) if replacing else null
+		if not lucas.equip_card_to_slot(target_slot, m_card):
+			if old_mount != null:
+				if old_sub == CardData.CardSubType.HIDDEN_EQUIPMENT: lucas.equip_hidden_card_to_slot(target_slot, old_mount)
+				else: lucas.equip_card_to_slot(target_slot, old_mount)
+			_restore_equipment_payment(m_receipt, m_card)
+			_abandon_card_actions([m_prepared.action])
+			return finish.call(0)
+		if old_mount != null:
+			deck.discard(old_mount)
+		var m_action: CardActionEvent = m_prepared.action
+		if m_action == null: m_action = _record_card_action(lucas, m_card)
+		if await _await_hand_awakening(lucas) == CHOICE_INVALID:
+			_abandon_card_actions([m_action])
+			return finish.call(CHOICE_INVALID)
+		_complete_card_actions([m_action])
+		_sync_all_ui()
+		return finish.call(1)
+
+	# Non-equipment flow: pay card, consume per-turn_id quota, run Tim 【呼吸】, then resolve card.
+	var used_card := HandPayment.take_card(lucas, chosen_sub)
+	if used_card == null:
+		return finish.call(0)
+	_public_result("%s 发动【等一下听我说】（%s）：使用【%s】" % [lucas.player_name, gap_label, CardData.get_type_name(chosen_sub)])
+
+	if chosen_sub in [CardData.CardSubType.STRIKE, CardData.CardSubType.FIRE_STRIKE, CardData.CardSubType.THUNDER_STRIKE]:
+		turn_manager.use_strike(actor_key)
+		deck.discard(used_card)
+		var base_damage := 1 + lucas.consume_wine_bonus() + _rage_bonus(lucas)
+		var s_action := _record_card_action(lucas, used_card, CardActionEvent.Kind.USE, true, false, selected_targets)
+		if await _before_philipp_english(s_action, chosen_sub, selected_targets, base_damage) == CHOICE_INVALID \
+				or await _before_heinrich_card_effect(s_action, chosen_sub) == CHOICE_INVALID \
+				or await _record_strike_played(lucas) == CHOICE_INVALID or _game_over \
+				or generation != _dying_lifecycle_generation or not turn_manager.same_effect_context(revision):
+			_abandon_card_actions([s_action])
+			return finish.call(CHOICE_INVALID)
+		if await _check_tim_breath(lucas, "等一下听我说") == CHOICE_INVALID or _game_over \
+				or generation != _dying_lifecycle_generation or not turn_manager.same_effect_context(revision):
+			_abandon_card_actions([s_action])
+			return finish.call(CHOICE_INVALID)
+		var element := EffectChain.DamageType.FIRE if chosen_sub == CardData.CardSubType.FIRE_STRIKE else (EffectChain.DamageType.THUNDER if chosen_sub == CardData.CardSubType.THUNDER_STRIKE else EffectChain.DamageType.PHYSICAL)
+		var dealt_any := false
+		for target in selected_targets:
+			if _game_over or generation != _dying_lifecycle_generation or not turn_manager.same_effect_context(revision):
+				_abandon_card_actions([s_action])
+				return finish.call(CHOICE_INVALID)
+			if not is_instance_valid(target) or not _has_damage_target_body(target) or not target.is_alive() or _awake_blocks(target, 1):
+				continue
+			var dealt = await _execute_single_strike(lucas, target, used_card, chosen_sub, element, base_damage, false, selected_targets, true, s_action.philipp_unrespondable)
+			if (dealt is int and dealt == CHOICE_INVALID) or not turn_manager.same_effect_context(revision) or generation != _dying_lifecycle_generation:
+				_abandon_card_actions([s_action])
+				return finish.call(CHOICE_INVALID)
+			if dealt: dealt_any = true
+		if dealt_any and not _game_over:
+			if await _try_calamity_transfer(lucas) == CHOICE_INVALID:
+				_abandon_card_actions([s_action])
+				return finish.call(CHOICE_INVALID)
+		_complete_card_actions([s_action])
+		_sync_all_ui()
+		return finish.call(1)
+
+	if chosen_sub in [CardData.CardSubType.PEACH, CardData.CardSubType.WINE]:
+		if chosen_sub == CardData.CardSubType.WINE:
+			turn_manager.use_card("wine", actor_key)
+		deck.discard(used_card)
+		var b_action := _record_card_action(lucas, used_card, CardActionEvent.Kind.USE, true, false, [lucas])
+		if await _before_heinrich_card_effect(b_action, chosen_sub) == CHOICE_INVALID \
+				or await _await_hand_awakening(lucas) == CHOICE_INVALID \
+				or await _check_tim_breath(lucas, "等一下听我说") == CHOICE_INVALID or _game_over \
+				or generation != _dying_lifecycle_generation or not turn_manager.same_effect_context(revision):
+			_abandon_card_actions([b_action])
+			return finish.call(CHOICE_INVALID)
+		if lucas.is_alive():
+			if chosen_sub == CardData.CardSubType.PEACH:
+				_heal_with_staff(lucas)
+			else:
+				_apply_wine_attack_bonus(lucas)
+		_complete_card_actions([b_action])
+		_sync_all_ui()
+		return finish.call(1)
+
+	if chosen_sub in [CardData.CardSubType.LIGHTNING, CardData.CardSubType.INDULGENCE,
+			CardData.CardSubType.SUPPLY_SHORTAGE, CardData.CardSubType.BURNING_CAMP]:
+		var d_target: Player = lucas if chosen_sub == CardData.CardSubType.LIGHTNING else selected_targets[0]
+		used_card.source_seat = lucas.seat_index
+		used_card.judgment_nullification_count = _sally_response_count(lucas)
+		if chosen_sub == CardData.CardSubType.INDULGENCE:
+			turn_manager.use_card("indulgence", actor_key)
+		elif chosen_sub == CardData.CardSubType.SUPPLY_SHORTAGE:
+			turn_manager.use_card("supply_shortage", actor_key)
+		var d_action := _record_card_action(lucas, used_card, CardActionEvent.Kind.USE, true, false, [d_target])
+		if await _before_philipp_english(d_action, chosen_sub) == CHOICE_INVALID \
+				or await _before_heinrich_card_effect(d_action, chosen_sub) == CHOICE_INVALID \
+				or await _check_tim_breath(lucas, "等一下听我说") == CHOICE_INVALID or _game_over \
+				or generation != _dying_lifecycle_generation or not turn_manager.same_effect_context(revision):
+			deck.discard(used_card)
+			_abandon_card_actions([d_action])
+			return finish.call(CHOICE_INVALID)
+		used_card.judgment_unrespondable = d_action.philipp_unrespondable
+		if not _has_character_body(d_target) or d_target.is_dead() or _has_delayed_card(d_target, chosen_sub):
+			deck.discard(used_card)
+			_complete_card_actions([d_action])
+			_sync_all_ui()
+			return finish.call(1)
+		d_target.judgment_cards.append(used_card)
+		if await _await_hand_awakening(lucas) == CHOICE_INVALID:
+			_abandon_card_actions([d_action])
+			return finish.call(CHOICE_INVALID)
+		_complete_card_actions([d_action])
+		_public_result("%s 对 %s 使用【%s】，已置入其判定区" % [lucas.player_name, d_target.player_name, CardData.get_type_name(chosen_sub)])
+		_sync_all_ui()
+		return finish.call(1)
+
+	# Instant tricks (Single & Global): reuse _maybe_prep_fixed_effect + _resolve_prep_effect with quota_actor = actor_key.
+	deck.discard(used_card)
+	var scope: Array[Player] = _prep_group_scope(lucas, chosen_sub) if chosen_sub in GLOBAL_TRICKS else selected_targets
+	var t_action := _record_card_action(lucas, used_card, CardActionEvent.Kind.USE, true, false, scope)
+	var t_actions: Array[CardActionEvent] = [t_action]
+	if await _await_hand_awakening(lucas) == CHOICE_INVALID \
+			or await _check_tim_breath(lucas, "等一下听我说") == CHOICE_INVALID or _game_over \
+			or generation != _dying_lifecycle_generation or not turn_manager.same_effect_context(revision):
+		_abandon_card_actions(t_actions)
+		return finish.call(CHOICE_INVALID)
+	var trick_valid := func():
+		return not _game_over and generation == _dying_lifecycle_generation \
+			and turn_manager.same_effect_context(revision) and _has_character_body(lucas) \
+			and lucas.is_alive() and not _is_kneeling(lucas)
+	if not trick_valid.call():
+		_abandon_card_actions(t_actions)
+		return finish.call(1)
+	if chosen_sub in GLOBAL_TRICKS:
+		var g_replacements: Array = []
+		var g_roster: Array[Player] = []
+		var g_target := _prep_other_single(lucas)
+		var g_effect := await _maybe_prep_fixed_effect(lucas, g_target, chosen_sub, trick_valid, g_replacements, true, g_roster, actor_key)
+		await _resolve_prep_effect(lucas, [] if g_target == null else [g_target], g_effect, t_actions, g_replacements, trick_valid, revision, "", g_roster, false, actor_key)
+	elif chosen_sub == CardData.CardSubType.IRON_CHAIN:
+		await _resolve_paid_iron_chain(lucas, selected_targets, t_actions)
+	else:
+		var s_target := selected_targets[0]
+		var s_valid := func():
+			return trick_valid.call() and _has_character_body(s_target) and s_target.is_alive() and not _is_kneeling(s_target)
+		if not s_valid.call():
+			_complete_card_actions(t_actions)
+			_sync_all_ui()
+			return finish.call(1)
+		var s_replacements: Array = []
+		var s_roster: Array[Player] = []
+		var s_effect := await _maybe_prep_fixed_effect(lucas, s_target, chosen_sub, s_valid, s_replacements, false, s_roster, actor_key)
+		await _resolve_prep_effect(lucas, [s_target], s_effect, t_actions, s_replacements, s_valid, revision, selected_zone, s_roster, false, actor_key)
+	_sync_all_ui()
+	return finish.call(1)
+
+func _advance_play_phase_with_lucas_gap() -> void:
+	if _game_over or turn_manager == null or turn_manager.current_phase != TurnManager.Phase.PLAY:
+		return
+	var revision := turn_manager.get_context_revision()
+	var generation := _dying_lifecycle_generation
+	var valid := func():
+		return not _game_over and generation == _dying_lifecycle_generation \
+			and revision == turn_manager.get_context_revision() and turn_manager.current_phase == TurnManager.Phase.PLAY
+	var gap_label := "出牌→结束" if turn_manager.skip_play_discard_phase else "出牌→弃牌"
+	if await _offer_lucas_phase_gap(gap_label, valid) == CHOICE_INVALID or not valid.call():
+		return
+	turn_manager.advance_phase()
 
 func _trigger_pofeng(source: Player, amount: int):
 	if source == null or amount <= 0:
@@ -10791,6 +11619,7 @@ func _play_skill_execution_busy(continuing_zhuangbi: int = -1) -> bool:
 	if not _farming_upgrade_pending.is_empty() or not _philipp_han_payment.is_empty() \
 			or not _philipp_lantern_payment.is_empty() or not _tony_skill_pending.is_empty(): return true
 	if not _jim_mountain_skill_pending.is_empty() or not _tim_penalty_pending.is_empty(): return true
+	if not _lucas_interject_pending.is_empty() or _lucas_phase_gap_pending: return true
 	if _egg_heal_pending or _roar_pending or not _summon_dragon_pending.is_empty(): return true
 	if _gay_execution_owner != -1 or _campus_execution_owner != -1 or _lanzhonghou_execution_owner != -1:
 		return true
@@ -11152,13 +11981,22 @@ func _perform_philipp_lantern(owner: Player) -> int:
 			result = CHOICE_INVALID
 		elif owner.is_alive():
 			var legal = _philipp_lantern_targets(owner)
+			var newly_sealed: Array[Player] = []
 			for st in seal_targets:
 				if not legal.has(st): continue
 				_philipp_seals[st] = {"source": owner, "turn": turn}
 				st.philipp_sealed = true
 				_on_tony_sealed(st)
 				_public_result("%s 对 %s 的【九莲宝灯】生效" % [owner.player_name, st.player_name])
+				newly_sealed.append(st)
 				result = 1
+			for st in newly_sealed:
+				if _game_over or generation != _dying_lifecycle_generation:
+					result = CHOICE_INVALID
+					break
+				if await _on_lucas_sealed(st) == CHOICE_INVALID:
+					result = CHOICE_INVALID
+					break
 	if is_same(_philipp_lantern_payment, lease): _philipp_lantern_payment = {}
 	_sync_all_ui()
 	_restore_input_owner()
@@ -17247,6 +18085,19 @@ func _resolve_dying(victim: Player, killer: Player, cause: String, chain: Effect
 		if nested == CHOICE_INVALID or generation != _dying_lifecycle_generation or not turn_manager.same_effect_context(revision):
 			return _invalidate_dying_context(victim, context)
 	_check_win_condition(null, null)
+	var in_current_end := turn_manager != null and (turn_manager.current_phase == TurnManager.Phase.END \
+		or _tuanfei_end_frames.has("%d:%d" % [generation, turn_manager.turn_id]))
+	if victim.is_dead() and not _game_over and turn_manager != null \
+			and victim == _phase_actor(turn_manager.current_player_idx) and not in_current_end:
+		var buqu_turn := turn_manager.turn_id
+		for body in _character_order_from(victim):
+			if _game_over or generation != _dying_lifecycle_generation:
+				break
+			if is_instance_valid(body) and body.has_lucas_buqu() and body.buqu_records.has(buqu_turn):
+				var early_valid := func(): return not _game_over and generation == _dying_lifecycle_generation
+				if await _settle_lucas_buqu(body, buqu_turn, true, true, early_valid) == CHOICE_INVALID:
+					return CHOICE_INVALID
+				_check_win_condition(null, null)
 	if victim.is_dead() and not _game_over and not fracture_actors.is_empty():
 		for st in fracture_actors:
 			if _game_over or generation != _dying_lifecycle_generation:
@@ -17752,6 +18603,10 @@ func reset_game_over_state():
 	_pending_tim_farming_gains.clear()
 	_pending_tim_jiuchi_actors.clear()
 	_tim_peter_ignored_audiences.clear()
+	for lp in players:
+		if is_instance_valid(lp): lp.buqu_records.clear()
+	_lucas_interject_pending = {}
+	_lucas_phase_gap_pending = false
 	_farming_peach_pending = {}
 	_card_loss_pending.clear()
 	_wrestling_resolving.clear()
@@ -18460,7 +19315,10 @@ func end_play_phase():
 		_is_meiyong_targeting = false
 		_yes_ah_active = false  # 【是~啊~】：结束出牌时清理未消费的激活标记
 		_clear_pending_determined_card()
-		turn_manager.advance_phase()
+		if _has_lucas_interject_in_game():
+			_advance_play_phase_with_lucas_gap()
+		else:
+			turn_manager.advance_phase()
 
 # ---- UI 回调 ----
 
@@ -19001,6 +19859,8 @@ func _process(delta: float):
 		_jack_gang_btn.visible = show_gang
 	if is_instance_valid(_benny_order_btn):
 		_benny_order_btn.visible = turn_manager != null and not players.is_empty() and _can_open_benny_strike_order(_local_player())
+	if is_instance_valid(_lucas_interject_btn):
+		_lucas_interject_btn.visible = turn_manager != null and not players.is_empty() and _can_open_lucas_play_interject(_local_player())
 	if turn_manager != null and not players.is_empty(): _sync_unit_board()
 	if is_instance_valid(_egg_heal_btn) and turn_manager != null and not players.is_empty():
 		var p_actor = _play_actor()

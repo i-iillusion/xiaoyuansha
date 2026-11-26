@@ -90,6 +90,27 @@ func has_tim_breath() -> bool:
 func has_tim_penalty() -> bool:
 	return tim_penalty_enabled and has_general_skill("蒂姆·斯哈") and not is_dead() and not unit_disappeared
 
+# I05p private server capabilities for 6.11 卢卡斯·托克; NOT in GENERAL_STATE_FIELDS.
+var lucas_interject_enabled := false
+var lucas_buqu_enabled := false
+# Per-turn 【不屈】 buffer: turn_id -> {"amount": int, "source": Player, "element": int}.
+# Cleared on settlement, Sage restoration, and death reset (not a passive cached copy).
+var buqu_records: Dictionary = {}
+
+func has_lucas_interject() -> bool:
+	return lucas_interject_enabled and has_general_skill("卢卡斯·托克") and not is_dead() and not unit_disappeared
+
+func has_lucas_buqu() -> bool:
+	return lucas_buqu_enabled and has_general_skill("卢卡斯·托克") and not is_dead() and not unit_disappeared
+
+func pending_buqu_amount(current_turn_id: int = -1) -> int:
+	if current_turn_id >= 0:
+		return int(buqu_records.get(current_turn_id, {}).get("amount", 0))
+	var total := 0
+	for rec in buqu_records.values():
+		total += int(rec.get("amount", 0))
+	return total
+
 func equipment_nullified() -> bool:
 	return philipp_sealed or tim_equip_nullified
 
@@ -543,6 +564,7 @@ func mark_dead():
 	life_state = LifeState.DEAD
 
 func reset_death_state():
+	buqu_records.clear()
 	life_state = LifeState.DYING if hp <= 0 else LifeState.ACTIVE
 
 func capture_game_start_state():
@@ -552,6 +574,7 @@ func capture_game_start_state():
 		_game_start_state[field] = get(field)
 
 func restore_game_start_state():
+	buqu_records.clear()
 	heinrich_meme_counter.reset()
 	heinrich_meme_bonus_uses.clear()
 	general_reset_revision += 1

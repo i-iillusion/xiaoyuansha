@@ -223,6 +223,7 @@ func _state_changed(state: Dictionary) -> void:
 		if player.general == "辛巴·古德曼": text += "\n团费累计：%d" % int(player.get("tuanfei_extra_draws", 0))
 		if player.general == "克里斯·西弗": text += "\n火龙蛋：%d" % int(player.get("eggs", 0))
 		if player.general == "大卫·法米尔": text += "\n空田：%d  好田：%d" % [int(player.get("empty_fields", 0)), int(player.get("good_fields", 0))]
+		if int(player.get("buqu_pending", 0)) > 0: text += "\n不屈累计：%d" % int(player.buqu_pending)
 		var token: String = state.targets.get(str(player.seat), "")
 		var button = _button(board, text, func(): _send(token))
 		button.set_meta("seat", int(player.seat))
@@ -289,6 +290,7 @@ func _state_changed(state: Dictionary) -> void:
 	if not str(state.get("gang", "")).is_empty(): _button(body, "杠", func(): _send(state.gang))
 	if not str(state.get("benny_dodge", "")).is_empty(): _button(body, "命令信徒出闪", func(): _send(state.benny_dodge))
 	if not str(state.get("benny_strike", "")).is_empty(): _button(body, "命令信徒行动", func(): _send(state.benny_strike))
+	if not str(state.get("lucas_interject", "")).is_empty(): _button(body, "等一下听我说", func(): _send(state.lucas_interject))
 	for text in state.labels: _label(body, str(text))
 	var actions = GridContainer.new()
 	actions.columns = 3

@@ -13,6 +13,8 @@ var applied_amount: int = 0
 var from_strike: bool = false
 var is_chain: bool = false
 var is_transferred: bool = false
+var is_buqu_settlement: bool = false
+var deferred_to_buqu: bool = false
 var committed: bool = false
 var converted_to_hp_loss := false
 var smoking_hp_protected := false
@@ -56,6 +58,8 @@ func refresh_source():
 		source = null
 
 func amount_with_jack_revenge(value: int) -> int:
+	if is_buqu_settlement:
+		return value
 	if value > 0 and not is_chain and not is_transferred \
 			and is_instance_valid(source) and source.has_jack_angle_skills() \
 			and source.jack_revenge_source_id == target.get_instance_id():

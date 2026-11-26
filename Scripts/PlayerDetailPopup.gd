@@ -116,6 +116,11 @@ func _populate():
 			skills.append("【呼吸】同区其他角色发动有明确结算的武将技能（含锁定/觉醒/限定技）后，可与之拼点：赢则对其用1张牌或造成1点伤害；输则成为目标之一或失去1点体力。")
 		if _player.has_tim_penalty():
 			skills.append("【惩罚游戏】出牌阶段限一次，选择含你在内的X名同区非下跪/未封锁存活角色（含显形火龙，X≥2）猜拳至唯一输家，其下一轮装备失效。")
+	if skills.is_empty() and _player.general_name == "卢卡斯·托克":
+		if _player.has_lucas_interject():
+			skills.append("【等一下听我说】任意时刻（他人出牌阶段空闲或任意角色各阶段切换间隙，不中断结算且不在回合结束不屈结算期间）可在当前回合独立额度内主动出牌。")
+		if _player.has_lucas_buqu():
+			skills.append("【不屈】锁定技，你在一个回合内受到的所有伤害延至该回合结束阶段，以最后一段的来源和属性合并为一次伤害结算；当前回合角色提前最终死亡则无源结算。")
 	if skills.is_empty():
 		var skill_label = Label.new()
 		var status = GeneralData.get_implementation_status(_player.general_name)
@@ -305,6 +310,14 @@ func _populate():
 		equip_null_status.text = "🚫 装备失效（惩罚游戏：一轮内所有装备效果失效，原牌保留）"
 		equip_null_status.add_theme_color_override("font_color", Color(1.0, 0.55, 0.55))
 		_status_container.add_child(equip_null_status)
+		has_status = true
+
+	var buqu_pending := _player.pending_buqu_amount()
+	if buqu_pending > 0:
+		var buqu_status = Label.new()
+		buqu_status.text = "⚖ 不屈累计伤害：%d" % buqu_pending
+		buqu_status.add_theme_color_override("font_color", Color(1.0, 0.7, 0.45))
+		_status_container.add_child(buqu_status)
 		has_status = true
 
 	var ei_disabled = _player.active_ei_disabled_skills()

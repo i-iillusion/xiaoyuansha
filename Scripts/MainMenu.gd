@@ -145,6 +145,7 @@ func _show_general_select():
 	_add_general_btn("桑尼·泰姆")
 	_add_general_btn("本尼·康绸尔")
 	_add_general_btn("蒂姆·斯哈")
+	_add_general_btn("卢卡斯·托克")
 	_add_btn("← 返回", _show_test, "")
 
 func _add_general_btn(general_name: String):

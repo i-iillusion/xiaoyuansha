@@ -57,6 +57,8 @@ static func capture(players: Array, actor: Player, phase: int, revision: int) ->
 			"judgments": judgments, "chained": p.chained, "facedown": p.facedown})
 		if p.philipp_sealed: visible.back()["philipp_sealed"] = true
 		if p.tim_equip_nullified: visible.back()["tim_equip_nullified"] = true
+		var buqu_pending: int = p.pending_buqu_amount()
+		if buqu_pending > 0: visible.back()["buqu_pending"] = buqu_pending
 		if p.philipp_han_enabled and p.general_name == "菲利普·霓虹":
 			visible.back()["han"] = p.philipp_han_marks
 			visible.back()["han_pending"] = p.philipp_han_pending_marks

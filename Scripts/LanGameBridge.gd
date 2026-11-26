@@ -132,7 +132,7 @@ func _refresh_commands() -> void:
 	for p in game.players:
 		shape.append([p.hp, p.hand_size(), p.kneeling, p.kneel_used, p.is_dead(), p.farm_empty_fields, p.farm_good_fields, p.wrestle_round, p.spy_used, p.identity, p.identity_revealed, p.good_deed_marks, p.tuanfei_extra_draws])
 		shape.append([p.gender, PlayerObservation.sally_status(p), p.philipp_han_marks, p.philipp_han_pending_marks, p.philipp_sealed, p.basketball_marks, p.playing_basketball, p.tony_match_round])
-		shape.append([p.max_hp, PlayerObservation.nathaniel_status(p), p.wine_attack_bonus(), p.christine_yourong_turn, p.christine_ei_used_turn, p.active_ei_disabled_skills(), p.sunny_time_phase_dive_mode, p.sunny_time_phase_dive_turn, p.tim_equip_nullified, p.tim_borrowed_yourong_turn])
+		shape.append([p.max_hp, PlayerObservation.nathaniel_status(p), p.wine_attack_bonus(), p.christine_yourong_turn, p.christine_ei_used_turn, p.active_ei_disabled_skills(), p.sunny_time_phase_dive_mode, p.sunny_time_phase_dive_turn, p.tim_equip_nullified, p.tim_borrowed_yourong_turn, p.pending_buqu_amount()])
 	var owner = input_owner()
 	var philipp_actions: Array[String] = []
 	var tony_actions: Array[String] = []
@@ -163,15 +163,18 @@ func _refresh_commands() -> void:
 	var gang_seats: Array[int] = []
 	var benny_dodge_orders: Array[int] = []
 	var benny_strike_orders: Array[int] = []
+	var lucas_interjects: Array[int] = []
 	var has_followers = not game._benny_followers.is_empty()
 	for p in game.players:
 		if p.jack_angle_enabled and game._can_start_jack_gang(p): gang_seats.append(p.seat_index)
+		if game._can_open_lucas_play_interject(p): lucas_interjects.append(p.seat_index)
 		if has_followers:
 			if game._benny_dodge_order_target(p) != null: benny_dodge_orders.append(p.seat_index)
 			if game._can_open_benny_strike_order(p): benny_strike_orders.append(p.seat_index)
 	shape.append(gang_seats)
 	shape.append(benny_dodge_orders)
 	shape.append(benny_strike_orders)
+	shape.append(lucas_interjects)
 	if shape == _last_shape: return
 	_last_shape = shape
 	_epoch += 1
@@ -213,6 +216,8 @@ func _refresh_commands() -> void:
 		_add_command(seat, "benny_dodge", seat)
 	for seat in benny_strike_orders:
 		_add_command(seat, "benny_strike", seat)
+	for seat in lucas_interjects:
+		_add_command(seat, "lucas_interject", seat)
 
 func _add_command(seat: int, kind: String, value: Variant) -> String:
 	var token = "%d:%d" % [_epoch, _commands.size()]
@@ -248,6 +253,7 @@ func snapshot(seat: int, after_log: int = 0) -> Dictionary:
 	state["gang"] = ""
 	state["benny_dodge"] = ""
 	state["benny_strike"] = ""
+	state["lucas_interject"] = ""
 	for token in _commands:
 		var command: Dictionary = _commands[token]
 		if command.seat != seat: continue
@@ -256,6 +262,7 @@ func snapshot(seat: int, after_log: int = 0) -> Dictionary:
 		if command.kind == "jack_gang": state.gang = token
 		if command.kind == "benny_dodge": state.benny_dodge = token
 		if command.kind == "benny_strike": state.benny_strike = token
+		if command.kind == "lucas_interject": state.lucas_interject = token
 	for row in state.players:
 		var subject: Player = game.players[row.seat]
 		row["name"] = subject.player_name
@@ -277,7 +284,7 @@ func submit(seat: int, token: String) -> bool:
 	if not _commands.has(token): return false
 	var command: Dictionary = _commands[token]
 	if int(command.seat) != seat: return false
-	if command.kind not in ["kneel", "jack_gang", "benny_dodge", "benny_strike"] and seat != input_owner(): return false
+	if command.kind not in ["kneel", "jack_gang", "benny_dodge", "benny_strike", "lucas_interject"] and seat != input_owner(): return false
 	# Consume the whole view before invoking callbacks (including synchronous ones).
 	_commands.clear()
 	_last_shape.clear()
@@ -315,6 +322,8 @@ func submit(seat: int, token: String) -> bool:
 			game._perform_benny_dodge_order(game.players[seat])
 		"benny_strike":
 			game._perform_benny_strike_order(game.players[seat])
+		"lucas_interject":
+			game._perform_lucas_play_interject(game.players[seat])
 	return true
 
 func abort() -> void:
