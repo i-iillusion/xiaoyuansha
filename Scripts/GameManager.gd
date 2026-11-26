@@ -17147,6 +17147,7 @@ func _run_nathaniel_start(p: Player, allowed: Callable) -> int:
 func _resolve_nathaniel_form(p: Player) -> int:
 	if not p.has_nathaniel_skills():
 		return 0
+	# I05n-Q24: Wine Pool's Breath can heal before the awakening threshold is checked.
 	if not _pending_tim_jiuchi_actors.is_empty():
 		if await _flush_tim_jiuchi_actors() == CHOICE_INVALID:
 			return CHOICE_INVALID

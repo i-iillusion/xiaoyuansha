@@ -81,6 +81,7 @@ func run():
 	await check_sao_hide_breath_replacement()
 	await check_sao_mount_after_breath()
 	await check_nathaniel_awakens_before_breath()
+	await check_jiuchi_breath_before_awakening()
 	await check_diet_threshold_before_breath()
 	await check_awakening_releases_state_after_invalid_breath()
 	await check_paid_marker_breath_windows()
@@ -863,6 +864,44 @@ func check_nathaniel_awakens_before_breath():
 		and actions[0].settlement_completed and game._pending_card_actions.is_empty(),
 		"I05n-Q22 the full-HP Peach is a real, completed card use")
 	await dispose_game(game)
+
+func check_jiuchi_breath_before_awakening():
+	for loss in [1, 2]:
+		var game: GameManager = tim_fixture(self)
+		var attacker: Player = game.players[0]
+		var tim: Player = game.players[1]
+		var nate: Player = game.players[2]
+		nate.general_name = "纳撒尼尔·艾尔可霍"
+		nate.nathaniel_enabled = true
+		nate.hp = 3
+		var peach = CardBase.create(CardData.CardSubType.PEACH)
+		tim.determined_cards.append(peach)
+		var offered: Array = []
+		game._tim_breath_ask_override = func(_tim, actor, skill, _valid):
+			if actor != nate: return false
+			offered.append([skill, nate.hp, nate.max_hp, nate.nathaniel_slim, nate.hand_size()])
+			return skill == "酒池"
+		game._rps_override = func(p):
+			return GameManager.RPS_ROCK if p == tim else GameManager.RPS_SCISSORS
+		game._tim_breath_win_override = func(_tim, _actor, _options, _valid):
+			return {"mode": "card", "sub": CardData.CardSubType.PEACH}
+		var damage = await game._deal_damage_result(attacker, nate, loss, PHYSICAL)
+		check(not damage.invalidated and offered.has(["酒池", 3 - loss, 5, false, 0])
+			and game.deck._discard.count(peach) == 1 and tim.hand_size() == 0,
+			"I05n-Q24 the actual Wine Pool Breath Peach is spent before awakening")
+		if loss == 1:
+			check(offered == [["酒池", 2, 5, false, 0]] and nate.hp == 3 and nate.max_hp == 5
+				and not nate.nathaniel_slim and nate.hand_size() == 0,
+				"I05n-Q24 healing above two leaves no awakening or draw")
+			var second = await game._deal_damage_result(attacker, nate, 1, PHYSICAL)
+			check(not second.invalidated and offered == [["酒池", 2, 5, false, 0], ["减肥成功", 2, 2, true, 2]]
+				and nate.hp == 2 and nate.max_hp == 2 and nate.nathaniel_slim and nate.hand_size() == 2,
+				"I05n-Q24 a later loss to two still triggers awakening in the same turn")
+		else:
+			check(offered == [["酒池", 1, 5, false, 0], ["减肥成功", 2, 2, true, 2]]
+				and nate.hp == 2 and nate.max_hp == 2 and nate.nathaniel_slim and nate.hand_size() == 2,
+				"I05n-Q24 healing up to two still lets the original loss trigger awakening")
+		await dispose_game(game)
 
 func check_diet_threshold_before_breath():
 	var game: GameManager = tim_fixture(self)
