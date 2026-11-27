@@ -10545,8 +10545,11 @@ var _awaken_in_progress: Dictionary = {}
 
 # Resolve mandatory awakening caused by a committed hand payment before its
 # response/equipment parent advances. UI/deferred checks are only a fallback.
+func _can_trigger_hand_awakening(p: Player) -> bool:
+	return p.has_general_skill("史蒂芬·彼特先斯") or (p.has_steve_learning() and p.steve_learned_skill == "觉醒")
+
 func _await_hand_awakening(p: Player) -> int:
-	if not is_instance_valid(p) or not p.has_general_skill("史蒂芬·彼特先斯"): return 0
+	if not is_instance_valid(p) or not _can_trigger_hand_awakening(p): return 0
 	if _game_over or not _has_character_body(p) or p.is_dead(): return CHOICE_INVALID
 	if not p.awoken:
 		if p.hand_size() > 0: return 0
@@ -10558,7 +10561,7 @@ func _await_hand_awakening(p: Player) -> int:
 	var context = turn_manager.get_context_revision()
 	var valid = func(): return not _game_over and lifecycle == _dying_lifecycle_generation \
 		and context == turn_manager.get_context_revision() and is_instance_valid(p) \
-		and _has_character_body(p) and not p.is_dead() and p.has_general_skill("史蒂芬·彼特先斯") \
+		and _has_character_body(p) and not p.is_dead() and (p.has_general_skill("史蒂芬·彼特先斯") or (p.has_steve_learning() and p.awoken)) \
 		and generation == p.awakening_revision
 	if await _do_awaken(p, generation, lifecycle) == CHOICE_INVALID: return CHOICE_INVALID
 	# Public legacy callers of _do_awaken may return immediately for an active
@@ -10571,7 +10574,7 @@ func _await_hand_awakening(p: Player) -> int:
 
 
 func _check_player_awaken(p: Player):
-	if _game_over or not _has_character_body(p) or p.is_dead() or not p.has_general_skill("史蒂芬·彼特先斯"):
+	if _game_over or not _has_character_body(p) or p.is_dead() or not _can_trigger_hand_awakening(p):
 		return
 	if p.awoken:
 		if p.awake_choice != 0 or not p.awaken_effects_applied:
@@ -10639,7 +10642,9 @@ func _do_awaken(p: Player, expected_revision: int = -1, expected_lifecycle: int 
 				if await _resolve_corruption_batch(ab) == CHOICE_INVALID: return CHOICE_INVALID
 				await _resolve_awaken_choice(t, t.awakening_revision)
 				return 1
-			reaction = await _check_tim_breath(p, "觉醒", [], lose_aw)
+			reaction = await _learn_steve_skill(p, "觉醒")
+			if reaction != CHOICE_INVALID and not _game_over and lifecycle == _dying_lifecycle_generation:
+				reaction = await _check_tim_breath(p, "觉醒", [], lose_aw)
 	if _awaken_in_progress.get(p, {}) == lease:
 		_awaken_in_progress.erase(p)
 	# 人类必选窗口被销毁或阶段过期时，重新显示待选择项；不重做已结算效果。
@@ -12104,7 +12109,7 @@ func _benny_supported_skill_losses(target: Player) -> Array[String]:
 	if target.philipp_sealed:
 		return candidates
 	candidates.assign(BENNY_SKILL_LOSS_TARGETS.get(target.general_name, []))
-	if target.general_name == "史蒂芬·彼特先斯" and target.awoken and STEPHEN_AWAKENED_IMMUNITIES.has(target.awake_choice):
+	if target.general_name in ["史蒂芬·彼特先斯", "史蒂夫·UB"] and target.awoken and STEPHEN_AWAKENED_IMMUNITIES.has(target.awake_choice):
 		candidates.append(STEPHEN_AWAKENED_IMMUNITIES[target.awake_choice])
 	return candidates.filter(func(skill_id): return not _benny_has_skill_loss(target, skill_id))
 
@@ -13057,6 +13062,8 @@ func _learn_steve_skill(actor: Player, skill_id: String) -> int:
 			if declaration == CHOICE_INVALID or not valid.call(): return CHOICE_INVALID
 		learner.steve_learned_skill = skill_id
 		_history_event("skill", "%s 的【学习】取得【%s】" % [learner.player_name, skill_id], learner)
+		if skill_id == "觉醒" and await _await_hand_awakening(learner) == CHOICE_INVALID:
+			return CHOICE_INVALID
 	return 0
 
 func _check_tim_breath(actor: Player, skill_id: String, current_targets: Array = [], lose_handler: Callable = Callable()) -> int:

@@ -66,6 +66,7 @@ func run():
 	await check_steve_learning_at_skill_commit()
 	await check_steve_woman_before_payment()
 	await check_steve_sao_loss_during_equipment_swap()
+	await check_steve_learned_awakening()
 	await check_paid_follower_and_woman_breath()
 	await check_paid_skill_after_breath_dying()
 	await check_good_deed_breath_window()
@@ -218,6 +219,49 @@ func check_steve_sao_loss_during_equipment_swap():
 		and not max_player.determined_cards.has(fee) and pending.is_empty(),
 		"C-S4c paid swap moves the same two equipment cards after declaration")
 	await dispose_game(game)
+
+func check_steve_learned_awakening():
+	for starts_empty in [false, true]:
+		var game: GameManager = tim_fixture(self)
+		game.lan_enabled = false
+		game.players[1].tim_breath_enabled = false
+		var stephen: Player = game.players[3]
+		var steve: Player = game.players[4]
+		stephen.general_name = "史蒂芬·彼特先斯"
+		stephen.max_hp = 3
+		stephen.hp = 3
+		steve.general_name = "史蒂夫·UB"
+		steve.steve_learning_enabled = true
+		steve.max_hp = 4
+		steve.hp = 4
+		steve.capture_game_start_state()
+		if not starts_empty: steve.determined_cards.append(CardBase.create(CardData.CardSubType.STRIKE))
+		var immunity_choices: Array[int] = [2, 1]
+		game._awaken_pick_override = func(): return immunity_choices.pop_front()
+		var source = await game._await_hand_awakening(stephen)
+		check(source == 0 and stephen.awake_choice == 2 and steve.steve_learned_skill == "觉醒"
+			and (steve.awake_choice == 1 if starts_empty else steve.awake_choice == 0),
+			"UB-Q2a Steve learns Awakening and never copies Stephen's immunity")
+		if not starts_empty:
+			steve.determined_cards.clear()
+			await game._await_hand_awakening(steve)
+		check(steve.awoken and steve.max_hp == 3 and steve.hp == 3 and steve.hand_size() == 2
+			and game._awake_blocks(steve, 1) and not game._awake_blocks(steve, 2),
+			"UB-Q2a Steve awakens on his own hand condition and chooses his own immunity")
+		var sally: Player = game.players[2]
+		sally.general_name = "萨利·赛克斯"
+		sally.sally_woman_enabled = true
+		sally.determined_cards.append(CardBase.create(CardData.CardSubType.STRIKE))
+		game.turn_manager.current_player_idx = sally.seat_index
+		game.turn_manager.play_actor_idx = sally.seat_index
+		await game._perform_sally_woman(sally, game.players[1])
+		check(steve.steve_learned_skill == "女人" and game._awake_blocks(steve, 1)
+			and game._benny_supported_skill_losses(steve).has(GameManager.STEPHEN_AWAKENED_IMMUNITIES[1]),
+			"UB-Q6 replacing Awakening preserves the obtained immune derivative")
+		steve.restore_game_start_state()
+		check(steve.max_hp == 4 and not game._awake_blocks(steve, 1) and not steve.awoken,
+			"UB-Q6 Sage removes Steve's personal Awakening effects with the original snapshot")
+		await dispose_game(game)
 
 func check_remote_breath_reward_owner():
 	var game: GameManager = tim_fixture(self)
