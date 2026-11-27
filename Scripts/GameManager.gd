@@ -11017,7 +11017,8 @@ func _perform_sally_woman(owner: Player, ai_target: Player = null) -> int:
 					if t.gender == "female" or not _sally_woman_target_allowed(owner, t): return 0
 					targets.append(t)
 					return 1
-				if await _check_tim_breath(owner, "女人", targets, lose_woman) == CHOICE_INVALID or not current.call():
+				if await _learn_steve_skill(owner, "女人") == CHOICE_INVALID or not current.call() \
+						or await _check_tim_breath(owner, "女人", targets, lose_woman) == CHOICE_INVALID or not current.call():
 					result = CHOICE_INVALID
 				else:
 					for body in targets:
@@ -12749,7 +12750,8 @@ func _check_christine_ei(actor: Player, skill_id: String, skill_owner: Player = 
 			t.disable_skill_for_turn("呼吸", turn)
 			_public_result("%s 拼点失败，本回合【呼吸】失效" % t.player_name)
 			return 1
-		if await _check_tim_breath(committed_ei_owner, "èi", [target_owner], lose_ei) == CHOICE_INVALID:
+		if await _learn_steve_skill(committed_ei_owner, "èi") == CHOICE_INVALID \
+				or await _check_tim_breath(committed_ei_owner, "èi", [target_owner], lose_ei) == CHOICE_INVALID:
 			blocked = CHOICE_INVALID
 	if not _game_over:
 		_input_seat = prev_input
@@ -13018,6 +13020,31 @@ const TIM_BREATH_FORBIDDEN_SUBS = [
 	CardData.CardSubType.HIDDEN_EQUIPMENT,
 ]
 
+func _learn_steve_skill(actor: Player, skill_id: String) -> int:
+	if _game_over or not is_instance_valid(actor) or skill_id.is_empty(): return 0
+	var anchor = _retained_effect_anchor(actor)
+	for learner in players:
+		if learner == actor or not learner.has_steve_learning() or not _mountain_effect_reaches(anchor, learner):
+			continue
+		var previous = learner.steve_learned_skill
+		if previous == skill_id: continue
+		if previous == "苕" and learner.has_hidden_equip():
+			var revision = turn_manager.get_context_revision()
+			var generation = _dying_lifecycle_generation
+			var reset = learner.general_reset_revision
+			var valid = func(): return not _game_over and generation == _dying_lifecycle_generation \
+				and turn_manager.same_effect_context(revision) and _has_character_body(learner) \
+				and learner.has_steve_learning() and learner.general_reset_revision == reset \
+				and learner.steve_learned_skill == previous
+			var input = _input_seat
+			var declaration = await _declare_hidden_slots_after_sao_loss(learner, valid)
+			if not _game_over and generation == _dying_lifecycle_generation:
+				_input_seat = input
+			if declaration == CHOICE_INVALID or not valid.call(): return CHOICE_INVALID
+		learner.steve_learned_skill = skill_id
+		_history_event("skill", "%s 的【学习】取得【%s】" % [learner.player_name, skill_id], learner)
+	return 0
+
 func _check_tim_breath(actor: Player, skill_id: String, current_targets: Array = [], lose_handler: Callable = Callable()) -> int:
 	if _game_over or not is_instance_valid(actor) or not _has_character_body(actor) or actor.is_dead() or skill_id.is_empty():
 		return 0
@@ -13088,6 +13115,8 @@ func _check_tim_breath(actor: Player, skill_id: String, current_targets: Array =
 		if ei_b == 1:
 			continue
 		if ei_b == CHOICE_INVALID or not breath_valid.call():
+			return CHOICE_INVALID
+		if await _learn_steve_skill(tim, "呼吸") == CHOICE_INVALID or not breath_valid.call():
 			return CHOICE_INVALID
 		var rps_res = await _do_ping_dian(tim, actor, breath_valid)
 		if rps_res == RPS_INVALID or not breath_valid.call():

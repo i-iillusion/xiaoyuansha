@@ -63,6 +63,7 @@ func dispose_game(game) -> void:
 func run():
 	await load("res://Test/i05_tim_public_opening_cases.gd").new().run(self)
 	await check_breath_scope_and_ei_order()
+	await check_steve_learning_at_skill_commit()
 	await check_paid_follower_and_woman_breath()
 	await check_paid_skill_after_breath_dying()
 	await check_good_deed_breath_window()
@@ -94,6 +95,64 @@ func run():
 	await check_penalty_game_and_expiry()
 	print("RESULT: %d asserts, %d failures" % [checks, failures])
 	quit(1 if failures > 0 else 0)
+
+func check_steve_learning_at_skill_commit():
+	for scenario in ["cancelled", "same_region", "different_region", "breath"]:
+		var game: GameManager = tim_fixture(self)
+		game.lan_enabled = false
+		var tim: Player = game.players[1]
+		var target: Player = game.players[2]
+		var sally: Player = game.players[3]
+		var steve: Player = game.players[4]
+		var christine: Player = game.players[0]
+		steve.general_name = "史蒂夫·UB"
+		steve.steve_learning_enabled = true
+		steve.capture_game_start_state()
+		steve.steve_learned_skill = "苕"
+		var hidden = CardBase.create(CardData.CardSubType.HIDDEN_EQUIPMENT)
+		hidden.hidden_category = "weapon"
+		steve.equip_hidden_card_to_slot("weapon", hidden)
+		sally.general_name = "萨利·赛克斯"
+		sally.sally_woman_enabled = true
+		var fee = CardBase.create(CardData.CardSubType.STRIKE)
+		sally.determined_cards.append(fee)
+		game.turn_manager.current_player_idx = sally.seat_index
+		game.turn_manager.play_actor_idx = sally.seat_index
+		if scenario == "different_region":
+			christine.general_name = "吉姆·芒顿"
+			game._spawn_mountain_at(christine, 0, 1)
+			game._spawn_mountain_at(christine, 3, 4)
+		if scenario == "cancelled":
+			christine.general_name = "克莉丝汀·艾"
+			christine.christine_ei_enabled = true
+			game._christine_ei_override = func(_c, _actor, skill, _valid):
+				return "hp" if skill == "女人" else "decline"
+		var offers: Array = []
+		game._tim_breath_ask_override = func(_tim, _actor, skill, _valid):
+			offers.append([skill, steve.steve_learned_skill, steve.has_hidden_equip(), target.gender])
+			return scenario == "breath"
+		var at_rps: Array[String] = []
+		game._rps_override = func(p):
+			at_rps.append(steve.steve_learned_skill)
+			return GameManager.RPS_ROCK if p == tim else GameManager.RPS_SCISSORS
+		var result = await game._perform_sally_woman(sally, target)
+		var learned = "èi" if scenario == "cancelled" else ("苕" if scenario == "different_region" else "女人")
+		var observed_skill = "èi" if scenario == "cancelled" else "女人"
+		check(offers == [[observed_skill, learned, scenario == "different_region", "male"]],
+			"I05o Learning %s observes committed skills before the parent effect without opening its own Breath" % scenario)
+		check(result == (0 if scenario == "cancelled" else 1)
+			and sally.determined_cards.has(fee) == (scenario == "cancelled")
+			and target.gender == ("male" if scenario == "cancelled" else "female")
+			and (steve.get_hidden_equipment_card("weapon") == hidden if scenario == "different_region"
+				else steve.get_equipment_card("weapon") == hidden and hidden.sub_type == CardData.CardSubType.CALAMITY_SWORD),
+			"I05o Learning %s preserves payment and the exact equipment instance" % scenario)
+		check(steve.steve_learned_skill == ("呼吸" if scenario == "breath" else learned)
+			and (at_rps == ["呼吸", "呼吸"] if scenario == "breath" else at_rps.is_empty()),
+			"I05o Learning observes activated Breath before RPS")
+		steve.restore_game_start_state()
+		check(steve.steve_learned_skill.is_empty() and steve.has_steve_learning(),
+			"I05o Sage snapshot clears borrowed state and retains native Learning")
+		await dispose_game(game)
 
 func check_remote_breath_reward_owner():
 	var game: GameManager = tim_fixture(self)

@@ -77,6 +77,12 @@ func has_jack_angle_skills() -> bool:
 func has_nathaniel_skills() -> bool:
 	return nathaniel_enabled and has_general_skill("纳撒尼尔·艾尔可霍") and not is_dead() and not unit_disappeared
 
+var steve_learning_enabled := false
+var steve_learned_skill := ""
+
+func has_steve_learning() -> bool:
+	return steve_learning_enabled and has_general_skill("史蒂夫·UB") and not is_dead()
+
 # I05n private server capabilities for 6.29 蒂姆·斯哈; NOT in GENERAL_STATE_FIELDS.
 var tim_breath_enabled := false
 var tim_penalty_enabled := false
@@ -331,7 +337,7 @@ const GENERAL_STATE_FIELDS = ["general_name", "gender", "awoken", "sally_first_d
 	"jack_prestige", "jack_revenge_source_id", "_benny_damage_counts",
 	"basketball_marks", "playing_basketball", "tony_match_round",
 	"christine_yourong_turn", "christine_ei_used_turn", "ei_disabled_skills",
-	"sunny_time_phase_dive_mode", "sunny_time_phase_dive_turn", "tim_borrowed_yourong_turn"]
+	"sunny_time_phase_dive_mode", "sunny_time_phase_dive_turn", "tim_borrowed_yourong_turn", "steve_learned_skill"]
 # I05c-3a: limited-skill state belongs to the general, identities do not.
 var spy_used := false
 # I05b-2a: general-card resources, restored by Sage; not physical cards.
