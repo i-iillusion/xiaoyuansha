@@ -67,6 +67,7 @@ func run():
 	await check_steve_woman_before_payment()
 	await check_steve_sao_loss_during_equipment_swap()
 	await check_steve_learned_awakening()
+	await check_steve_dual_overlord_duel()
 	await check_paid_follower_and_woman_breath()
 	await check_paid_skill_after_breath_dying()
 	await check_good_deed_breath_window()
@@ -261,6 +262,46 @@ func check_steve_learned_awakening():
 		steve.restore_game_start_state()
 		check(steve.max_hp == 4 and not game._awake_blocks(steve, 1) and not steve.awoken,
 			"UB-Q6 Sage removes Steve's personal Awakening effects with the original snapshot")
+		await dispose_game(game)
+
+func check_steve_dual_overlord_duel():
+	for steve_attacks in [false, true]:
+		var game: GameManager = tim_fixture(self, 6)
+		game.lan_enabled = false
+		var jackie: Player = game.players[1]
+		var steve: Player = game.players[4]
+		jackie.general_name = "杰基·斯特朗"
+		jackie.tim_breath_enabled = false
+		steve.general_name = "史蒂夫·UB"
+		steve.steve_learning_enabled = true
+		steve.steve_learned_skill = "霸王"
+		var attacker = steve if steve_attacks else jackie
+		var defender = jackie if steve_attacks else steve
+		game.turn_manager.current_player_idx = attacker.seat_index
+		game.turn_manager.play_actor_idx = attacker.seat_index
+		for body in [steve, jackie]:
+			for i in 2: body.determined_cards.append(CardBase.create(CardData.CardSubType.STRIKE))
+		game._ai_response_override = func(_view, _kind, options): return options[0]
+		var strikes: Array[Player] = []
+		game.card_action_committed.connect(func(event: CardActionEvent):
+			if event.kind == CardActionEvent.Kind.RESPONSE and event.sub_type == CardData.CardSubType.STRIKE:
+				strikes.append(event.actor_body))
+		check(attacker.attack_distance_to(defender) == 3 and game._get_duel_targets(attacker).has(defender),
+			"UB-Q16 a held Overlord gives either attacker its normal unlimited Duel distance")
+		var attacker_hp = attacker.hp
+		var defender_hp = defender.hp
+		await game._play_duel(attacker, defender)
+		check(strikes == [defender, defender, attacker, attacker],
+			"UB-Q16 the Duel target answers first and each side responds with two Strikes")
+		check(defender.hp == defender_hp - 1 and attacker.hp == attacker_hp
+			and steve.hand_size() == 0 and jackie.hand_size() == 0,
+			"UB-Q16 after two complete responses the next failure damages only the defender")
+		for i in 2: game.turn_manager.use_card("duel")
+		check(game._trick_quota_available(attacker, CardData.CardSubType.DUEL),
+			"UB-Q16 a held Overlord permits the third Duel")
+		game.turn_manager.use_card("duel")
+		check(not game._trick_quota_available(attacker, CardData.CardSubType.DUEL),
+			"UB-Q16 a held Overlord caps Duel at three")
 		await dispose_game(game)
 
 func check_remote_breath_reward_owner():

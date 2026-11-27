@@ -2151,7 +2151,7 @@ func _can_use_attack_aoe(p: Player, quota_actor: Variant = -1) -> bool:
 func _trick_quota_available(p: Player, sub: int) -> bool:
 	match sub:
 		CardData.CardSubType.DUEL:
-			return turn_manager.can_use("duel", 3 if p.has_general_skill("杰基·斯特朗") else 2)
+			return turn_manager.can_use("duel", 3 if _has_duel_overlord(p) else 2)
 		CardData.CardSubType.SNATCH, CardData.CardSubType.DISMANTLE:
 			return turn_manager.can_use("steal")
 		CardData.CardSubType.BARBARIAN_INVASION, CardData.CardSubType.VOLLEY_OF_ARROWS:
@@ -3493,8 +3493,11 @@ func _duel_max_distance(attacker: Player) -> int:
 		return 3
 	return 2
 
+func _has_duel_overlord(p: Player) -> bool:
+	return p.has_general_skill("杰基·斯特朗") or p.has_steve_borrowed_skill("霸王")
+
 func _get_duel_targets(attacker: Player) -> Array[Player]:
-	if attacker.has_general_skill("杰基·斯特朗"):
+	if _has_duel_overlord(attacker):
 		return _get_all_alive_targets(attacker)
 	var max_dist = _duel_max_distance(attacker)
 	var targets: Array[Player] = []
@@ -4719,7 +4722,7 @@ func play_card(sub: CardData.CardSubType):
 
 		CardData.CardSubType.DUEL:
 			# 【霸王】（杰基·斯特朗）：每回合可以额外使用一张决斗（上限 2 → 3）
-			var duel_limit = 3 if p.has_general_skill("杰基·斯特朗") else 2
+			var duel_limit = 3 if _has_duel_overlord(p) else 2
 			if not turn_manager.can_use("duel", duel_limit):
 				_update_debug("本回合已使用 %d 次【决斗】" % duel_limit)
 				return
@@ -5585,7 +5588,7 @@ func _resolve_paid_disarm(p: Player, actions: Array[CardActionEvent], revision: 
 # 固定单体接决斗/铁索/拆顺/借刀；群体分类另由声明范围判断。
 # 原实体/成立事件由调用者持有；此处只选择本次效果，不再付手牌。
 func _prep_single_duel_legal(attacker: Player, target: Player, quota_actor: Variant = -1) -> bool:
-	return turn_manager.can_use("duel", 3 if attacker.has_general_skill("杰基·斯特朗") else 2, quota_actor) \
+	return turn_manager.can_use("duel", 3 if _has_duel_overlord(attacker) else 2, quota_actor) \
 		and get_trick_targets(attacker, CardData.CardSubType.DUEL).has(target)
 
 func _prep_fixed_candidates(attacker: Player, target: Player, current_sub: int, quota_actor: Variant = -1) -> Array:
@@ -7570,7 +7573,7 @@ func _play_duel(attacker: Player, target: Player, ignore_distance: bool = false,
 	var duel_bonus = 1 if phase_dive == 2 else 0
 	var max_dist = _duel_max_distance(attacker)
 	# 【决斗】距离限制（普通 2 / 相位俯冲选项1 为 3 / 霸王无距离限制）
-	if not ignore_distance and not attacker.has_general_skill("杰基·斯特朗") and attacker.attack_distance_to(target) > max_dist:
+	if not ignore_distance and not _has_duel_overlord(attacker) and attacker.attack_distance_to(target) > max_dist:
 		_update_debug("%s 距离 %s 为 %d，超出决斗距离 %d，无法发起【决斗】！" % [attacker.player_name, target.player_name, attacker.attack_distance_to(target), max_dist])
 		return
 	# 【战旗】：你不能成为【决斗】的目标（目标选择已拒绝，这里兜底防直调）
@@ -7594,22 +7597,13 @@ func _play_duel(attacker: Player, target: Player, ignore_distance: bool = false,
 			_public_result("【决斗】的效果被【无懈可击】抵消")
 			return
 
-	# 【霸王】（杰基·斯特朗）：与杰基进行决斗的其他角色总是先响应，且每次响应需依次打出两张【杀】
-	var jacqui: Player = null
-	if attacker.has_general_skill("杰基·斯特朗"):
-		jacqui = attacker
-	elif target.has_general_skill("杰基·斯特朗"):
-		jacqui = target
-
-	var current: Player
-	var other: Player
-	if jacqui != null:
-		current = target if jacqui == attacker else attacker  # 非杰基方先响应
-		other = jacqui
-		_update_debug("【霸王】生效：%s 先响应此【决斗】，且每次响应需依次打出两张【杀】" % current.player_name)
-	else:
-		current = target  # 先由目标出杀
-		other = attacker
+	var attacker_overlord = _has_duel_overlord(attacker)
+	var target_overlord = _has_duel_overlord(target)
+	# UB-Q16: when both have Overlord, the card target answers first.
+	var current = attacker if target_overlord and not attacker_overlord else target
+	var other = target if current == attacker else attacker
+	if attacker_overlord or target_overlord:
+		_update_debug("【霸王】生效：%s 先响应此【决斗】，其对手要求依次打出两张【杀】" % current.player_name)
 
 	while true:
 		# 【霸王】 raises the non-Jackie quota. Boosted Sally raises her target's
@@ -7621,7 +7615,7 @@ func _play_duel(attacker: Player, target: Player, ignore_distance: bool = false,
 			var direct_dmg = await _deal_damage_result(other, current, 1 + _rage_bonus(other) + duel_bonus, EffectChain.DamageType.PHYSICAL)
 			if direct_dmg.invalidated: return CHOICE_INVALID
 			break
-		var double_for_bawang = jacqui != null and current != jacqui
+		var double_for_bawang = attacker_overlord if current == target else target_overlord
 		var reason = "抽烟" if boosted_duel and current == target else ("霸王" if double_for_bawang else "")
 		var can_respond = await _ask_basic_card_response_result(current, CardData.CardSubType.STRIKE, _show_duel_prompt.bind(not reason.is_empty(), reason))
 		if _game_over or not turn_manager.same_effect_context(response_revision) or not current.is_alive() or not other.is_alive() or _is_kneeling(current) or _is_kneeling(other):
@@ -18705,7 +18699,7 @@ func _on_target_click(target: Player):
 	# 【决斗】距离限制 2（含马修正）：与杀的距离规则一致，只是上限为 2
 	var duel_in_range = _targeting_card_sub == CardData.CardSubType.DUEL and attacker.attack_distance_to(target) <= _duel_max_distance(attacker)
 	# 【霸王】（杰基·斯特朗）：你的【决斗】无距离限制
-	var jacqui_duel_free = _targeting_card_sub == CardData.CardSubType.DUEL and attacker.has_general_skill("杰基·斯特朗")
+	var jacqui_duel_free = _targeting_card_sub == CardData.CardSubType.DUEL and _has_duel_overlord(attacker)
 	if not no_distance_sub_types.has(_targeting_card_sub) and not qiling_bow and not duel_in_range and not jacqui_duel_free and not attacker.can_attack(target):
 		var dist = attacker.attack_distance_to(target)
 		if _targeting_card_sub == CardData.CardSubType.DUEL:
