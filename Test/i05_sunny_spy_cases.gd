@@ -18,6 +18,7 @@ func fixture(t,count:=5,mode:=GameModes.CLASSIC):
 func run(t):
 	var saved=[GameManager.selected_players,GameManager.selected_mode,GameManager.selected_general,GameManager.random_general,GameManager.random_identity]
 	await actual(t)
+	await borrowed_steve_spy(t)
 	await guards(t)
 	await granted(t)
 	await native(t)
@@ -26,6 +27,36 @@ func run(t):
 			await bridge_case(t,seat,mode)
 	GameManager.selected_players=saved[0]; GameManager.selected_mode=saved[1]; GameManager.selected_general=saved[2]
 	GameManager.random_general=saved[3]; GameManager.random_identity=saved[4]
+
+func borrowed_steve_spy(t):
+	var game = fixture(t)
+	game.lan_enabled = false
+	var sunny: Player = game.players[0]
+	var steve: Player = game.players[4]
+	var lord: Player = game.players[0]
+	var pair: Array[Player] = [game.players[1], game.players[2]]
+	var identities = [pair[0].identity, pair[1].identity]
+	steve.general_name = "史蒂夫·UB"
+	steve.steve_learning_enabled = true
+	steve.capture_game_start_state()
+	var learned = await game._perform_spy_with_breath(sunny, pair)
+	t.check(learned == 1 and sunny.spy_used and not steve.spy_used
+		and steve.has_steve_borrowed_skill("间谍")
+		and [pair[0].identity, pair[1].identity] == [identities[1], identities[0]],
+		"UB-Q2b the successful native Spy is learned without copying its spent charge")
+	t.check(await game._perform_spy_with_breath(steve, pair) == 0,
+		"UB-Q2b borrowed Spy requires a legal play actor")
+	game.turn_manager.current_player_idx = steve.seat_index
+	game.turn_manager.play_actor_idx = steve.seat_index
+	var invalid: Array[Player] = [lord, pair[0]]
+	t.check(await game._perform_spy_with_breath(steve, invalid) == 0 and not steve.spy_used,
+		"UB-Q2b borrowed Spy still rejects a lord target")
+	t.check(await game._perform_spy_with_breath(steve, pair) == 1
+		and [pair[0].identity, pair[1].identity] == identities and steve.spy_used and sunny.spy_used,
+		"UB-Q2b Steve and Sunny each own one limited Spy")
+	t.check(await game._perform_spy_with_breath(steve, pair) == 0,
+		"UB-Q2b a second borrowed Spy attempt leaves identities unchanged")
+	await load("res://Test/i05_david_farming_cases.gd").new().dispose(t, game)
 
 func actual(t):
 	for own in [false,true]:

@@ -83,6 +83,9 @@ var steve_learned_skill := ""
 func has_steve_learning() -> bool:
 	return steve_learning_enabled and has_general_skill("史蒂夫·UB") and not is_dead()
 
+func has_steve_borrowed_skill(skill_id: String) -> bool:
+	return has_steve_learning() and steve_learned_skill == skill_id
+
 # I05n private server capabilities for 6.29 蒂姆·斯哈; NOT in GENERAL_STATE_FIELDS.
 var tim_breath_enabled := false
 var tim_penalty_enabled := false
@@ -222,7 +225,7 @@ func has_sally_lieqi() -> bool:
 	return sally_lieqi_enabled and has_general_skill("萨利·赛克斯") and not is_dead() and not unit_disappeared
 
 func has_sally_woman() -> bool:
-	if has_steve_learning() and steve_learned_skill == "女人": return true
+	if has_steve_borrowed_skill("女人"): return true
 	return sally_woman_enabled and has_general_skill("萨利·赛克斯") and not is_dead() and not unit_disappeared
 
 func sally_source_bonus(target: Player) -> int:

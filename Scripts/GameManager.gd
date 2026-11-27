@@ -10546,7 +10546,7 @@ var _awaken_in_progress: Dictionary = {}
 # Resolve mandatory awakening caused by a committed hand payment before its
 # response/equipment parent advances. UI/deferred checks are only a fallback.
 func _can_trigger_hand_awakening(p: Player) -> bool:
-	return p.has_general_skill("史蒂芬·彼特先斯") or (p.has_steve_learning() and p.steve_learned_skill == "觉醒")
+	return p.has_general_skill("史蒂芬·彼特先斯") or p.has_steve_borrowed_skill("觉醒")
 
 func _await_hand_awakening(p: Player) -> int:
 	if not is_instance_valid(p) or not _can_trigger_hand_awakening(p): return 0
@@ -12598,8 +12598,8 @@ func _resolve_benny_spy(body: Player, same_play: Callable) -> void:
 				choose_manually = false
 				selected = 0
 		recipients.append(candidates.pop_at(selected))
-	if current.call():
-		_commit_spy(body, recipients)
+	if current.call() and _commit_spy(body, recipients) == 1:
+		await _learn_steve_skill(body, "间谍")
 
 func _resolve_benny_trick_order(body: Player, target: Player, sub: int, same_play: Callable, revision: int) -> void:
 	var is_snatch = sub == CardData.CardSubType.SNATCH
@@ -13545,6 +13545,8 @@ func _perform_spy_with_breath(p: Player, recipients: Array[Player]) -> int:
 	var second = recipients[1]
 	var rotated_tim: Array[Player] = []
 	p.spy_used = true
+	if await _learn_steve_skill(p, "间谍") == CHOICE_INVALID:
+		return CHOICE_INVALID
 	var lose_spy = func(tim: Player) -> int:
 		if tim.identity == "主公" or not _spy_target_valid(p, tim):
 			return 0
@@ -14718,7 +14720,8 @@ func _spy_target_valid(actor: Player, target: Player) -> bool:
 func _spy_available(p: Player) -> bool:
 	return _spy_rules_enabled and not _game_over and game_mode in [MODE_CLASSIC_IDENTITY,MODE_AMBITIOUS_IDENTITY] \
 		and players.has(p) and p.is_alive() and not _is_kneeling(p) and not p.philipp_sealed \
-		and p.general_name == "桑尼·斯派" and not p.spy_used and not _benny_has_skill_loss(p, "间谍")
+		and (p.general_name == "桑尼·斯派" or p.has_steve_borrowed_skill("间谍")) \
+		and not p.spy_used and not _benny_has_skill_loss(p, "间谍")
 
 func _spy_eligible(p: Player) -> bool:
 	return _spy_available(p) and _can_use_play_skill(p)

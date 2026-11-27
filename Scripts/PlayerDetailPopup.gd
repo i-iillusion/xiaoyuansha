@@ -189,6 +189,9 @@ func _populate():
 		_add_skill_btn("聚山", "【聚山】出牌阶段限一次，弃置一张手牌，使较少侧玩家回复1体力，或使较多侧玩家失去1体力")
 
 	# 装备区：只显示名字，悬停浮现效果描述；顺序 = 武器 → 防具 → 坐骑
+	if _spy_skills_enabled and _viewer == _player and _player.has_steve_borrowed_skill("间谍"):
+		_add_skill_btn("间谍", "【间谍】限定技，出牌阶段交换两名非主公角色的身份" + ("（已使用）" if _player.spy_used else ""))
+		_skills_container.get_child(_skills_container.get_child_count()-1).disabled = _player.spy_used
 	if skills.is_empty() and _viewer == _player and _player.has_jiegui():
 		_add_skill_btn("姐贵", "【姐贵】出牌阶段，主动弃置自己的一件装备；无武器牌时视为装备雌雄双股剑")
 	if _viewer == _player and _player.has_sally_woman() and (skills.is_empty() or _player.has_steve_learning()):
