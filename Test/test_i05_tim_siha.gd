@@ -64,6 +64,8 @@ func run():
 	await load("res://Test/i05_tim_public_opening_cases.gd").new().run(self)
 	await check_breath_scope_and_ei_order()
 	await check_steve_learning_at_skill_commit()
+	await check_steve_woman_before_payment()
+	await check_steve_sao_loss_during_equipment_swap()
 	await check_paid_follower_and_woman_breath()
 	await check_paid_skill_after_breath_dying()
 	await check_good_deed_breath_window()
@@ -153,6 +155,69 @@ func check_steve_learning_at_skill_commit():
 		check(steve.steve_learned_skill.is_empty() and steve.has_steve_learning(),
 			"I05o Sage snapshot clears borrowed state and retains native Learning")
 		await dispose_game(game)
+
+func check_steve_woman_before_payment():
+	for accept in [false, true]:
+		var game: GameManager = tim_fixture(self)
+		game.lan_enabled = false
+		var steve: Player = game.players[4]
+		var target: Player = game.players[2]
+		steve.general_name = "史蒂夫·UB"
+		steve.steve_learning_enabled = true
+		steve.steve_learned_skill = "女人"
+		var fee = CardBase.create(CardData.CardSubType.STRIKE)
+		steve.determined_cards.append(fee)
+		game.turn_manager.current_player_idx = steve.seat_index
+		game.turn_manager.play_actor_idx = steve.seat_index
+		var offers: Array = []
+		game._tim_breath_ask_override = func(_tim, actor, skill, _valid):
+			offers.append([actor == steve, skill, steve.determined_cards.has(fee), target.gender])
+			return accept
+		game._rps_override = func(p):
+			return GameManager.RPS_SCISSORS if p == steve else GameManager.RPS_ROCK
+		game._tim_breath_win_override = func(_tim, _actor, _options, _valid): return {"mode": "damage"}
+		var result = await game._perform_sally_woman(steve, target)
+		check(offers == [[true, "女人", true, "male"]], "UB-Q12 opens Breath before the borrowed Woman fee")
+		check(result == (0 if accept else 1)
+			and steve.determined_cards.has(fee) == accept
+			and steve.steve_learned_skill == ("呼吸" if accept else "女人")
+			and target.gender == ("male" if accept else "female"),
+			"UB-Q12 accepted Breath replaces Woman without payment, declined Breath proceeds normally")
+		await dispose_game(game)
+
+func check_steve_sao_loss_during_equipment_swap():
+	var game: GameManager = tim_fixture(self)
+	game.lan_enabled = false
+	var max_player: Player = game.players[3]
+	var steve: Player = game.players[4]
+	var target: Player = game.players[2]
+	max_player.general_name = "麦克斯·欧尼斯特"
+	steve.general_name = "史蒂夫·UB"
+	steve.steve_learning_enabled = true
+	steve.steve_learned_skill = "苕"
+	game.turn_manager.current_player_idx = max_player.seat_index
+	game.turn_manager.play_actor_idx = max_player.seat_index
+	var hidden = CardBase.create(CardData.CardSubType.HIDDEN_EQUIPMENT)
+	hidden.hidden_category = "weapon"
+	steve.equip_hidden_card_to_slot("weapon", hidden)
+	var visible = CardBase.create(CardData.CardSubType.LIANNU)
+	target.equip_card_to_slot("weapon",visible)
+	var fee = CardBase.create(CardData.CardSubType.STRIKE)
+	max_player.determined_cards.append(fee)
+	var pre_swap: Array = []
+	game._tim_breath_ask_override = func(_tim, _actor, skill, _valid):
+		pre_swap.append([skill, steve.get_equipment_card("weapon"), target.get_equipment_card("weapon"), steve.steve_learned_skill])
+		return false
+	var pending = [{"zone": "weapon", "slot_a": "weapon", "slot_b": "weapon", "a": steve, "b": target,
+		"card_a": hidden, "card_b": visible, "ok": true}]
+	await game._commit_lanzhonghou_swap(max_player, steve, target, pending, func(): return true)
+	check(pre_swap == [["没用", hidden, visible, "没用"]]
+		and hidden.sub_type == CardData.CardSubType.CALAMITY_SWORD,
+		"C-S4c Steve declares in his original weapon slot before Max swaps")
+	check(steve.get_equipment_card("weapon") == visible and target.get_equipment_card("weapon") == hidden
+		and not max_player.determined_cards.has(fee) and pending.is_empty(),
+		"C-S4c paid swap moves the same two equipment cards after declaration")
+	await dispose_game(game)
 
 func check_remote_breath_reward_owner():
 	var game: GameManager = tim_fixture(self)

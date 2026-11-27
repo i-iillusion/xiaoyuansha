@@ -222,6 +222,7 @@ func has_sally_lieqi() -> bool:
 	return sally_lieqi_enabled and has_general_skill("萨利·赛克斯") and not is_dead() and not unit_disappeared
 
 func has_sally_woman() -> bool:
+	if has_steve_learning() and steve_learned_skill == "女人": return true
 	return sally_woman_enabled and has_general_skill("萨利·赛克斯") and not is_dead() and not unit_disappeared
 
 func sally_source_bonus(target: Player) -> int:

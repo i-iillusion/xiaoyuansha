@@ -191,7 +191,7 @@ func _populate():
 	# 装备区：只显示名字，悬停浮现效果描述；顺序 = 武器 → 防具 → 坐骑
 	if skills.is_empty() and _viewer == _player and _player.has_jiegui():
 		_add_skill_btn("姐贵", "【姐贵】出牌阶段，主动弃置自己的一件装备；无武器牌时视为装备雌雄双股剑")
-	if skills.is_empty() and _viewer == _player and _player.has_sally_woman():
+	if _viewer == _player and _player.has_sally_woman() and (skills.is_empty() or _player.has_steve_learning()):
 		_add_skill_btn("女人", "【女人】出牌阶段，弃置1张手牌，使一名其他角色变为女性")
 	if skills.is_empty() and _viewer == _player and SallySmokingState.enabled(_player):
 		_add_sally_turn_skill("抽烟", "【抽烟】女性时，本人完整回合的出牌阶段发动；获赠阶段不能发动")

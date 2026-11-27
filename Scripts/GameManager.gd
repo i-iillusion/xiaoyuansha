@@ -10957,6 +10957,7 @@ func _sally_woman_target_allowed(owner: Player, target: Player) -> bool:
 func _perform_sally_woman(owner: Player, ai_target: Player = null) -> int:
 	if not is_instance_valid(owner) or not owner.has_sally_woman() or not _can_use_play_skill(owner) \
 		or owner.hand_size() == 0 or _play_skill_execution_busy(): return 0
+	if owner.has_steve_learning() and not _skill_active_for_turn(owner, "女人"): return 0
 	var candidates: Array[Player] = []
 	for target in players:
 		if _sally_woman_target_allowed(owner, target): candidates.append(target)
@@ -11005,29 +11006,42 @@ func _perform_sally_woman(owner: Player, ai_target: Player = null) -> int:
 		var card_index = choice % snapshot.cards.size()
 		if target_index >= candidates.size(): result = CHOICE_INVALID
 		else:
-			var indices: Array[int] = [card_index]
-			var paid = snapshot.take(indices, 1)
-			if paid.size() != 1: result = CHOICE_INVALID
-			else:
-				if paid[0] != null: deck.discard(paid[0])
-				var target = candidates[target_index]
-				var targets: Array[Player] = [target]
-				var target_reset = target.general_reset_revision
-				var lose_woman = func(t: Player) -> int:
-					if t.gender == "female" or not _sally_woman_target_allowed(owner, t): return 0
-					targets.append(t)
-					return 1
-				if await _learn_steve_skill(owner, "女人") == CHOICE_INVALID or not current.call() \
-						or await _check_tim_breath(owner, "女人", targets, lose_woman) == CHOICE_INVALID or not current.call():
+			var target = candidates[target_index]
+			var targets: Array[Player] = [target]
+			var target_reset = target.general_reset_revision
+			var lose_woman = func(t: Player) -> int:
+				if not owner.has_sally_woman() or t.gender == "female" or not _sally_woman_target_allowed(owner, t): return 0
+				targets.append(t)
+				return 1
+			var borrowed = owner.has_steve_learning()
+			if borrowed:
+				var breath = await _check_tim_breath(owner, "女人", targets, lose_woman)
+				if breath == CHOICE_INVALID:
 					result = CHOICE_INVALID
+				elif owner.steve_learned_skill != "女人":
+					choice = -1 # UB-Q12: the replacement ends this unpaid skill.
+				elif not valid.call():
+					result = CHOICE_INVALID
+			if result == 0 and choice >= 0:
+				var indices: Array[int] = [card_index]
+				var paid = snapshot.take(indices, 1)
+				if paid.size() != 1: result = CHOICE_INVALID
 				else:
-					for body in targets:
-						if not _sally_woman_target_allowed(owner, body): continue
-						if body == target and body.general_reset_revision != target_reset: continue
-						body.gender = "female"
-						_history_event("skill", "%s 发动【女人】，使%s变为女性" % [owner.player_name,body.player_name], owner, [body])
-					_sync_all_ui()
-					result = 1
+					if paid[0] != null: deck.discard(paid[0])
+					if await _learn_steve_skill(owner, "女人") == CHOICE_INVALID or not current.call():
+						result = CHOICE_INVALID
+					elif not borrowed and await _check_tim_breath(owner, "女人", targets, lose_woman) == CHOICE_INVALID:
+						result = CHOICE_INVALID
+					elif not current.call():
+						result = CHOICE_INVALID
+					else:
+						for body in targets:
+							if not _sally_woman_target_allowed(owner, body): continue
+							if body == target and body.general_reset_revision != target_reset: continue
+							body.gender = "female"
+							_history_event("skill", "%s 发动【女人】，使%s变为女性" % [owner.player_name,body.player_name], owner, [body])
+						_sync_all_ui()
+						result = 1
 	if is_same(_sally_woman_pending, lease): _sally_woman_pending = {}
 	_restore_input_owner()
 	return result
@@ -15488,6 +15502,10 @@ func _commit_lanzhonghou_swap(p: Player, a: Player, b: Player, pending: Array, a
 		return action_valid.call() and pending.all(func(entry):
 			return _equipment_resource_for_pick(entry.a,entry.slot_a)==entry.card_a \
 				and _equipment_resource_for_pick(entry.b,entry.slot_b)==entry.card_b)
+	if await _learn_steve_skill(p, "没用") == CHOICE_INVALID or not swap_valid.call():
+		pending.clear()
+		_sync_all_ui()
+		return
 	for recipient in audience:
 		var immune = await _peter_ignore_effect(recipient,audience,"equipment_swap",swap_valid)
 		if immune == CHOICE_INVALID or immune == 1:
