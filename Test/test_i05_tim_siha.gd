@@ -265,8 +265,10 @@ func check_steve_learned_awakening():
 		await dispose_game(game)
 
 func check_steve_dual_overlord_duel():
-	for steve_attacks in [false, true]:
-		var game: GameManager = tim_fixture(self, 6)
+	for scenario in ["jackie_attacks", "steve_attacks", "first_duel"]:
+		var steve_attacks = scenario == "steve_attacks"
+		var first_duel = scenario == "first_duel"
+		var game: GameManager = tim_fixture(self, 5 if first_duel else 6)
 		game.lan_enabled = false
 		var jackie: Player = game.players[1]
 		var steve: Player = game.players[4]
@@ -274,7 +276,7 @@ func check_steve_dual_overlord_duel():
 		jackie.tim_breath_enabled = false
 		steve.general_name = "史蒂夫·UB"
 		steve.steve_learning_enabled = true
-		steve.steve_learned_skill = "霸王"
+		steve.steve_learned_skill = "女人" if first_duel else "霸王"
 		var attacker = steve if steve_attacks else jackie
 		var defender = jackie if steve_attacks else steve
 		game.turn_manager.current_player_idx = attacker.seat_index
@@ -286,11 +288,13 @@ func check_steve_dual_overlord_duel():
 		game.card_action_committed.connect(func(event: CardActionEvent):
 			if event.kind == CardActionEvent.Kind.RESPONSE and event.sub_type == CardData.CardSubType.STRIKE:
 				strikes.append(event.actor_body))
-		check(attacker.attack_distance_to(defender) == 3 and game._get_duel_targets(attacker).has(defender),
+		check(attacker.attack_distance_to(defender) == (2 if first_duel else 3) and game._get_duel_targets(attacker).has(defender),
 			"UB-Q16 a held Overlord gives either attacker its normal unlimited Duel distance")
 		var attacker_hp = attacker.hp
 		var defender_hp = defender.hp
 		await game._play_duel(attacker, defender)
+		if first_duel:
+			check(steve.has_steve_borrowed_skill("霸王"), "UB-Q17 Steve learns Overlord in the initial Duel")
 		check(strikes == [defender, defender, attacker, attacker],
 			"UB-Q16 the Duel target answers first and each side responds with two Strikes")
 		check(defender.hp == defender_hp - 1 and attacker.hp == attacker_hp

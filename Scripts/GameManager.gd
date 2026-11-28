@@ -7597,6 +7597,13 @@ func _play_duel(attacker: Player, target: Player, ignore_distance: bool = false,
 			_public_result("【决斗】的效果被【无懈可击】抵消")
 			return
 
+	# UB-Q17: the first response already uses skills learned from this Duel.
+	for participant in [attacker, target]:
+		if _has_duel_overlord(participant) and await _learn_steve_skill(participant, "霸王") == CHOICE_INVALID:
+			return CHOICE_INVALID
+		if _game_over or not turn_manager.same_effect_context(response_revision) \
+				or not attacker.is_alive() or not target.is_alive():
+			return CHOICE_INVALID
 	var attacker_overlord = _has_duel_overlord(attacker)
 	var target_overlord = _has_duel_overlord(target)
 	# UB-Q16: when both have Overlord, the card target answers first.
