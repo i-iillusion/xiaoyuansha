@@ -9525,7 +9525,7 @@ func _consume_trick(p: Player, sub: CardData.CardSubType, completion_actions: Ar
 
 # 点击技能【苕】：未暗置 → 选类型暗置；已暗置 → 明置 / 取消。
 func _on_sao_skill_clicked(p: Player) -> void:
-	if p.general_name != "安普提·斯丢皮得":
+	if not _has_sao_skill(p):
 		return
 	if p != _local_player() or not _is_human(p):
 		_update_debug("只能对自己使用【苕】")
@@ -9544,7 +9544,7 @@ func _on_sao_skill_clicked(p: Player) -> void:
 
 # 暗置：选类型 → 检查槽位与手牌来源 → 支付一张 → 放置暗置资源。
 func _do_sao_hide(p: Player, replace: bool) -> void:
-	if not _can_use_play_skill(p) or not _skill_active_for_turn(p, "苕"):
+	if not _can_use_play_skill(p) or not _has_sao_skill(p):
 		return
 	# 已裁定放入哪类装备位便不能改为另一类；兼容旧调用参数但不允许替换。
 	if replace or p.has_hidden_equip():
@@ -9589,7 +9589,7 @@ func _do_sao_hide(p: Player, replace: bool) -> void:
 			or turn_manager.get_context_revision() != hide_context or p.has_hidden_equip():
 		return
 	var ei_sao_hide = await _check_christine_ei(p, "苕")
-	if ei_sao_hide != 0 or _game_over or not p.is_alive() or not turn_manager.can_play_card() \
+	if ei_sao_hide != 0 or _game_over or not _has_sao_skill(p) or not turn_manager.can_play_card() \
 			or _play_actor() != p \
 			or not turn_manager.same_effect_context(hide_context) or p.has_hidden_equip() \
 			or hide_generation != _dying_lifecycle_generation or hide_reset != p.general_reset_revision \
@@ -9654,15 +9654,22 @@ func _do_sao_hide(p: Player, replace: bool) -> void:
 		return
 	var action = _record_card_action(p, source, CardActionEvent.Kind.USE, true, false)
 	_discard_exhausted_hidden_category(etype)
-	_complete_card_actions([action])
 	if p.get_hidden_equipment_card(slot) == source:
 		_public_result("%s 发动【苕】：暗置了一件%s——你装备了一件装备" % [p.player_name, type_name])
+		# UB-Q20: the paid original enters its slot before the mandatory declaration.
+		if p.steve_learning_enabled and p.steve_learned_skill != "苕":
+			var valid_declaration = func():
+				return not _game_over and hide_generation == _dying_lifecycle_generation \
+					and turn_manager.same_effect_context(hide_context) and _has_character_body(p) \
+					and p.is_alive() and p.general_reset_revision == hide_reset
+			await _declare_hidden_slots_after_sao_loss(p, valid_declaration)
+	_complete_card_actions([action])
 	_sync_all_ui()
 	_refresh_detail_popup()
 
 # 明置：选择具体装备（未被装备过的武器/防具；马全部可选）
 func _do_sao_reveal(p: Player) -> int:
-	if p.philipp_sealed or not _skill_active_for_turn(p, "苕") or not p.has_hidden_equip():
+	if not _has_sao_skill(p) or not p.has_hidden_equip():
 		return 0
 	var reveal_context = turn_manager.get_context_revision()
 	var generation = _dying_lifecycle_generation
@@ -9677,7 +9684,7 @@ func _do_sao_reveal(p: Player) -> int:
 		hidden_sources.append(p.get_hidden_equipment_card(slot))
 	var valid = func():
 		return not _game_over and generation == _dying_lifecycle_generation \
-			and turn_manager.same_effect_context(reveal_context) and _has_character_body(p) and p.is_alive() and not p.philipp_sealed \
+			and turn_manager.same_effect_context(reveal_context) and _has_character_body(p) and _has_sao_skill(p) \
 			and hidden_slots.all(func(slot): return p.get_hidden_equipment_card(slot) == hidden_sources[hidden_slots.find(slot)])
 	var reveal_slot = hidden_slots[0]
 	var selected_index: int = 0
@@ -9881,16 +9888,16 @@ func _maybe_ask_reveal() -> int:
 	if _game_over or not _reveal_ask_pending:
 		return 0
 	_reveal_ask_pending = false
-	var owner = _local_player()
-	if lan_enabled:
-		for candidate in players:
-			if candidate.general_name == "安普提·斯丢皮得":
-				owner = candidate
-				break
-	if owner.general_name != "安普提·斯丢皮得" or not owner.is_alive() or owner.philipp_sealed:
-		return 0
-	if not owner.has_hidden_equip():
-		return 0
+	var result := 0
+	for owner in players:
+		if not _is_human(owner) or not _has_sao_skill(owner) or not owner.has_hidden_equip():
+			continue
+		var revealed = await _offer_sao_reveal_after_action(owner)
+		if revealed == CHOICE_INVALID: return CHOICE_INVALID
+		if revealed == 1: result = 1
+	return result
+
+func _offer_sao_reveal_after_action(owner: Player) -> int:
 	_sao_opportunity_generation += 1
 	var generation = _sao_opportunity_generation
 	var lifecycle_generation = _dying_lifecycle_generation
@@ -9902,7 +9909,7 @@ func _maybe_ask_reveal() -> int:
 	var valid = func():
 		return not _game_over and players.has(owner) and owner.is_alive() \
 			and lifecycle_generation == _dying_lifecycle_generation \
-			and not owner.philipp_sealed and owner.general_name == "安普提·斯丢皮得" and generation == _sao_opportunity_generation \
+			and _has_sao_skill(owner) and generation == _sao_opportunity_generation \
 			and revision == turn_manager.get_context_revision() \
 			and originals.keys().all(func(slot): return owner.get_hidden_equipment_card(slot) == originals[slot])
 	var accepted = 0

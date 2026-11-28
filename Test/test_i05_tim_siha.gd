@@ -71,6 +71,7 @@ func run():
 	await check_steve_opening_dragon_egg()
 	await check_steve_dragon_actions()
 	await check_steve_sao_preemption()
+	await check_steve_paid_sao_declaration()
 	await check_paid_follower_and_woman_breath()
 	await check_paid_skill_after_breath_dying()
 	await check_good_deed_breath_window()
@@ -445,6 +446,43 @@ func check_steve_sao_preemption():
 			and calls.size() == (2 if scenario == "decline_first" else 1),
 			"UB-Q19 seat priority, declining, or learning on native activation: " + scenario)
 		check(steve.has_steve_borrowed_skill("苕"), "UB-Q19 a successful native preemption is learned")
+		await dispose_game(game)
+
+func check_steve_paid_sao_declaration():
+	for breath in [false, true]:
+		var game: GameManager = tim_fixture(self)
+		game.lan_enabled = false
+		var steve: Player = game.players[4]
+		steve.general_name = "史蒂夫·UB"
+		steve.steve_learning_enabled = true
+		steve.steve_learned_skill = "苕"
+		game.turn_manager.current_player_idx = steve.seat_index
+		game.turn_manager.play_actor_idx = steve.seat_index
+		var original = CardBase.create(CardData.CardSubType.QILING_BOW)
+		steve.determined_cards.append(original)
+		game._sao_type_override = func(): return "weapon"
+		var windows: Array = []
+		game._tim_breath_ask_override = func(_tim, actor, skill, _valid):
+			if actor == steve and skill == "苕":
+				windows.append([steve.hand_size(), steve.has_hidden_equip()])
+				return breath
+			return false
+		game._rps_override = func(p):
+			return GameManager.RPS_SCISSORS if p == steve else GameManager.RPS_ROCK
+		game._tim_breath_win_override = func(_t, _a, _o, _v): return {"mode":"damage"}
+		var completed: Array = []
+		game.card_action_completed.connect(func(event: CardActionEvent):
+			if event.actor_body == steve:
+				completed.append([event.card, event.sub_type, steve.get_equipment_card("weapon")]))
+		await game._do_sao_hide(steve, false)
+		check(windows == [[0, false]] and steve.hand_size() == 0,
+			"UB-Q20 Breath opens after the original fee but before the weapon enters its slot")
+		check(steve.steve_learned_skill == ("呼吸" if breath else "苕")
+			and (steve.get_equipment_card("weapon") if breath else steve.get_hidden_equipment_card("weapon")) == original,
+			"UB-Q20 the same physical weapon enters its slot and losing Sao forces declaration")
+		check(completed == [[original, CardData.CardSubType.HIDDEN_EQUIPMENT, original if breath else null]]
+			and not game.deck._discard.has(original),
+			"UB-Q20 declaration precedes the paid action completion without a duplicate card")
 		await dispose_game(game)
 
 func check_remote_breath_reward_owner():
