@@ -4171,49 +4171,11 @@ func execute_card_on_target(target: Player, sub: CardData.CardSubType):
 	match sub:
 		CardData.CardSubType.STRIKE, CardData.CardSubType.FIRE_STRIKE, CardData.CardSubType.THUNDER_STRIKE:
 			if target == null or _awake_blocks(target, 1): return
-			var declared: Array[Player] = [target]
 			card = _take_play_card(p, sub)
 			if card == null:
 				_update_debug("没有可用的【%s】或任意牌，未使用杀" % CardData.get_type_name(sub))
 				return
-			turn_manager.use_strike()
-			var base_damage = 1
-			var wine_stacks = p.consume_wine_bonus()
-			base_damage += wine_stacks
-			# 【暴怒】锁定技（布鲁斯·萨维奇）：杀额外造成已损失体力值的伤害
-			base_damage += _rage_bonus(p)
-			# 已在计数、酒和青龙效果前支付物理手牌，保留原实例。
-			deck.discard(card)
-			var action = _record_card_action(p, card, CardActionEvent.Kind.USE, true, false, [target])
-			if await _before_philipp_english(action, action.sub_type, [target], base_damage) == CHOICE_INVALID \
-					or await _before_heinrich_card_effect(action, action.sub_type) == CHOICE_INVALID \
-					or await _record_strike_played(p) == CHOICE_INVALID or _game_over \
-					or action_revision != turn_manager.get_context_revision() or action_generation != _dying_lifecycle_generation:
-				_abandon_card_actions([action])
-				return
-			_sync_all_ui()
-
-			var element = EffectChain.DamageType.PHYSICAL
-			match sub:
-				CardData.CardSubType.FIRE_STRIKE:
-					element = EffectChain.DamageType.FIRE
-				CardData.CardSubType.THUNDER_STRIKE:
-					element = EffectChain.DamageType.THUNDER
-
-			var dealt = await _execute_single_strike(p, target, card, sub, element, base_damage, false, declared, true, action.philipp_unrespondable)
-			if (dealt is int and dealt == CHOICE_INVALID) or action_revision != turn_manager.get_context_revision():
-				_abandon_card_actions([action])
-				return
-
-			# 【灾厄剑】转移：本次杀的全部伤害处理完成后，可选择将灾厄剑移至其他角色
-			if dealt:
-				if _game_over or action_revision != turn_manager.get_context_revision():
-					_abandon_card_actions([action])
-					return
-				if await _try_calamity_transfer(p) == CHOICE_INVALID:
-					_abandon_card_actions([action])
-					return
-			_complete_card_actions([action])
+			if not await _resolve_single_play_strike(p, target, card, true, action_revision, action_generation): return
 
 		CardData.CardSubType.DUEL:
 			var actions: Array[CardActionEvent] = []
@@ -4287,6 +4249,85 @@ func execute_card_on_target(target: Player, sub: CardData.CardSubType):
 
 
 	_sync_all_ui()
+
+func _resolve_single_play_strike(p: Player, target: Player, card: CardBase, from_hand: bool,
+		revision: int, generation: int) -> bool:
+	var sub = card.sub_type
+	var declared: Array[Player] = [target]
+	turn_manager.use_strike()
+	var base_damage = 1 + p.consume_wine_bonus() + _rage_bonus(p)
+	deck.discard(card)
+	var action = _record_card_action(p, card, CardActionEvent.Kind.USE, from_hand, false, declared)
+	if await _before_philipp_english(action, sub, declared, base_damage) == CHOICE_INVALID \
+			or await _before_heinrich_card_effect(action, sub) == CHOICE_INVALID \
+			or await _record_strike_played(p) == CHOICE_INVALID or _game_over \
+			or revision != turn_manager.get_context_revision() or generation != _dying_lifecycle_generation:
+		_abandon_card_actions([action])
+		return false
+	_sync_all_ui()
+	var element = EffectChain.DamageType.PHYSICAL
+	match sub:
+		CardData.CardSubType.FIRE_STRIKE:
+			element = EffectChain.DamageType.FIRE
+		CardData.CardSubType.THUNDER_STRIKE:
+			element = EffectChain.DamageType.THUNDER
+	var dealt = await _execute_single_strike(p, target, card, sub, element, base_damage, false, declared, true, action.philipp_unrespondable)
+	if (dealt is int and dealt == CHOICE_INVALID) or revision != turn_manager.get_context_revision():
+		_abandon_card_actions([action])
+		return false
+	if dealt and (_game_over or revision != turn_manager.get_context_revision()
+			or await _try_calamity_transfer(p) == CHOICE_INVALID):
+		_abandon_card_actions([action])
+		return false
+	_complete_card_actions([action])
+	if from_hand and p.has_steve_learning():
+		await _maybe_steve_review_play_strike(p, action)
+	return true
+
+var _steve_review_play_target_override: Callable
+
+# UB-Q5: a granted stage has a legal play actor, while its full turn still
+# belongs to the giver. The original paid Strike is an eligible discard.
+func _maybe_steve_review_play_strike(p: Player, prior: CardActionEvent) -> void:
+	var ledger = turn_manager.rounds
+	if ledger == null or ledger.round_id <= 0 or not prior.settlement_completed:
+		return
+	var round_id = ledger.round_id
+	var revision = turn_manager.get_context_revision()
+	var generation = _dying_lifecycle_generation
+	var reset = p.general_reset_revision
+	var card = prior.card
+	var valid = func():
+		return not _game_over and generation == _dying_lifecycle_generation \
+			and revision == turn_manager.get_context_revision() and ledger == turn_manager.rounds \
+			and round_id == ledger.round_id and p.general_reset_revision == reset \
+			and p.has_steve_learning() and _skill_active_for_turn(p, "复习") \
+			and turn_manager.get_turn_actor_key() != p.seat_index and _can_use_play_skill(p) \
+			and turn_manager.can_play_strike(p.strike_limit()) and p.steve_review_round != round_id \
+			and deck.discard_top() == card
+	if not valid.call(): return
+	var candidates = _get_strike_targets(p)
+	if candidates.is_empty(): return
+	var previous_input = _input_seat
+	var picked := -1
+	if _steve_review_play_target_override.is_valid():
+		picked = await _steve_review_play_target_override.call(p, card, candidates.duplicate(), valid)
+	elif _is_human(p):
+		_set_input_player(p)
+		var labels = candidates.map(func(target): return target.player_name)
+		picked = await _show_choice_popup("【复习】选择使用弃牌堆顶【%s】的目标" % card.card_name, labels, valid)
+	if not _game_over and generation == _dying_lifecycle_generation:
+		_input_seat = previous_input
+	if picked < 0 or picked >= candidates.size() or not valid.call(): return
+	var target = candidates[picked]
+	if not _get_strike_targets(p).has(target): return
+	if await _check_christine_ei(p, "复习") != 0 or not valid.call(): return
+	if await _check_tim_breath(p, "复习") == CHOICE_INVALID or not valid.call() or not _get_strike_targets(p).has(target):
+		return
+	if deck.take_discard_top(card) == null: return
+	p.steve_review_round = round_id
+	_history_event("skill", "%s 发动【复习】" % p.player_name, p, [target])
+	await _resolve_single_play_strike(p, target, card, false, revision, generation)
 
 # 单个目标的杀结算（防具 → 雌雄 → 响应 → 伤害）：单目标杀与【方天画戟】多目标杀共用
 # 杀次数/手牌/酒 buff 已在调用方消耗

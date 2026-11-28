@@ -75,6 +75,7 @@ func run():
 	await check_steve_review_second_duel_strike()
 	await check_steve_review_breath_rewards()
 	await check_steve_review_dismantled_mount()
+	await check_steve_review_granted_play()
 	await check_paid_follower_and_woman_breath()
 	await check_paid_skill_after_breath_dying()
 	await check_good_deed_breath_window()
@@ -629,6 +630,60 @@ func check_steve_review_dismantled_mount():
 		check(steve.hp == steve_hp - (0 if has_second else 1) and jackie.hp == jackie_hp - (1 if has_second else 0)
 			and (not has_second or (events.back().card == second and events.back().kind == CardActionEvent.Kind.RESPONSE)),
 			"UB-Q23 equipping the mount leaves the Duel's actual second Strike requirement intact")
+		await dispose_game(game)
+
+func check_steve_review_granted_play():
+	for repeat_strike_legal in [false, true]:
+		var game: GameManager = tim_fixture(self)
+		var donor: Player = game.players[0]
+		var steve: Player = game.players[1]
+		var original_target: Player = game.players[2]
+		donor.general_name = "麦克斯·欧尼斯特"
+		steve.general_name = "史蒂夫·UB"
+		steve.steve_learning_enabled = true
+		steve.tim_breath_enabled = false
+		game.turn_manager.current_phase = TurnManager.Phase.START
+		game._meiyong_override = func(): return true
+		game._meiyong_option_override = func(): return 2
+		game._meiyong_target_override = func(): return steve
+		if repeat_strike_legal:
+			steve.equip_card_to_slot("weapon", CardBase.create(CardData.CardSubType.ZHUGE_LIANNU))
+		var picked_cards: Array[CardBase] = []
+		game._steve_review_play_target_override = func(picked_by, card, candidates, allowed):
+			if picked_by != steve or not allowed.call(): return -1
+			picked_cards.append(card)
+			return -1 if picked_cards.size() == 1 else candidates.find(donor)
+		var actions: Array[CardActionEvent] = []
+		game.card_action_completed.connect(func(event: CardActionEvent):
+			if event.actor_body == steve: actions.append(event))
+		var run_play = func():
+			var first = CardBase.create(CardData.CardSubType.STRIKE)
+			steve.determined_cards.append(first)
+			await game.execute_card_on_target(original_target, first.sub_type)
+			check(picked_cards.size() == (1 if repeat_strike_legal else 0)
+				and steve.steve_review_round == -1 and game.deck.discard_top() == first,
+				"UB-Q5/Q14 a declined or quota-blocked Review leaves the round intact")
+			if repeat_strike_legal:
+				var second = CardBase.create(CardData.CardSubType.FIRE_STRIKE)
+				steve.determined_cards.append(second)
+				await game.execute_card_on_target(original_target, second.sub_type)
+				check(game.turn_manager.get_turn_actor_key() == donor.seat_index and game._play_actor() == steve
+					and game.turn_manager.strikes_used() == 3 and picked_cards == [first, second],
+					"UB-Q5 a replay is a normal third Strike use by the gifted play actor")
+				check(actions.size() == 3 and actions[2].card == second and not actions[2].from_hand
+					and actions[2].turn_owner_key == donor.seat_index and donor.hp == donor.max_hp - 1
+					and game.deck._discard.count(second) == 1,
+					"UB-Q5 Review strikes a new legal target with the original discard object")
+				var third = CardBase.create(CardData.CardSubType.STRIKE)
+				steve.determined_cards.append(third)
+				await game.execute_card_on_target(original_target, third.sub_type)
+				check(picked_cards.size() == 2 and actions.size() == 4
+					and steve.steve_review_round == game.turn_manager.rounds.round_id,
+					"UB-Q14 accepting a later Review spends the shared round limit")
+			game.end_play_phase()
+		run_play.call_deferred()
+		check(await game._maybe_meiyong(donor) == 1 and game.turn_manager.current_phase == TurnManager.Phase.START,
+			"UB-Q5 real Max-granted PLAY resumes the donor's normal START")
 		await dispose_game(game)
 
 func check_remote_breath_reward_owner():
