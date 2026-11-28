@@ -1073,9 +1073,11 @@ func _update_player_panel(panel: Control, player: Player):
 
 	var prep_indicator: Label = panel.get_meta("prep_indicator")
 	var farming_visible = _david_rules_enabled and player.general_name == "大卫·法米尔"
-	prep_indicator.visible = player.general_name in ["里奥·普利威尔", "克里斯·西弗"] or farming_visible
+	var eggs_visible = player.general_name == "克里斯·西弗" or player.has_steve_borrowed_skill("火龙") \
+		or (player.steve_learning_enabled and player.fire_dragon_eggs > 0)
+	prep_indicator.visible = player.general_name == "里奥·普利威尔" or eggs_visible or farming_visible
 	prep_indicator.size.x = 116 if farming_visible else 56
-	prep_indicator.text = "空田:%d 好田:%d" % [player.farm_empty_fields, player.farm_good_fields] if farming_visible else ("火龙蛋:%d" % player.fire_dragon_eggs if player.general_name == "克里斯·西弗" else "预习:%d" % player.prep_tokens)
+	prep_indicator.text = "空田:%d 好田:%d" % [player.farm_empty_fields, player.farm_good_fields] if farming_visible else ("火龙蛋:%d" % player.fire_dragon_eggs if eggs_visible else "预习:%d" % player.prep_tokens)
 
 	panel.set_meta("player", player)
 
@@ -1178,11 +1180,7 @@ func start_game():
 	var dragon_state_ready = units_ready and fire_dragon_state.initialize(unit_registry)
 	assert(dragon_state_ready, "Invalid unit/fire dragon state")
 	if not dragon_state_ready: return
-	for p in players:
-		if fire_dragon_state.grant_start_egg(p):
-			# _ready captured before registry initialization. Recapture now, before
-			# dealing any initial cards/awakening, so Sage restores the initial egg.
-			p.capture_game_start_state()
+	_grant_initial_dragon_eggs()
 	if game_mode == MODE_AMBITIOUS_IDENTITY:
 		_ambitious_state = AmbitiousIdentityState.new()
 		var ambitious_ready = _ambitious_state.initialize(players)
@@ -1839,13 +1837,32 @@ func _show_medicine_picker(selections: Array, allowed: Callable) -> int:
 	box.add_child(cancel)
 	return await _wait_choice_prompt(overlay, answer, allowed)
 
+func _grant_initial_dragon_eggs() -> void:
+	var chris_granted = false
+	for p in players:
+		if p.general_name == "克里斯·西弗" and fire_dragon_state.grant_start_egg(p):
+			chris_granted = true
+			# The registry was initialized after Player._ready took its snapshot.
+			p.capture_game_start_state()
+	if not chris_granted: return
+	for p in players:
+		if not p.has_steve_learning(): continue
+		p.steve_learned_skill = "火龙"
+		if fire_dragon_state.grant_start_egg(p):
+			p.capture_game_start_state()
+
+func _has_fire_dragon_skill(p: Player) -> bool:
+	return p.has_general_skill("克里斯·西弗") or p.has_steve_borrowed_skill("火龙")
+
 func _fire_dragon_skill_suppressed(id: String) -> bool:
 	if id.is_empty(): return false
 	var owner: Player = unit_registry.entry(id).get("summoner")
-	return is_instance_valid(owner) and _benny_has_skill_loss(owner, "火龙")
+	if not is_instance_valid(owner): return false
+	# Seals pause skill use but do not remove the skill behind an existing dragon.
+	return _benny_has_skill_loss(owner, "火龙") or (owner.steve_learning_enabled and owner.steve_learned_skill != "火龙")
 
 func _can_play_egg(p: Player) -> bool:
-	return _can_use_play_skill(p) and p.general_name == "克里斯·西弗" \
+	return _can_use_play_skill(p) and _has_fire_dragon_skill(p) \
 		and not _benny_has_skill_loss(p, "火龙") and fire_dragon_state.can_heal(p, p, TurnManager.Phase.PLAY)
 
 # Egg is a skill resource, not a Peach, card payment or staff-assisted heal.
@@ -1856,7 +1873,8 @@ func _spend_egg_to_heal(p: Player, allowed: Callable) -> bool:
 	if await _check_christine_ei(p, "火龙") != 0 or not allowed.call() or p.general_reset_revision != reset \
 			or not fire_dragon_state.spend_egg(p):
 		return false
-	if await _check_tim_breath(p, "火龙", [p]) == CHOICE_INVALID or _game_over \
+	if await _learn_steve_skill(p, "火龙") == CHOICE_INVALID \
+			or await _check_tim_breath(p, "火龙", [p]) == CHOICE_INVALID or _game_over \
 			or generation != _dying_lifecycle_generation or not turn_manager.same_effect_context(revision) \
 			or not _has_character_body(p) or p.is_dead() or p.general_reset_revision != reset:
 		return false
@@ -1884,7 +1902,7 @@ func _on_egg_heal_clicked(p: Player) -> void:
 	_sync_all_ui()
 
 func _can_summon_dragon(p: Player) -> bool:
-	return _can_use_play_skill(p) and p.general_name == "克里斯·西弗" \
+	return _can_use_play_skill(p) and _has_fire_dragon_skill(p) \
 		and not _benny_has_skill_loss(p, "火龙") and fire_dragon_state.can_summon(p)
 
 func _on_summon_dragon_clicked(p: Player) -> int:
@@ -1914,7 +1932,7 @@ func _summon_dragon_pending_choice(p: Player, lease: int) -> int:
 	# selected originals have left the hand, but all other conditions must hold.
 	var valid = func():
 		return _summon_dragon_pending.get(p) == lease and generation == _dying_lifecycle_generation \
-			and _can_use_play_skill(p) and p.general_name == "克里斯·西弗" \
+			and _can_use_play_skill(p) and _has_fire_dragon_skill(p) \
 			and not _benny_has_skill_loss(p, "火龙") and turn_manager.same_effect_context(revision) and registry_generation == unit_registry.generation() \
 			and p.fire_dragon_eggs == eggs and fire_dragon_state.can_heal(p, p, TurnManager.Phase.PLAY) \
 			and not fire_dragon_state.has_dragon(p)
@@ -1929,7 +1947,9 @@ func _summon_dragon_pending_choice(p: Player, lease: int) -> int:
 	var paid_egg = fire_dragon_state.spend_egg(p)
 	assert(paid_egg, "Validated summon must pay its egg")
 	if not paid_egg: return CHOICE_INVALID
-	if await _check_tim_breath(p, "火龙") == CHOICE_INVALID or _game_over \
+	# UB-Q18: replacing the skill after this payment does not cancel the summon.
+	if await _learn_steve_skill(p, "火龙") == CHOICE_INVALID \
+			or await _check_tim_breath(p, "火龙") == CHOICE_INVALID or _game_over \
 			or generation != _dying_lifecycle_generation or not turn_manager.same_effect_context(revision) \
 			or registry_generation != unit_registry.generation() or _summon_dragon_pending.get(p) != lease:
 		return CHOICE_INVALID
@@ -2642,7 +2662,7 @@ func _ai_roar_index(actor: Player, options: Array) -> int:
 	return chosen
 
 func _run_ai_dragon_skills(actor: Player, valid: Callable):
-	if not valid.call() or actor.general_name != "克里斯·西弗": return
+	if not valid.call() or not _has_fire_dragon_skill(actor): return
 	var can_roar = func(): return _ai_roar_index(actor, _roar_options(actor)) >= 0 and not _play_skill_execution_busy()
 	if can_roar.call() and await ai_pacer.before_action(self, valid, can_roar):
 		if valid.call() and can_roar.call(): await _perform_roar(actor)
@@ -18288,7 +18308,7 @@ func _rescue_options(rescuer: Player, dying: Player) -> Array[int]:
 		if sub == CardData.CardSubType.PEACH and _can_pay_farming_peach(rescuer):
 			options.append(RESCUE_FIELD_PEACH)
 	if _can_offer_philipp_han_rescue(rescuer): options.append(RESCUE_HAN)
-	if rescuer == dying and _egg_rescue_turns.get(dying) == rescuer and rescuer.has_general_skill("克里斯·西弗") \
+	if rescuer == dying and _egg_rescue_turns.get(dying) == rescuer and _has_fire_dragon_skill(rescuer) \
 		and not _benny_has_skill_loss(rescuer, "火龙") and fire_dragon_state.can_heal(rescuer, rescuer, turn_manager.current_phase):
 		options.append(RESCUE_EGG)
 	return options
@@ -19041,12 +19061,11 @@ func _sync_all_ui():
 	else:
 		_play_btn.disabled = true
 	var human_play = _play_btn.visible and my_turn
-	var is_chris = human_play and play_actor.general_name == "克里斯·西弗"
-	_egg_heal_btn.visible = is_chris and _can_play_egg(play_actor)
+	_egg_heal_btn.visible = human_play and _can_play_egg(play_actor)
 	_egg_heal_btn.disabled = _egg_heal_pending
-	_summon_dragon_btn.visible = is_chris and _can_summon_dragon(play_actor)
+	_summon_dragon_btn.visible = human_play and _can_summon_dragon(play_actor)
 	_summon_dragon_btn.disabled = not _summon_dragon_pending.is_empty()
-	_roar_btn.visible = is_chris and not _roar_options(play_actor).is_empty()
+	_roar_btn.visible = human_play and not _roar_options(play_actor).is_empty()
 	_roar_btn.disabled = _roar_pending
 	_basketball_strike_btn.visible = human_play and play_actor.basketball_marks > 0 and _can_use_basketball_strike(play_actor)
 	_basketball_strike_btn.disabled = _play_skill_execution_busy()
@@ -19063,10 +19082,9 @@ func _process(delta: float):
 	if is_instance_valid(_egg_heal_btn) and turn_manager != null and not players.is_empty():
 		var p_actor = _play_actor()
 		var h_play = not _game_over and _play_btn.visible and _is_human(p_actor)
-		var is_chris_p = h_play and p_actor.general_name == "克里斯·西弗"
-		_egg_heal_btn.visible = is_chris_p and _can_play_egg(p_actor)
-		_summon_dragon_btn.visible = is_chris_p and _can_summon_dragon(p_actor)
-		_roar_btn.visible = is_chris_p and not _roar_options(p_actor).is_empty()
+		_egg_heal_btn.visible = h_play and _can_play_egg(p_actor)
+		_summon_dragon_btn.visible = h_play and _can_summon_dragon(p_actor)
+		_roar_btn.visible = h_play and not _roar_options(p_actor).is_empty()
 		_basketball_strike_btn.visible = h_play and p_actor.basketball_marks > 0 and _can_use_basketball_strike(p_actor)
 		_basketball_strike_btn.disabled = _play_skill_execution_busy()
 	# 倒计时：先扣每步 30 秒，耗尽后扣整局储备；储备也耗尽才超时

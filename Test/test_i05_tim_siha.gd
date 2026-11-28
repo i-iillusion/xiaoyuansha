@@ -68,6 +68,8 @@ func run():
 	await check_steve_sao_loss_during_equipment_swap()
 	await check_steve_learned_awakening()
 	await check_steve_dual_overlord_duel()
+	await check_steve_opening_dragon_egg()
+	await check_steve_dragon_actions()
 	await check_paid_follower_and_woman_breath()
 	await check_paid_skill_after_breath_dying()
 	await check_good_deed_breath_window()
@@ -306,6 +308,100 @@ func check_steve_dual_overlord_duel():
 		game.turn_manager.use_card("duel")
 		check(not game._trick_quota_available(attacker, CardData.CardSubType.DUEL),
 			"UB-Q16 a held Overlord caps Duel at three")
+		await dispose_game(game)
+
+func check_steve_opening_dragon_egg():
+	for chris_present in [false, true]:
+		var game: GameManager = tim_fixture(self)
+		var chris: Player = game.players[3]
+		var steve: Player = game.players[4]
+		if chris_present: chris.general_name = "克里斯·西弗"
+		steve.general_name = "史蒂夫·UB"
+		steve.steve_learning_enabled = true
+		steve.capture_game_start_state()
+		game._grant_initial_dragon_eggs()
+		check(chris.fire_dragon_eggs == (1 if chris_present else 0)
+			and steve.fire_dragon_eggs == (1 if chris_present else 0)
+			and steve.has_steve_borrowed_skill("火龙") == chris_present,
+			"UB-Q8 Steve receives a separate opening egg and Dragon skill only alongside Chris")
+		steve.steve_learned_skill = "女人"
+		steve.fire_dragon_eggs = 0
+		game._grant_initial_dragon_eggs()
+		check(steve.steve_learned_skill == "女人" and steve.fire_dragon_eggs == 0,
+			"UB-Q8 a duplicate setup call cannot re-grant the opening skill or egg")
+		steve.restore_game_start_state()
+		check(steve.fire_dragon_eggs == (1 if chris_present else 0)
+			and steve.has_steve_borrowed_skill("火龙") == chris_present,
+			"UB-Q8 the snapshot reflects the opening skill and egg")
+		await dispose_game(game)
+
+func check_steve_dragon_actions():
+	for breath in [false, true]:
+		var game: GameManager = tim_fixture(self)
+		var steve: Player = game.players[0]
+		var chris: Player = game.players[3]
+		steve.general_name = "史蒂夫·UB"
+		steve.steve_learning_enabled = true
+		chris.general_name = "克里斯·西弗"
+		game._grant_initial_dragon_eggs()
+		for i in 3: steve.determined_cards.append(CardBase.create(CardData.CardSubType.STRIKE))
+		var costs: Array = []
+		game._tim_breath_ask_override = func(_tim, actor, skill, _valid):
+			if actor == steve and skill == "火龙":
+				costs.append([steve.fire_dragon_eggs, steve.hand_size(), game.unit_registry.turn_units().size()])
+				return breath
+			return false
+		game._rps_override = func(p):
+			return GameManager.RPS_SCISSORS if p == steve else GameManager.RPS_ROCK
+		game._tim_breath_win_override = func(_t, _a, _o, _v): return {"mode":"damage"}
+		check(game._can_summon_dragon(steve) and await game._perform_summon_dragon(steve) == 1,
+			"UB-Q9/Q18 Steve hatches with his opening skill, including after a paid Breath")
+		var dragons = game.unit_registry.turn_units()
+		check(costs == [[0, 0, 0]] and dragons.size() == 1
+			and game.unit_registry.entry(game.unit_registry.id_for(dragons[0])).summoner == steve
+			and steve.steve_learned_skill == ("呼吸" if breath else "火龙"),
+			"UB-Q18 Breath observes paid costs and the original summon still creates Steve's dragon")
+		if breath and dragons.size() == 1:
+			var dragon: Player = dragons[0]
+			var id = game.unit_registry.id_for(dragon)
+			var turns = game.turn_manager
+			var phases: Array = []
+			turns.phase_changed.disconnect(game._on_phase_changed)
+			turns.phase_changed.connect(func(_old, phase, _seat):
+				if turns.current_unit_id == id: phases.append(phase))
+			turns.phase_changed.connect(game._on_phase_changed)
+			game._medicine_choice_override = func(_p, _choices): return "cancel"
+			game.end_play_phase()
+			check(game._play_actor() == game.players[1] and game.fire_dragon_state.turn_count(id) == 1
+				and phases.has(TurnManager.Phase.JUDGE) and phases.has(TurnManager.Phase.DRAW)
+				and phases.has(TurnManager.Phase.DISCARD) and not phases.has(TurnManager.Phase.PLAY),
+				"UB-Q10 the existing dragon judges, draws and discards without a play stage")
+			for i in range(1, 5):
+				game._play_actor().hand.clear()
+				game.end_play_phase()
+			steve.hand.clear()
+			game.end_play_phase()
+			check(game.fire_dragon_state.turn_count(id) == 2 and steve.fire_dragon_eggs == 0,
+				"UB-Q10 a suppressed dragon does not grant its second-turn egg")
+			steve.steve_learned_skill = "火龙"
+			for i in range(1, 5):
+				game._play_actor().hand.clear()
+				game.end_play_phase()
+			steve.hand.clear()
+			game.end_play_phase()
+			check(game._play_actor() == dragon and game.fire_dragon_state.turn_count(id) == 3
+				and steve.fire_dragon_eggs == 0, "UB-Q10 a restored dragon plays without a catch-up egg")
+		steve.hp = 0
+		steve.fire_dragon_eggs = 1
+		steve.steve_learned_skill = "女人"
+		game._egg_rescue_turns[steve] = steve
+		check(not game._rescue_options(steve, steve).has(GameManager.RESCUE_EGG)
+			and steve.fire_dragon_eggs == 1, "UB-Q11 a retained egg is unavailable after changing skills")
+		steve.steve_learned_skill = "火龙"
+		game._tim_breath_ask_override = func(_t, _a, _s, _v): return false
+		check(await game._use_rescue_card(steve, steve, GameManager.RESCUE_EGG)
+			and steve.hp == 2 and steve.fire_dragon_eggs == 0,
+			"UB-Q11 holding Fire Dragon permits egg payment in Steve's own rescue window")
 		await dispose_game(game)
 
 func check_remote_breath_reward_owner():
