@@ -70,6 +70,7 @@ func run():
 	await check_steve_dual_overlord_duel()
 	await check_steve_opening_dragon_egg()
 	await check_steve_dragon_actions()
+	await check_steve_sao_preemption()
 	await check_paid_follower_and_woman_breath()
 	await check_paid_skill_after_breath_dying()
 	await check_good_deed_breath_window()
@@ -402,6 +403,48 @@ func check_steve_dragon_actions():
 		check(await game._use_rescue_card(steve, steve, GameManager.RESCUE_EGG)
 			and steve.hp == 2 and steve.fire_dragon_eggs == 0,
 			"UB-Q11 holding Fire Dragon permits egg payment in Steve's own rescue window")
+		await dispose_game(game)
+
+func check_steve_sao_preemption():
+	for scenario in ["steve_first", "amputee_first", "decline_first", "learns_now"]:
+		var game: GameManager = tim_fixture(self)
+		game.lan_enabled = false
+		game.players[1].tim_breath_enabled = false
+		var steve: Player = game.players[3] if scenario == "amputee_first" else game.players[1]
+		var amputee: Player = game.players[1] if scenario == "amputee_first" else game.players[3]
+		var equipper: Player = game.players[2]
+		steve.general_name = "史蒂夫·UB"
+		steve.steve_learning_enabled = true
+		amputee.general_name = "安普提·斯丢皮得"
+		game.turn_manager.current_player_idx = amputee.seat_index
+		game.turn_manager.play_actor_idx = amputee.seat_index
+		amputee.hand.append(null)
+		game._sao_type_override = func(): return "weapon"
+		await game._do_sao_hide(amputee, false)
+		var original = amputee.get_hidden_equipment_card("weapon")
+		check(original != null and steve.has_steve_borrowed_skill("苕"),
+			"UB-Q19 native Sao activates on a real paid hide and is learned")
+		var received = CardBase.create(CardData.CardSubType.HIDDEN_EQUIPMENT)
+		received.hidden_category = "weapon"
+		if scenario == "learns_now":
+			steve.steve_learned_skill = "女人"
+		else:
+			steve.equip_hidden_card_to_slot("weapon", received)
+		game.turn_manager.current_player_idx = equipper.seat_index
+		game.turn_manager.play_actor_idx = equipper.seat_index
+		equipper.hand.append(null)
+		var calls: Array[bool] = []
+		game._sao_reveal_override = func():
+			calls.append(true)
+			return scenario != "decline_first" or calls.size() == 2
+		var sub = CardData.CardSubType.QILING_BOW
+		var winner = steve if scenario == "steve_first" else amputee
+		var blocked = await game._try_sao_preempt(equipper, sub, "weapon")
+		check(blocked and winner.get_equipment_card("weapon") == (received if winner == steve else original)
+			and winner.get_equipment_card("weapon").sub_type == sub and equipper.hand_size() == 1
+			and calls.size() == (2 if scenario == "decline_first" else 1),
+			"UB-Q19 seat priority, declining, or learning on native activation: " + scenario)
+		check(steve.has_steve_borrowed_skill("苕"), "UB-Q19 a successful native preemption is learned")
 		await dispose_game(game)
 
 func check_remote_breath_reward_owner():

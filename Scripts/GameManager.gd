@@ -9629,6 +9629,11 @@ func _do_sao_hide(p: Player, replace: bool) -> void:
 		_:
 			slot = p.get_free_mount_slot()
 			type_name = "坐骑"
+	var learned = await _learn_steve_skill(p, "苕")
+	if learned == CHOICE_INVALID:
+		paid_deck.discard(source)
+		_sync_all_ui()
+		return
 	var breath = await _check_tim_breath(p, "苕")
 	if breath == CHOICE_INVALID or hide_generation != _dying_lifecycle_generation \
 			or not turn_manager.same_effect_context(hide_context) or not _can_use_play_skill(p) \
@@ -9724,6 +9729,7 @@ func _do_sao_reveal(p: Player) -> int:
 	var ei_sao_rev = await _check_christine_ei(p, "苕")
 	if ei_sao_rev == CHOICE_INVALID or not valid.call(): return CHOICE_INVALID
 	if ei_sao_rev == 1: return 0
+	if await _learn_steve_skill(p, "苕") == CHOICE_INVALID or not valid.call(): return CHOICE_INVALID
 	if await _check_tim_breath(p, "苕") == CHOICE_INVALID or not valid.call(): return CHOICE_INVALID
 	var revealed = _reveal_hidden_slot_as(p, reveal_slot, source, chosen)
 	if not revealed: return CHOICE_INVALID
@@ -9806,6 +9812,10 @@ func _reveal_hidden_slot_as(p: Player, slot: String, source: CardBase,
 
 # C-S1～3：抢先只适用于其他角色尚未成功声明的唯一武器/防具。
 # true 表示原装备动作应停止（已被抢先，或等待后动作失效）；从未先收取手牌。
+func _has_sao_skill(p: Player) -> bool:
+	return p.is_alive() and (p.has_general_skill("安普提·斯丢皮得") or p.has_steve_borrowed_skill("苕")) \
+		and _skill_active_for_turn(p, "苕")
+
 func _try_sao_preempt(equipper: Player, sub: CardData.CardSubType, type_key: String, independent: Callable = Callable()) -> bool:
 	if not ["weapon", "armor"].has(type_key) or equipment_pool.is_claimed(sub):
 		return false
@@ -9825,16 +9835,16 @@ func _try_sao_preempt(equipper: Player, sub: CardData.CardSubType, type_key: Str
 			and _equipment_resource_for_pick(equipper, type_key) == old_equipment
 	if not action_valid.call():
 		return true
+	# UB-Q19: players are kept in fixed seat order. Learning needs an actual
+	# activation, so a Steve who lacks Sao cannot cut ahead of the native user.
 	for owner in players:
-		if owner == equipper or owner.general_name != "安普提·斯丢皮得" or not owner.is_alive() or owner.philipp_sealed \
-				or _benny_has_skill_loss(owner, "苕"):
+		if owner == equipper or not _has_sao_skill(owner):
 			continue
 		var original = owner.get_hidden_equipment_card(type_key)
 		if original == null or not _hidden_declaration_options(original).has(sub):
 			continue
 		var owner_valid = func():
-			return players.has(owner) and owner.is_alive() and not owner.philipp_sealed and owner.general_name == "安普提·斯丢皮得" \
-				and not _benny_has_skill_loss(owner, "苕") \
+			return players.has(owner) and _has_sao_skill(owner) \
 				and owner.get_hidden_equipment_card(type_key) == original \
 				and not equipment_pool.is_claimed(sub) and _hidden_declaration_options(original).has(sub)
 		var choice_valid = func(): return action_valid.call() and owner_valid.call()
@@ -9856,6 +9866,7 @@ func _try_sao_preempt(equipper: Player, sub: CardData.CardSubType, type_key: Str
 			continue
 		if _reveal_hidden_slot_as(owner, type_key, original, sub):
 			_public_result("%s 抢先明置【%s】，%s 本次未装备，手牌未消耗" % [owner.player_name, CardData.get_type_name(sub), equipper.player_name])
+			await _learn_steve_skill(owner, "苕")
 			return true
 	return false
 
