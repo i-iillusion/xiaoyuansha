@@ -5229,7 +5229,69 @@ func _ask_basic_card_responses(p: Player, expected: CardData.CardSubType, prompt
 func _ask_basic_card_response(p: Player, expected: CardData.CardSubType, prompt: Callable, decision: Callable = Callable()) -> bool:
 	return await _ask_basic_card_response_result(p, expected, prompt, decision) == BasicResponseOutcome.PAID
 
-func _ask_basic_card_response_result(p: Player, expected: CardData.CardSubType, prompt: Callable, decision: Callable = Callable()) -> BasicResponseOutcome:
+var _steve_review_override: Callable
+
+# The response loop supplies the exact preceding settlement and a legal open
+# response. Merely finding a matching card in the discard pile is insufficient.
+func _try_steve_basic_review(p: Player, expected: CardData.CardSubType, prior: CardActionEvent) -> BasicResponseOutcome:
+	var ledger = turn_manager.rounds
+	var revision = turn_manager.get_context_revision()
+	var generation = _dying_lifecycle_generation
+	var reset = p.general_reset_revision
+	var round_id = ledger.round_id if ledger != null else -1
+	var card = prior.card
+	var response_material: Array[CardBase] = [card]
+	var current = func():
+		return not _game_over and generation == _dying_lifecycle_generation \
+			and turn_manager.same_effect_context(revision) and ledger == turn_manager.rounds \
+			and ledger != null and round_id == ledger.round_id and _has_character_body(p) \
+			and p.is_alive() and not _is_kneeling(p) and p.general_reset_revision == reset
+	var allowed = func():
+		return current.call() and p.has_steve_learning() and _skill_active_for_turn(p, "复习") \
+			and turn_manager.get_turn_actor_key() != p.seat_index and round_id > 0 and p.steve_review_round != round_id \
+			and prior.settlement_completed and prior.turn_id == turn_manager.turn_id \
+			and prior.kind == CardActionEvent.Kind.RESPONSE and deck.discard_top() == card \
+			and HandPayment.find_response_index(response_material, expected) == 0
+	if not allowed.call(): return BasicResponseOutcome.DECLINED
+	var previous_input = _input_seat
+	var answer := -1
+	if _steve_review_override.is_valid():
+		answer = await _steve_review_override.call(p, card, allowed)
+	elif _is_human(p):
+		_set_input_player(p)
+		answer = await _show_choice_popup("【复习】是否打出弃牌堆顶的【%s】？" % card.card_name, ["复习并打出"], allowed)
+	if not current.call(): return BasicResponseOutcome.INVALIDATED
+	_input_seat = previous_input
+	if answer != 0 or not allowed.call(): return BasicResponseOutcome.DECLINED
+	var ei = await _check_christine_ei(p, "复习")
+	if ei == CHOICE_INVALID or not current.call(): return BasicResponseOutcome.INVALIDATED
+	if ei != 0 or not allowed.call(): return BasicResponseOutcome.DECLINED
+	var peach_rewards: Array[CardBase] = []
+	if await _check_tim_breath(p, "复习", [], Callable(), peach_rewards) == CHOICE_INVALID or not current.call():
+		return BasicResponseOutcome.INVALIDATED
+	var top = deck.discard_top()
+	var replay_peach = top != null and peach_rewards.has(top)
+	if not p.has_steve_learning() or not _skill_active_for_turn(p, "复习") or p.steve_review_round == round_id \
+			or (top != card and not replay_peach):
+		return BasicResponseOutcome.DECLINED
+	if deck.take_discard_top(top) == null: return BasicResponseOutcome.DECLINED
+	p.steve_review_round = round_id
+	_history_event("skill", "%s 发动【复习】" % p.player_name, p)
+	if replay_peach:
+		# UB-Q21: this is its own card use; it cannot pay the interrupted Strike.
+		deck.discard(top)
+		var peach = _record_card_action(p, top, CardActionEvent.Kind.USE, false, false, [p])
+		if await _before_heinrich_card_effect(peach, peach.sub_type) == CHOICE_INVALID or not current.call():
+			_abandon_card_actions([peach])
+			return BasicResponseOutcome.INVALIDATED
+		if p.hp < p.max_hp: _heal_with_staff(p)
+		_complete_card_actions([peach])
+		_sync_all_ui()
+		return BasicResponseOutcome.DECLINED
+	return await _settle_basic_response(p, card, expected, revision, generation, false)
+
+func _ask_basic_card_response_result(p: Player, expected: CardData.CardSubType, prompt: Callable,
+		decision: Callable = Callable(), completed: Array = []) -> BasicResponseOutcome:
 	if _game_over or not _has_character_body(p) or not p.is_alive() or _is_kneeling(p):
 		return BasicResponseOutcome.INVALIDATED
 	var offer_gang_dodge = expected == CardData.CardSubType.DODGE and _is_human(p) and not decision.is_valid() \
@@ -5275,8 +5337,12 @@ func _ask_basic_card_response_result(p: Player, expected: CardData.CardSubType, 
 	var used_card = HandPayment.take_player_response(p, expected)
 	if used_card == null:
 		return BasicResponseOutcome.DECLINED
+	return await _settle_basic_response(p, used_card, expected, revision, generation, true, completed)
+
+func _settle_basic_response(p: Player, used_card: CardBase, expected: CardData.CardSubType,
+		revision: int, generation: int, from_hand: bool, completed: Array = []) -> BasicResponseOutcome:
 	deck.discard(used_card)
-	var action = _record_card_action(p, used_card, CardActionEvent.Kind.RESPONSE, true, false)
+	var action = _record_card_action(p, used_card, CardActionEvent.Kind.RESPONSE, from_hand, false)
 	if await _before_heinrich_card_effect(action, action.sub_type) == CHOICE_INVALID:
 		_abandon_card_actions([action])
 		return BasicResponseOutcome.INVALIDATED
@@ -5296,6 +5362,7 @@ func _ask_basic_card_response_result(p: Player, expected: CardData.CardSubType, 
 			_abandon_card_actions([action])
 			return BasicResponseOutcome.INVALIDATED
 	_complete_card_actions([action])
+	if action.settlement_completed and p.has_steve_learning(): completed.append(action)
 	_sync_all_ui()
 	return BasicResponseOutcome.PAID
 
@@ -7644,7 +7711,9 @@ func _play_duel(attacker: Player, target: Player, ignore_distance: bool = false,
 			break
 		var double_for_bawang = attacker_overlord if current == target else target_overlord
 		var reason = "抽烟" if boosted_duel and current == target else ("霸王" if double_for_bawang else "")
-		var can_respond = await _ask_basic_card_response_result(current, CardData.CardSubType.STRIKE, _show_duel_prompt.bind(not reason.is_empty(), reason))
+		var first_response: Array = []
+		var can_respond = await _ask_basic_card_response_result(current, CardData.CardSubType.STRIKE,
+			_show_duel_prompt.bind(not reason.is_empty(), reason), Callable(), first_response)
 		if _game_over or not turn_manager.same_effect_context(response_revision) or not current.is_alive() or not other.is_alive() or _is_kneeling(current) or _is_kneeling(other):
 			return CHOICE_INVALID
 
@@ -7653,13 +7722,16 @@ func _play_duel(attacker: Player, target: Player, ignore_distance: bool = false,
 		if can_respond == BasicResponseOutcome.PAID:
 			_update_debug("%s 出【杀】响应【决斗】" % current.player_name)
 			if not reason.is_empty():
-				if not HandPayment.has_response(current, CardData.CardSubType.STRIKE):
-					# 没有第二张杀 → 响应失败 → 受伤害
-					_update_debug("%s 无法再出【杀】，在【决斗】中失败" % current.player_name)
-					var damage = await _deal_damage_result(other, current, 1 + _rage_bonus(other) + duel_bonus, EffectChain.DamageType.PHYSICAL)
-					if damage.invalidated: return CHOICE_INVALID
-					break
-				var cont = await _ask_basic_card_response_result(current, CardData.CardSubType.STRIKE, _show_duel_second_strike_prompt.bind(reason))
+				var cont := BasicResponseOutcome.DECLINED
+				if not first_response.is_empty():
+					cont = await _try_steve_basic_review(current, CardData.CardSubType.STRIKE, first_response[0])
+				if cont == BasicResponseOutcome.DECLINED:
+					if not HandPayment.has_response(current, CardData.CardSubType.STRIKE):
+						_update_debug("%s 无法再出【杀】，在【决斗】中失败" % current.player_name)
+						var damage = await _deal_damage_result(other, current, 1 + _rage_bonus(other) + duel_bonus, EffectChain.DamageType.PHYSICAL)
+						if damage.invalidated: return CHOICE_INVALID
+						break
+					cont = await _ask_basic_card_response_result(current, CardData.CardSubType.STRIKE, _show_duel_second_strike_prompt.bind(reason))
 				if _game_over or not turn_manager.same_effect_context(response_revision) or not current.is_alive() or not other.is_alive() or _is_kneeling(current) or _is_kneeling(other):
 					return CHOICE_INVALID
 				if cont == BasicResponseOutcome.INVALIDATED:
@@ -13105,7 +13177,8 @@ func _learn_steve_skill(actor: Player, skill_id: String) -> int:
 			return CHOICE_INVALID
 	return 0
 
-func _check_tim_breath(actor: Player, skill_id: String, current_targets: Array = [], lose_handler: Callable = Callable()) -> int:
+func _check_tim_breath(actor: Player, skill_id: String, current_targets: Array = [], lose_handler: Callable = Callable(),
+		peach_rewards: Array[CardBase] = []) -> int:
 	if _game_over or not is_instance_valid(actor) or not _has_character_body(actor) or actor.is_dead() or skill_id.is_empty():
 		return 0
 	var has_tim := false
@@ -13186,7 +13259,7 @@ func _check_tim_breath(actor: Player, skill_id: String, current_targets: Array =
 			# The reward may trigger another Pat Chest by the same actor.
 			if skill_id == "拍胸脯":
 				_tim_paixiong_reward_pairs.append(paixiong_pair)
-			var wr = await _resolve_tim_breath_win(tim, actor)
+			var wr = await _resolve_tim_breath_win(tim, actor, peach_rewards)
 			if skill_id == "拍胸脯":
 				_tim_paixiong_reward_pairs.erase(paixiong_pair)
 			if wr == CHOICE_INVALID:
@@ -13277,7 +13350,7 @@ func _declare_replaced_hidden_equipment(actor: Player, card: CardBase, forbidden
 		_public_result("%s 声明被顶替的暗置装备为【%s】" % [actor.player_name, card.card_name])
 	deck.discard(card)
 
-func _resolve_tim_breath_win(tim: Player, actor: Player) -> int:
+func _resolve_tim_breath_win(tim: Player, actor: Player, peach_rewards: Array[CardBase] = []) -> int:
 	var generation = _dying_lifecycle_generation
 	var revision = turn_manager.get_context_revision()
 	var reset = tim.general_reset_revision
@@ -13440,6 +13513,8 @@ func _resolve_tim_breath_win(tim: Player, actor: Player) -> int:
 		else:
 			_apply_wine_attack_bonus(actor)
 		_complete_card_actions([b_action])
+		if chosen_sub == CardData.CardSubType.PEACH and b_action.settlement_completed:
+			peach_rewards.append(used_card)
 		_sync_all_ui()
 		return 0
 	var t_scope: Array[Player] = [actor]

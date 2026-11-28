@@ -72,6 +72,8 @@ func run():
 	await check_steve_dragon_actions()
 	await check_steve_sao_preemption()
 	await check_steve_paid_sao_declaration()
+	await check_steve_review_second_duel_strike()
+	await check_steve_review_breath_peach()
 	await check_paid_follower_and_woman_breath()
 	await check_paid_skill_after_breath_dying()
 	await check_good_deed_breath_window()
@@ -483,6 +485,94 @@ func check_steve_paid_sao_declaration():
 		check(completed == [[original, CardData.CardSubType.HIDDEN_EQUIPMENT, original if breath else null]]
 			and not game.deck._discard.has(original),
 			"UB-Q20 declaration precedes the paid action completion without a duplicate card")
+		await dispose_game(game)
+
+func check_steve_review_second_duel_strike():
+	var game: GameManager = tim_fixture(self)
+	game.lan_enabled = false
+	var jackie: Player = game.players[1]
+	var steve: Player = game.players[4]
+	jackie.general_name = "杰基·斯特朗"
+	jackie.tim_breath_enabled = false
+	steve.general_name = "史蒂夫·UB"
+	steve.steve_learning_enabled = true
+	game.turn_manager.current_player_idx = jackie.seat_index
+	game.turn_manager.play_actor_idx = jackie.seat_index
+	game._ai_response_override = func(_view, _kind, options): return options[0]
+	var events: Array[CardActionEvent] = []
+	game.card_action_completed.connect(func(event: CardActionEvent):
+		if event.actor_body == steve and event.kind == CardActionEvent.Kind.RESPONSE:
+			events.append(event))
+	var offered: Array[CardBase] = []
+	game._steve_review_override = func(_p, card, allowed):
+		if not allowed.call(): return -1
+		offered.append(card)
+		return -1 if offered.size() == 1 else 0
+	var rounds = game.turn_manager.rounds
+	for attempt in range(3):
+		events.clear()
+		var strike = CardBase.create(CardData.CardSubType.FIRE_STRIKE if attempt == 1 else CardData.CardSubType.STRIKE)
+		steve.determined_cards.append(strike)
+		var steve_hp = steve.hp
+		var jackie_hp = jackie.hp
+		await game._play_duel(jackie, steve)
+		check(events.size() == (2 if attempt == 1 else 1) and offered.size() == mini(attempt + 1, 2)
+			and steve.hp == steve_hp - (0 if attempt == 1 else 1)
+			and jackie.hp == jackie_hp - (1 if attempt == 1 else 0),
+			"UB-Q4/Q14 Review decline, acceptance and spent round lead to the normal Duel outcome")
+		if attempt == 1:
+			check(events.size() == 2 and events[0].card == strike and events[1].card == strike
+				and events[0].from_hand and not events[1].from_hand and not events[1].is_virtual
+				and game.deck._discard.count(strike) == 1 and steve.steve_review_round == rounds.round_id,
+				"UB-Q4 the second response spends the exact discard object once")
+		if attempt == 0:
+			check(steve.steve_review_round == -1 and game.deck.discard_top() == strike,
+				"UB-Q14 declining the first legal window does not spend the round or move its top card")
+	await dispose_game(game)
+
+func check_steve_review_breath_peach():
+	for second_strike_available in [false, true]:
+		var game: GameManager = tim_fixture(self)
+		game.lan_enabled = false
+		var jackie: Player = game.players[2]
+		var steve: Player = game.players[4]
+		var tim: Player = game.players[1]
+		jackie.general_name = "杰基·斯特朗"
+		steve.general_name = "史蒂夫·UB"
+		steve.steve_learning_enabled = true
+		steve.hp = steve.max_hp - (2 if second_strike_available else 0)
+		game.turn_manager.current_player_idx = jackie.seat_index
+		game.turn_manager.play_actor_idx = jackie.seat_index
+		var first = CardBase.create(CardData.CardSubType.STRIKE)
+		var second = CardBase.create(CardData.CardSubType.STRIKE)
+		var peach = CardBase.create(CardData.CardSubType.PEACH)
+		if second_strike_available: steve.determined_cards.append(second)
+		steve.determined_cards.append(first)
+		tim.determined_cards.append(peach)
+		game._ai_response_override = func(_view, _kind, options): return options[0]
+		game._steve_review_override = func(_p, card, _valid): return 0 if card == first else -1
+		game._tim_breath_ask_override = func(_tim, actor, skill, _valid): return actor == steve and skill == "复习"
+		game._rps_override = func(p):
+			return GameManager.RPS_ROCK if p == tim else GameManager.RPS_SCISSORS
+		game._tim_breath_win_override = func(_t, _a, _opts, _v):
+			return {"mode": "card", "sub": CardData.CardSubType.PEACH}
+		var events: Array[CardActionEvent] = []
+		game.card_action_completed.connect(func(event: CardActionEvent):
+			if event.actor_body in [steve, tim]: events.append(event))
+		var jackie_hp = jackie.hp
+		await game._play_duel(jackie, steve)
+		var expected_cards: Array = [first, peach, peach]
+		if second_strike_available: expected_cards.append(second)
+		check(events.map(func(event): return event.card) == expected_cards,
+			"UB-Q21 completes Tim's Peach, Steve's replay of the same object and any real second Strike in order")
+		check(events.size() >= 3 and events[1].actor_body == tim and events[2].actor_body == steve
+			and events[2].kind == CardActionEvent.Kind.USE and not events[2].from_hand
+			and not events[2].is_virtual and game.deck._discard.count(peach) == 1
+			and steve.steve_review_round == game.turn_manager.rounds.round_id,
+			"UB-Q21 Review uses the physical Peach as Steve's card once even at full health")
+		check(steve.hp == steve.max_hp - (0 if second_strike_available else 1)
+			and jackie.hp == jackie_hp - (1 if second_strike_available else 0),
+			"UB-Q21 after the Peach the Duel still depends on the actual second Strike")
 		await dispose_game(game)
 
 func check_remote_breath_reward_owner():

@@ -13,3 +13,10 @@ func discard(card: CardBase):
 
 func discard_count() -> int:
 	return _discard.size()
+
+func discard_top() -> CardBase:
+	return null if _discard.is_empty() else _discard.back()
+
+func take_discard_top(expected: CardBase) -> CardBase:
+	if expected == null or discard_top() != expected: return null
+	return _discard.pop_back()

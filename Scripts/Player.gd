@@ -79,6 +79,7 @@ func has_nathaniel_skills() -> bool:
 
 var steve_learning_enabled := false
 var steve_learned_skill := ""
+var steve_review_round := -1
 
 func has_steve_learning() -> bool:
 	return steve_learning_enabled and has_general_skill("史蒂夫·UB") and not is_dead()
@@ -341,7 +342,7 @@ const GENERAL_STATE_FIELDS = ["general_name", "gender", "awoken", "sally_first_d
 	"jack_prestige", "jack_revenge_source_id", "_benny_damage_counts",
 	"basketball_marks", "playing_basketball", "tony_match_round",
 	"christine_yourong_turn", "christine_ei_used_turn", "ei_disabled_skills",
-	"sunny_time_phase_dive_mode", "sunny_time_phase_dive_turn", "tim_borrowed_yourong_turn", "steve_learned_skill"]
+	"sunny_time_phase_dive_mode", "sunny_time_phase_dive_turn", "tim_borrowed_yourong_turn", "steve_learned_skill", "steve_review_round"]
 # I05c-3a: limited-skill state belongs to the general, identities do not.
 var spy_used := false
 # I05b-2a: general-card resources, restored by Sage; not physical cards.
