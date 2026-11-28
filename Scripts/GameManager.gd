@@ -5266,26 +5266,29 @@ func _try_steve_basic_review(p: Player, expected: CardData.CardSubType, prior: C
 	var ei = await _check_christine_ei(p, "复习")
 	if ei == CHOICE_INVALID or not current.call(): return BasicResponseOutcome.INVALIDATED
 	if ei != 0 or not allowed.call(): return BasicResponseOutcome.DECLINED
-	var peach_rewards: Array[CardBase] = []
-	if await _check_tim_breath(p, "复习", [], Callable(), peach_rewards) == CHOICE_INVALID or not current.call():
+	var peach_and_wine_rewards: Array[CardBase] = []
+	if await _check_tim_breath(p, "复习", [], Callable(), peach_and_wine_rewards) == CHOICE_INVALID or not current.call():
 		return BasicResponseOutcome.INVALIDATED
 	var top = deck.discard_top()
-	var replay_peach = top != null and peach_rewards.has(top)
+	var replay_reward = top != null and peach_and_wine_rewards.has(top)
 	if not p.has_steve_learning() or not _skill_active_for_turn(p, "复习") or p.steve_review_round == round_id \
-			or (top != card and not replay_peach):
+			or (top != card and not replay_reward):
 		return BasicResponseOutcome.DECLINED
 	if deck.take_discard_top(top) == null: return BasicResponseOutcome.DECLINED
 	p.steve_review_round = round_id
 	_history_event("skill", "%s 发动【复习】" % p.player_name, p)
-	if replay_peach:
-		# UB-Q21: this is its own card use; it cannot pay the interrupted Strike.
+	if replay_reward:
+		# UB-Q21/Q22: the reward is its own card use and leaves the Strike pending.
 		deck.discard(top)
-		var peach = _record_card_action(p, top, CardActionEvent.Kind.USE, false, false, [p])
-		if await _before_heinrich_card_effect(peach, peach.sub_type) == CHOICE_INVALID or not current.call():
-			_abandon_card_actions([peach])
+		var action = _record_card_action(p, top, CardActionEvent.Kind.USE, false, false, [p])
+		if await _before_heinrich_card_effect(action, action.sub_type) == CHOICE_INVALID or not current.call():
+			_abandon_card_actions([action])
 			return BasicResponseOutcome.INVALIDATED
-		if p.hp < p.max_hp: _heal_with_staff(p)
-		_complete_card_actions([peach])
+		if action.sub_type == CardData.CardSubType.WINE:
+			_apply_wine_attack_bonus(p)
+		elif p.hp < p.max_hp:
+			_heal_with_staff(p)
+		_complete_card_actions([action])
 		_sync_all_ui()
 		return BasicResponseOutcome.DECLINED
 	return await _settle_basic_response(p, card, expected, revision, generation, false)
@@ -13178,7 +13181,7 @@ func _learn_steve_skill(actor: Player, skill_id: String) -> int:
 	return 0
 
 func _check_tim_breath(actor: Player, skill_id: String, current_targets: Array = [], lose_handler: Callable = Callable(),
-		peach_rewards: Array[CardBase] = []) -> int:
+		peach_and_wine_rewards: Array[CardBase] = []) -> int:
 	if _game_over or not is_instance_valid(actor) or not _has_character_body(actor) or actor.is_dead() or skill_id.is_empty():
 		return 0
 	var has_tim := false
@@ -13259,7 +13262,7 @@ func _check_tim_breath(actor: Player, skill_id: String, current_targets: Array =
 			# The reward may trigger another Pat Chest by the same actor.
 			if skill_id == "拍胸脯":
 				_tim_paixiong_reward_pairs.append(paixiong_pair)
-			var wr = await _resolve_tim_breath_win(tim, actor, peach_rewards)
+			var wr = await _resolve_tim_breath_win(tim, actor, peach_and_wine_rewards)
 			if skill_id == "拍胸脯":
 				_tim_paixiong_reward_pairs.erase(paixiong_pair)
 			if wr == CHOICE_INVALID:
@@ -13350,7 +13353,7 @@ func _declare_replaced_hidden_equipment(actor: Player, card: CardBase, forbidden
 		_public_result("%s 声明被顶替的暗置装备为【%s】" % [actor.player_name, card.card_name])
 	deck.discard(card)
 
-func _resolve_tim_breath_win(tim: Player, actor: Player, peach_rewards: Array[CardBase] = []) -> int:
+func _resolve_tim_breath_win(tim: Player, actor: Player, peach_and_wine_rewards: Array[CardBase] = []) -> int:
 	var generation = _dying_lifecycle_generation
 	var revision = turn_manager.get_context_revision()
 	var reset = tim.general_reset_revision
@@ -13513,8 +13516,8 @@ func _resolve_tim_breath_win(tim: Player, actor: Player, peach_rewards: Array[Ca
 		else:
 			_apply_wine_attack_bonus(actor)
 		_complete_card_actions([b_action])
-		if chosen_sub == CardData.CardSubType.PEACH and b_action.settlement_completed:
-			peach_rewards.append(used_card)
+		if b_action.settlement_completed:
+			peach_and_wine_rewards.append(used_card)
 		_sync_all_ui()
 		return 0
 	var t_scope: Array[Player] = [actor]

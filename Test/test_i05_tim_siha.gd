@@ -73,7 +73,7 @@ func run():
 	await check_steve_sao_preemption()
 	await check_steve_paid_sao_declaration()
 	await check_steve_review_second_duel_strike()
-	await check_steve_review_breath_peach()
+	await check_steve_review_breath_rewards()
 	await check_paid_follower_and_woman_breath()
 	await check_paid_skill_after_breath_dying()
 	await check_good_deed_breath_window()
@@ -530,50 +530,54 @@ func check_steve_review_second_duel_strike():
 				"UB-Q14 declining the first legal window does not spend the round or move its top card")
 	await dispose_game(game)
 
-func check_steve_review_breath_peach():
-	for second_strike_available in [false, true]:
-		var game: GameManager = tim_fixture(self)
-		game.lan_enabled = false
-		var jackie: Player = game.players[2]
-		var steve: Player = game.players[4]
-		var tim: Player = game.players[1]
-		jackie.general_name = "杰基·斯特朗"
-		steve.general_name = "史蒂夫·UB"
-		steve.steve_learning_enabled = true
-		steve.hp = steve.max_hp - (2 if second_strike_available else 0)
-		game.turn_manager.current_player_idx = jackie.seat_index
-		game.turn_manager.play_actor_idx = jackie.seat_index
-		var first = CardBase.create(CardData.CardSubType.STRIKE)
-		var second = CardBase.create(CardData.CardSubType.STRIKE)
-		var peach = CardBase.create(CardData.CardSubType.PEACH)
-		if second_strike_available: steve.determined_cards.append(second)
-		steve.determined_cards.append(first)
-		tim.determined_cards.append(peach)
-		game._ai_response_override = func(_view, _kind, options): return options[0]
-		game._steve_review_override = func(_p, card, _valid): return 0 if card == first else -1
-		game._tim_breath_ask_override = func(_tim, actor, skill, _valid): return actor == steve and skill == "复习"
-		game._rps_override = func(p):
-			return GameManager.RPS_ROCK if p == tim else GameManager.RPS_SCISSORS
-		game._tim_breath_win_override = func(_t, _a, _opts, _v):
-			return {"mode": "card", "sub": CardData.CardSubType.PEACH}
-		var events: Array[CardActionEvent] = []
-		game.card_action_completed.connect(func(event: CardActionEvent):
-			if event.actor_body in [steve, tim]: events.append(event))
-		var jackie_hp = jackie.hp
-		await game._play_duel(jackie, steve)
-		var expected_cards: Array = [first, peach, peach]
-		if second_strike_available: expected_cards.append(second)
-		check(events.map(func(event): return event.card) == expected_cards,
-			"UB-Q21 completes Tim's Peach, Steve's replay of the same object and any real second Strike in order")
-		check(events.size() >= 3 and events[1].actor_body == tim and events[2].actor_body == steve
-			and events[2].kind == CardActionEvent.Kind.USE and not events[2].from_hand
-			and not events[2].is_virtual and game.deck._discard.count(peach) == 1
-			and steve.steve_review_round == game.turn_manager.rounds.round_id,
-			"UB-Q21 Review uses the physical Peach as Steve's card once even at full health")
-		check(steve.hp == steve.max_hp - (0 if second_strike_available else 1)
-			and jackie.hp == jackie_hp - (1 if second_strike_available else 0),
-			"UB-Q21 after the Peach the Duel still depends on the actual second Strike")
-		await dispose_game(game)
+func check_steve_review_breath_rewards():
+	for reward in [CardData.CardSubType.PEACH, CardData.CardSubType.WINE]:
+		for second_strike_available in [false, true]:
+			var game: GameManager = tim_fixture(self)
+			game.lan_enabled = false
+			var jackie: Player = game.players[2]
+			var steve: Player = game.players[4]
+			var tim: Player = game.players[1]
+			jackie.general_name = "杰基·斯特朗"
+			steve.general_name = "史蒂夫·UB"
+			steve.steve_learning_enabled = true
+			steve.hp = steve.max_hp - (2 if second_strike_available else 0)
+			game.turn_manager.current_player_idx = jackie.seat_index
+			game.turn_manager.play_actor_idx = jackie.seat_index
+			var first = CardBase.create(CardData.CardSubType.STRIKE)
+			var second = CardBase.create(CardData.CardSubType.STRIKE)
+			var reward_card = CardBase.create(reward)
+			if second_strike_available: steve.determined_cards.append(second)
+			steve.determined_cards.append(first)
+			tim.determined_cards.append(reward_card)
+			game._ai_response_override = func(_view, _kind, options): return options[0]
+			game._steve_review_override = func(_p, card, _valid): return 0 if card == first else -1
+			game._tim_breath_ask_override = func(_tim, actor, skill, _valid): return actor == steve and skill == "复习"
+			game._rps_override = func(p):
+				return GameManager.RPS_ROCK if p == tim else GameManager.RPS_SCISSORS
+			game._tim_breath_win_override = func(_t, _a, _opts, _v):
+				return {"mode": "card", "sub": reward}
+			var events: Array[CardActionEvent] = []
+			game.card_action_completed.connect(func(event: CardActionEvent):
+				if event.actor_body in [steve, tim]: events.append(event))
+			var jackie_hp = jackie.hp
+			await game._play_duel(jackie, steve)
+			var expected_cards: Array = [first, reward_card, reward_card]
+			if second_strike_available: expected_cards.append(second)
+			check(events.map(func(event): return event.card) == expected_cards,
+				"UB-Q21/Q22 Tim and Steve use the same reward object before the pending second Strike")
+			check(events.size() >= 3 and events[1].actor_body == tim and events[2].actor_body == steve
+				and events[2].kind == CardActionEvent.Kind.USE and not events[2].from_hand
+				and not events[2].is_virtual and game.deck._discard.count(reward_card) == 1
+				and steve.steve_review_round == game.turn_manager.rounds.round_id,
+				"UB-Q21/Q22 the physical reward is consumed once by Steve even at full health")
+			var hp_lost = (2 if reward == CardData.CardSubType.WINE else 0) if second_strike_available else 1
+			check(steve.hp == steve.max_hp - hp_lost
+				and jackie.hp == jackie_hp - (1 if second_strike_available else 0),
+				"UB-Q21/Q22 after the reward the Duel still depends on the actual second Strike")
+			if reward == CardData.CardSubType.WINE:
+				check(steve.wine_attack_bonus() == 1, "UB-Q22 reviewing Wine consumes the card without stacking the normal bonus")
+			await dispose_game(game)
 
 func check_remote_breath_reward_owner():
 	var game: GameManager = tim_fixture(self)
