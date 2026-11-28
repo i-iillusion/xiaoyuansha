@@ -1683,11 +1683,19 @@ func check_breath_win_cards():
 	game._tim_breath_win_override = func(_t, _a, _opts, _v): return {"mode": "card", "sub": CardData.CardSubType.PEACH}
 	await game._check_tim_breath(actor, "觉醒")
 	check(actor.hp == 4, "I05n-Q2B Peach heals wounded actor")
-	tim.determined_cards.append(CardBase.create(CardData.CardSubType.PEACH))
+	var full_hp_peach = CardBase.create(CardData.CardSubType.PEACH)
+	tim.determined_cards.append(full_hp_peach)
 	actor.hp = actor.max_hp
+	var completed_full_hp_peach: Array[CardActionEvent] = []
+	game.card_action_completed.connect(func(event: CardActionEvent):
+		if event.card == full_hp_peach: completed_full_hp_peach.append(event))
 	await game._check_tim_breath(actor, "觉醒")
-	check(actor.hp == actor.max_hp and not tim.determined_cards.any(func(c): return c.sub_type == CardData.CardSubType.PEACH),
-		"I05n-Q2B Peach on full-HP actor empty-casts into discard")
+	check(actor.hp == actor.max_hp and not tim.determined_cards.has(full_hp_peach)
+		and game.deck._discard.back() == full_hp_peach and game.deck._discard.count(full_hp_peach) == 1,
+		"I05n-Q2B Peach on a full-health actor becomes the exact top discard without healing")
+	check(completed_full_hp_peach.size() == 1 and completed_full_hp_peach[0].actor_body == tim
+		and completed_full_hp_peach[0].kind == CardActionEvent.Kind.USE,
+		"I05n-Q2B the full-health Peach still completes a single use by Tim")
 
 	game._tim_breath_win_override = func(_t, _a, _opts, _v): return {"mode": "card", "sub": CardData.CardSubType.WINE}
 	await game._check_tim_breath(actor, "觉醒")
