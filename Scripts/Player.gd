@@ -8,6 +8,7 @@ extends Node
 signal hp_changed(new_hp: int)
 signal hp_lost()
 signal hand_updated()
+signal math_cards_released(cards: Array)
 
 @export var player_name: String = "玩家"
 @export var max_hp: int = 4
@@ -82,6 +83,61 @@ var steve_learned_skill := ""
 
 func has_steve_learning() -> bool:
 	return steve_learning_enabled and has_general_skill("史蒂夫·UB") and not is_dead()
+
+# I05q private server capabilities for 6.20 杰克·伯德; NOT in GENERAL_STATE_FIELDS.
+var jack_bird_fear_enabled := false
+var jack_bird_math_rep_enabled := false
+var jack_bird_calc_enabled := false
+var jack_bird_blood_enabled := false
+# General-card state for 【数学课代表】受伤+√2（随【贤者的加护】复原清除）.
+var jack_bird_sqrt2_active := false
+
+func has_jack_bird_fear() -> bool:
+	return jack_bird_fear_enabled and has_general_skill("杰克·伯德") and not is_dead() and not unit_disappeared
+
+func has_jack_bird_math_rep() -> bool:
+	return jack_bird_math_rep_enabled and has_general_skill("杰克·伯德") and not is_dead() and not unit_disappeared
+
+func has_jack_bird_calc() -> bool:
+	return jack_bird_calc_enabled and has_general_skill("杰克·伯德") and not is_dead() and not unit_disappeared
+
+func has_jack_bird_blood() -> bool:
+	return jack_bird_blood_enabled and has_general_skill("杰克·伯德") and not is_dead() and not unit_disappeared
+
+func has_active_jack_bird_sqrt2() -> bool:
+	return jack_bird_sqrt2_active and has_jack_bird_math_rep()
+
+func available_mount_slots() -> Array[String]:
+	if (jack_bird_math_rep_enabled and general_name == "杰克·伯德" and not is_dead() and not unit_disappeared) \
+			or equipment.has("mount_5"):
+		return ALL_MOUNT_SLOTS
+	return MOUNT_SLOTS
+
+func available_equip_slots() -> Array[String]:
+	var slots: Array[String] = ["weapon", "armor"]
+	slots.append_array(available_mount_slots())
+	return slots
+
+static func is_mount_slot(slot: String) -> bool:
+	return ALL_MOUNT_SLOTS.has(slot)
+
+func active_mount_math_count(kind: String) -> int:
+	if equipment_nullified():
+		return 0
+	var count := 0
+	for s in get_mount_slots():
+		var card = get_equipment_card(s, false)
+		if card != null and card.has_math_enchant(kind):
+			count += 1
+	return count
+
+func mount_enchant_summary() -> Dictionary:
+	var summary := {}
+	for s in get_mount_slots():
+		var card = get_equipment_card(s, false)
+		if card != null and card.math_enchant_count() > 0:
+			summary[s] = card.math_enchant_types()
+	return summary
 
 # I05n private server capabilities for 6.29 蒂姆·斯哈; NOT in GENERAL_STATE_FIELDS.
 var tim_breath_enabled := false
@@ -337,7 +393,7 @@ const GENERAL_STATE_FIELDS = ["general_name", "gender", "awoken", "sally_first_d
 	"jack_prestige", "jack_revenge_source_id", "_benny_damage_counts",
 	"basketball_marks", "playing_basketball", "tony_match_round",
 	"christine_yourong_turn", "christine_ei_used_turn", "ei_disabled_skills",
-	"sunny_time_phase_dive_mode", "sunny_time_phase_dive_turn", "tim_borrowed_yourong_turn", "steve_learned_skill"]
+	"sunny_time_phase_dive_mode", "sunny_time_phase_dive_turn", "tim_borrowed_yourong_turn", "steve_learned_skill", "jack_bird_sqrt2_active"]
 # I05c-3a: limited-skill state belongs to the general, identities do not.
 var spy_used := false
 # I05b-2a: general-card resources, restored by Sage; not physical cards.
@@ -371,10 +427,13 @@ var determined_cards: Array[CardBase] = []
 # 判定牌区（判定系统开发中，暂为空）
 var judgment_cards: Array[CardBase] = []
 
-# 装备槽位（顺序即显示顺序）：武器/护甲占位 + 4 个坐骑槽位
-# 坐骑规则：每名玩家可装备 4 匹马，+1 马（防御）与 -1 马（进攻）自由搭配
+# 装备槽位（顺序即显示顺序）：武器/护甲占位 + 4 个常规坐骑槽位（杰克·伯德拥有第 5 坐骑槽）
 const EQUIP_SLOTS: Array[String] = ["weapon", "armor", "mount_1", "mount_2", "mount_3", "mount_4"]
 const MOUNT_SLOTS: Array[String] = ["mount_1", "mount_2", "mount_3", "mount_4"]
+const ALL_EQUIP_SLOTS: Array[String] = ["weapon", "armor", "mount_1", "mount_2", "mount_3", "mount_4", "mount_5"]
+const ALL_MOUNT_SLOTS: Array[String] = ["mount_1", "mount_2", "mount_3", "mount_4", "mount_5"]
+const MATH_CALC_TYPES: Array[String] = ["加法", "减法", "乘法", "除法", "乘方", "开方"]
+const MATH_CALC_COSTS: Array[int] = [1, 1, 2, 2, 3, 4]
 const EQUIP_SLOT_NAMES = {
 	"weapon": "武器",
 	"armor": "护甲",
@@ -382,6 +441,7 @@ const EQUIP_SLOT_NAMES = {
 	"mount_2": "坐骑2",
 	"mount_3": "坐骑3",
 	"mount_4": "坐骑4",
+	"mount_5": "坐骑5",
 }
 const EQUIP_SLOT_SUB_TYPES = {
 	"weapon": CardData.CardSubType.WEAPON,
@@ -458,13 +518,13 @@ func get_hidden_equip_type() -> String:
 		return "weapon"
 	if hidden_equip_slot == "armor":
 		return "armor"
-	if MOUNT_SLOTS.has(hidden_equip_slot):
+	if is_mount_slot(hidden_equip_slot):
 		return "mount"
 	return ""
 
 # 第一个空坐骑槽位（无空槽返回 ""）
 func get_free_mount_slot() -> String:
-	for slot in MOUNT_SLOTS:
+	for slot in available_mount_slots():
 		if not equipment.has(slot):
 			return slot
 	return ""
@@ -563,13 +623,19 @@ func restore_game_start_state():
 	general_reset_revision += 1
 	awakening_revision += 1 # 即便复原前后标记同值，也使旧窗口失效。
 	assert(not _game_start_state.is_empty(), "缺少开局武将快照，不能猜测复活状态")
+	for slot in ALL_MOUNT_SLOTS:
+		var mc := get_equipment_card(slot, false)
+		if mc != null and mc.math_enchant_count() > 0:
+			var released := mc.clear_math_enchants()
+			if not released.is_empty():
+				math_cards_released.emit(released)
 	for field in GENERAL_STATE_FIELDS:
 		set(field, _game_start_state[field])
 	max_hp = _game_start_state["general_max_hp"] + identity_max_hp_bonus
 	life_state = LifeState.ACTIVE
 	hp = max_hp
 
-# 当前手牌上限（弃牌阶段用）：体力及现行技能/装备加成。
+# 当前手牌上限（弃牌阶段用）：体力及现行技能/装备/【乘法】叠加加成。
 func hand_limit() -> int:
 	var bonus = 0 if equipment_nullified() else hand_limit_bonus
 	if simba_lord_skill_enabled and has_general_skill("辛巴·古德曼") and has_lord_skill_authority():
@@ -577,13 +643,22 @@ func hand_limit() -> int:
 	# 【圣光白衣】：你的手牌上限+2（锁定被动，装备即生效，失去/替换自动恢复）
 	if effective_armor() == CardData.CardSubType.SHENGGUANG_BAIYI:
 		bonus += 2
+	var base_limit: int
 	# 【下跪】状态（布鲁斯·萨维奇）：固定手牌上限 5（【无谋】失效）
 	if has_general_skill("布鲁斯·萨维奇") and kneeling:
-		return 5
+		base_limit = 5
 	# 【无谋】锁定技（布鲁斯·萨维奇）：体力值小于体力上限时，手牌上限为 0
-	if has_general_skill("布鲁斯·萨维奇") and hp < max_hp:
-		return 0
-	return hp + bonus
+	elif has_general_skill("布鲁斯·萨维奇") and hp < max_hp:
+		base_limit = 0
+	else:
+		base_limit = hp + bonus
+	var mult_count := active_mount_math_count("乘法")
+	if mult_count > 0:
+		var x := mount_count()
+		if x > 0:
+			for _i in mult_count:
+				base_limit = mini(base_limit * x, 999999)
+	return base_limit
 
 # Server-only identity for physical arbitrary hand positions. Not general-card
 # state, public information, or an additional card/rule. Enabled lazily by a
@@ -683,7 +758,7 @@ func has_any_card() -> bool:
 # 已装备的槽位列表
 func get_equip_slots() -> Array[String]:
 	var slots: Array[String] = []
-	for s in EQUIP_SLOTS:
+	for s in available_equip_slots():
 		if equipment.has(s):
 			slots.append(s)
 	return slots
@@ -720,9 +795,9 @@ func get_hidden_equipment_card(slot: String) -> CardBase:
 
 # 将一张真实装备牌装入空槽；属性变化集中在这里，避免转移时丢失对象。
 func equip_card_to_slot(slot: String, card: CardBase) -> bool:
-	if not EQUIP_SLOTS.has(slot) or card == null or equipment.has(slot):
+	if not available_equip_slots().has(slot) or card == null or equipment.has(slot):
 		return false
-	var slot_type = "mount" if MOUNT_SLOTS.has(slot) else slot
+	var slot_type = "mount" if is_mount_slot(slot) else slot
 	if CardData.get_equipment_slot_type(card.sub_type) != slot_type:
 		return false
 	equipment[slot] = card.sub_type
@@ -733,13 +808,13 @@ func equip_card_to_slot(slot: String, card: CardBase) -> bool:
 
 # 暗置原牌落入空装备槽；允许同一角色在不同槽保留多张原牌。
 func equip_hidden_card_to_slot(slot: String, card: CardBase) -> bool:
-	if not EQUIP_SLOTS.has(slot) or equipment.has(slot) \
+	if not available_equip_slots().has(slot) or equipment.has(slot) \
 			or card == null or card.sub_type != CardData.CardSubType.HIDDEN_EQUIPMENT:
 		return false
-	var slot_type = "mount" if MOUNT_SLOTS.has(slot) else slot
+	var slot_type = "mount" if is_mount_slot(slot) else slot
 	if card.hidden_category != slot_type:
 		return false
-	for occupied_slot in EQUIP_SLOTS:
+	for occupied_slot in available_equip_slots():
 		if get_hidden_equipment_card(occupied_slot) == card:
 			return false
 	equipment[slot] = CardData.CardSubType.HIDDEN_EQUIPMENT
@@ -750,10 +825,14 @@ func equip_hidden_card_to_slot(slot: String, card: CardBase) -> bool:
 	return true
 
 # 卸下指定槽位装备（同时重置对应属性），返回原始卡牌实例。
-func remove_equipment(slot: String, loss_effects: bool = true) -> CardBase:
+func remove_equipment(slot: String, loss_effects: bool = true, preserve_math_enchants: bool = false) -> CardBase:
 	var sub = equipment.get(slot, -1)
 	var card = get_hidden_equipment_card(slot) if sub == CardData.CardSubType.HIDDEN_EQUIPMENT else get_equipment_card(slot)
 	_save_equipment_persistent_state(card)
+	if not preserve_math_enchants and card != null and card.math_enchant_count() > 0:
+		var released := card.clear_math_enchants()
+		if not released.is_empty():
+			math_cards_released.emit(released)
 	equipment.erase(slot)
 	equipment_cards.erase(slot)
 	# 【白银狮子】：当你失去装备区里的白银狮子时，回复 1 点体力（上限内，死亡角色不回复）
@@ -782,7 +861,7 @@ func remove_equipment(slot: String, loss_effects: bool = true) -> CardBase:
 			if hidden_equip_slot == slot:
 				hidden_equip_slot = ""
 				hidden_equip_card = null
-				for remaining_slot in EQUIP_SLOTS:
+				for remaining_slot in available_equip_slots():
 					if equipment.get(remaining_slot, -1) == CardData.CardSubType.HIDDEN_EQUIPMENT:
 						var remaining_card = get_hidden_equipment_card(remaining_slot)
 						if remaining_card != null:
@@ -877,7 +956,7 @@ func seat_distance_to(other: Player) -> int:
 # 是否装备了 -1劣马（仅其他角色到本人的距离减1）
 func has_mule_minus() -> bool:
 	if equipment.is_empty(): return false
-	for s in MOUNT_SLOTS:
+	for s in ALL_MOUNT_SLOTS:
 		if equipment.get(s, -1) == CardData.CardSubType.MULE_MINUS:
 			return true
 	return false
@@ -885,41 +964,61 @@ func has_mule_minus() -> bool:
 # 是否装备了 +1劣马（仅本人到其他角色的距离加1）
 func has_mule_plus() -> bool:
 	if equipment.is_empty(): return false
-	for s in MOUNT_SLOTS:
+	for s in ALL_MOUNT_SLOTS:
 		if equipment.get(s, -1) == CardData.CardSubType.MULE_PLUS:
 			return true
 	return false
 
-# 攻击此目标需要的实际距离（计数制：自己的 -1 马数量缩短距离，目标的 +1 马数量增加距离）
-# 武器无攻击距离加成；距离最小为 1
-# 【劣马】仅对持有者生效：目标的-1劣马减距，自己的+1劣马加距。
-func attack_distance_to(target: Player) -> int:
+# 精准浮点距离（含【开方】→ 线性项/+√2 → 夹紧 ≥ 1.0 → 目标【乘方】平方）
+func effective_distance_to(target: Player) -> float:
 	var dist = seat_distance_to(target)
-	if dist == LivingTable.UNREACHABLE: return dist
-	if not equipment_nullified(): dist -= mount_minus
-	if not target.equipment_nullified(): dist += target.mount_plus
+	if dist == LivingTable.UNREACHABLE:
+		return float(LivingTable.UNREACHABLE)
+	var d := float(dist)
+	var sqrt_count := active_mount_math_count("开方")
+	for _i in sqrt_count:
+		d = sqrt(d)
+	if not equipment_nullified():
+		d -= float(mount_minus)
+		d -= float(active_mount_math_count("减法"))
+	if not target.equipment_nullified():
+		d += float(target.mount_plus)
+		d += float(target.active_mount_math_count("加法"))
+	if target.has_active_jack_bird_sqrt2():
+		d += sqrt(2.0)
 	# 读取实际双方的劣马，不遍历第三方；单位不借用控制者的装备。
 	if not equipment.is_empty() or not target.equipment.is_empty():
 		var parent_node = get_parent()
 		if parent_node != null and parent_node.has_method("_mule_distance_mod"):
 			var mod: Vector2i = parent_node._mule_distance_mod(self, target)
-			dist -= mod.x
-			dist += mod.y
-	return maxi(dist, 1)    # 距离最小为 1
+			d -= float(mod.x)
+			d += float(mod.y)
+	d = maxf(1.0, d)
+	var pow_count := target.active_mount_math_count("乘方")
+	for _i in pow_count:
+		d = minf(d * d, 1e18)
+	return d
 
-# 此目标是否在攻击范围内（攻击范围恒为 1，只由马决定距离）
+# 攻击此目标需要的实际距离（向下/向上兼容整数比较接口；浮点值向上取整）
+func attack_distance_to(target: Player) -> int:
+	var d := effective_distance_to(target)
+	if d >= float(LivingTable.UNREACHABLE) - 1.0:
+		return LivingTable.UNREACHABLE
+	return int(ceil(d - 1e-9))
+
+# 此目标是否在攻击范围内（攻击范围恒为 1，浮点比较含 1e-9 容差）
 func can_attack(target: Player) -> bool:
 	if target == self:
 		return false
-	return attack_distance_to(target) <= attack_range
+	return effective_distance_to(target) <= float(attack_range) + 1e-9
 
-# 装备坐骑：自动装入第一个空坐骑槽（4 个槽位，+1/-1 马与劣马自由搭配）
+# 装备坐骑：自动装入第一个空坐骑槽（常规 4 槽，杰克·伯德 5 槽）
 # 成功返回 true；槽位已满返回 false
 func equip_mount(sub_type: CardData.CardSubType) -> bool:
 	if sub_type != CardData.CardSubType.MOUNT_PLUS and sub_type != CardData.CardSubType.MOUNT_MINUS \
 			and sub_type != CardData.CardSubType.MULE_PLUS and sub_type != CardData.CardSubType.MULE_MINUS:
 		return false
-	for slot in MOUNT_SLOTS:
+	for slot in available_mount_slots():
 		if not equipment.has(slot):
 			return equip_card_to_slot(slot, CardBase.create(sub_type))
 	return false
@@ -931,14 +1030,14 @@ func equip_mount_card(card: CardBase) -> bool:
 	if sub_type != CardData.CardSubType.MOUNT_PLUS and sub_type != CardData.CardSubType.MOUNT_MINUS \
 			and sub_type != CardData.CardSubType.MULE_PLUS and sub_type != CardData.CardSubType.MULE_MINUS:
 		return false
-	for slot in MOUNT_SLOTS:
+	for slot in available_mount_slots():
 		if not equipment.has(slot):
 			return equip_card_to_slot(slot, card)
 	return false
 
 # 是否还有空坐骑槽位
 func has_free_mount_slot() -> bool:
-	for slot in MOUNT_SLOTS:
+	for slot in available_mount_slots():
 		if not equipment.has(slot):
 			return true
 	return false
@@ -946,14 +1045,14 @@ func has_free_mount_slot() -> bool:
 # 已占用的坐骑槽位列表
 func get_mount_slots() -> Array[String]:
 	var slots: Array[String] = []
-	for s in MOUNT_SLOTS:
+	for s in available_mount_slots():
 		if equipment.has(s):
 			slots.append(s)
 	return slots
 
 # 替换指定槽位的马（槽满时顶掉任意一匹）：旧马计数-1，新马计数+1（劣马无个人计数）
 func replace_mount(slot: String, sub_type: CardData.CardSubType) -> bool:
-	if not MOUNT_SLOTS.has(slot) or not equipment.has(slot):
+	if not available_mount_slots().has(slot) or not equipment.has(slot):
 		return false
 	if sub_type != CardData.CardSubType.MOUNT_PLUS and sub_type != CardData.CardSubType.MOUNT_MINUS \
 			and sub_type != CardData.CardSubType.MULE_PLUS and sub_type != CardData.CardSubType.MULE_MINUS:
@@ -969,7 +1068,7 @@ func replace_mount_card(slot: String, card: CardBase) -> CardBase:
 # success 与 replaced_card 分开，避免转移方把同一张坐骑错误恢复到来源。
 func replace_mount_card_result(slot: String, card: CardBase) -> Dictionary:
 	var failed = {"success": false, "replaced_card": null}
-	if card == null or not MOUNT_SLOTS.has(slot) or not equipment.has(slot):
+	if card == null or not available_mount_slots().has(slot) or not equipment.has(slot):
 		return failed
 	var sub_type = card.sub_type
 	if sub_type != CardData.CardSubType.MOUNT_PLUS and sub_type != CardData.CardSubType.MOUNT_MINUS \

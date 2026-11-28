@@ -45,11 +45,20 @@ const BENNY_SKILL_LOSS_TARGETS = {
 	"桑尼·泰姆": ["相位俯冲"],
 	"萨利·赛克斯": ["抽烟", "肺部手术"],
 	"蒂姆·斯哈": ["呼吸", "惩罚游戏"],
+	"杰克·伯德": ["大家都怕我", "数学计算", "血之计算"],
 	# 肉林生效时不累计中伤，封锁时由系统直接扣上限。
 	"纳撒尼尔·艾尔可霍": [],
 }
 var _benny_skill_losses: Dictionary = {}
 var _benny_followers: Dictionary[Player, Player] = {}
+var _jack_bird_skill_owner := -1
+var _jack_bird_skill_generation := 0
+var _jack_bird_fear_override: Callable = Callable()
+var _jack_bird_immunity_override: Callable = Callable()
+var _jack_bird_calc_override: Callable = Callable()
+var _jack_bird_blood_override: Callable = Callable()
+var _jack_bird_dismantle_override: Callable = Callable()
+var _tim_math_mount_override: Callable = Callable()
 var _countdown_generation: int = 0
 var _countdown_display_state: String = ""
 
@@ -707,6 +716,7 @@ func _ready():
 	turn_manager.turn_ended.connect(_on_turn_ended)
 	turn_manager.extra_turn_restored.connect(_on_extra_turn_restored)
 	game_over.connect(_on_game_over)
+	child_entered_tree.connect(_on_child_player_entered)
 
 	_seat_board.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_seat_board.resized.connect(_layout_player_panels)
@@ -1159,6 +1169,11 @@ func start_game():
 		var is_tim = p.general_name == "蒂姆·斯哈"
 		p.tim_breath_enabled = is_tim
 		p.tim_penalty_enabled = is_tim
+		var is_jack_bird = p.general_name == "杰克·伯德"
+		p.jack_bird_fear_enabled = is_jack_bird
+		p.jack_bird_math_rep_enabled = is_jack_bird
+		p.jack_bird_calc_enabled = is_jack_bird
+		p.jack_bird_blood_enabled = is_jack_bird
 		p.max_hp = GeneralData.get_max_hp(p.general_name, player_count)
 		# Classic >=5 baseline: identity bonus is separate from
 		# the general snapshot, and must be set before Player._ready initializes HP.
@@ -1367,6 +1382,8 @@ func _do_start_pending(pid: int, generation: int):
 		if await _run_nathaniel_start(p, current) == CHOICE_INVALID: return
 		if not current.call(): return
 		if await _run_sunny_time_phase_dive(p, current) == CHOICE_INVALID: return
+		if not current.call(): return
+		if await _run_jack_bird_start(p, current) == CHOICE_INVALID: return
 		if not current.call(): return
 		if await _maybe_initial_mountains(p, current) == CHOICE_INVALID: return
 		if await _maybe_rebuild_mountains(p, current) == CHOICE_INVALID: return
@@ -2133,7 +2150,7 @@ func get_trick_targets(p: Player, sub: int) -> Array[Player]:
 			continue
 		if sub in [CardData.CardSubType.INDULGENCE, CardData.CardSubType.SUPPLY_SHORTAGE, CardData.CardSubType.BURNING_CAMP] and _has_delayed_card(target, sub):
 			continue
-		if sub in [CardData.CardSubType.SNATCH, CardData.CardSubType.SUPPLY_SHORTAGE, CardData.CardSubType.BURNING_CAMP] and p.attack_distance_to(target) > 1:
+		if sub in [CardData.CardSubType.SNATCH, CardData.CardSubType.SUPPLY_SHORTAGE, CardData.CardSubType.BURNING_CAMP] and p.effective_distance_to(target) > 1.0 + 1e-9:
 			continue
 		if sub == CardData.CardSubType.DUEL and (not duel_targets.has(target)
 				or target.effective_armor() == CardData.CardSubType.ZHANQI or _awake_blocks(target, 2)):
@@ -2384,6 +2401,7 @@ func _ai_play_candidates(observation: Dictionary) -> Array:
 	choices.append_array(_ai_tony_actions(p, observation))
 	var tim_penalty = _ai_tim_penalty_action(p, observation)
 	if not tim_penalty.is_empty(): choices.append(tim_penalty)
+	choices.append_array(_ai_jack_bird_actions(p, observation))
 	if not _ai_simba_context.is_empty():
 		choices.append({"skill": "good_deed", "sub": -1, "target": -1, "priority": 96})
 	if p.general_name=="桑尼·斯派":
@@ -2517,6 +2535,14 @@ func _execute_ai_action(action: Dictionary):
 	if action.get("skill", "") == "good_deed":
 		if _ai_simba_action_current(p, action): await _perform_good_deed(p)
 		return
+	if action.get("skill", "") == "jack_bird_calc":
+		if _ai_jack_bird_action_current(p, action):
+			await _perform_jack_bird_calc(p, action)
+		return
+	if action.get("skill", "") == "jack_bird_blood":
+		if _ai_jack_bird_action_current(p, action):
+			await _perform_jack_bird_blood(p, action)
+		return
 	if action.get("skill", "").begins_with("sally_"):
 		if not _ai_sally_action_current(p,action): return
 		match action.skill:
@@ -2601,6 +2627,7 @@ func _run_ai_play(actor: Player):
 			if action.get("skill", "") == "good_deed": return _ai_simba_action_current(actor, action)
 			if action.get("skill", "").begins_with("sally_"): return _ai_sally_action_current(actor, action)
 			if action.get("skill", "") == "tim_penalty": return _ai_tim_penalty_action_current(actor, action)
+			if action.get("skill", "") in ["jack_bird_calc", "jack_bird_blood"]: return _ai_jack_bird_action_current(actor, action)
 			if target == null: return true
 			if not is_instance_valid(target) or not _has_damage_target_body(target) or not target.is_alive(): return false
 			if TargetIdentity.resolve_live(players, unit_registry, action.target) != target: return false
@@ -3500,7 +3527,7 @@ func _get_duel_targets(attacker: Player) -> Array[Player]:
 	var targets: Array[Player] = []
 	for p in _character_targets(attacker):
 		# 【下跪】：下跪状态不会成为任何效果的目标
-		if p != attacker and p.is_alive() and not _is_kneeling(p) and attacker.attack_distance_to(p) <= max_dist:
+		if p != attacker and p.is_alive() and not _is_kneeling(p) and attacker.effective_distance_to(p) <= float(max_dist) + 1e-9:
 			targets.append(p)
 	return targets
 
@@ -3894,7 +3921,7 @@ func _pay_and_place_equipment(p: Player, slot: String, sub: CardData.CardSubType
 		deck.discard(removed)
 	var action: CardActionEvent = prepared.action
 	if action == null: action = _record_card_action(p, incoming)
-	if not Player.MOUNT_SLOTS.has(slot): _claim_equipment_name(sub, incoming)
+	if not Player.is_mount_slot(slot): _claim_equipment_name(sub, incoming)
 	if await _await_hand_awakening(p) == CHOICE_INVALID:
 		_abandon_card_actions([action])
 		return false
@@ -4250,6 +4277,20 @@ func execute_card_on_target(target: Player, sub: CardData.CardSubType):
 				_abandon_card_actions([action])
 				return
 			card.judgment_unrespondable = action.philipp_unrespondable
+			var delay_imm_valid = func():
+				return not _game_over and action_generation == _dying_lifecycle_generation \
+					and action_revision == turn_manager.get_context_revision() \
+					and _has_character_body(target) and target.is_alive()
+			var jb_delay = await _check_jack_bird_distance_immunity(p, target, sub, CardData.get_type_name(sub), delay_imm_valid, true)
+			if jb_delay == CHOICE_INVALID:
+				deck.discard(card)
+				_abandon_card_actions([action])
+				return
+			if jb_delay == 1:
+				deck.discard(card)
+				_complete_card_actions([action])
+				_sync_all_ui()
+				return
 			if not _has_character_body(target) or target.is_dead() or _has_delayed_card(target, sub):
 				deck.discard(card)
 				_complete_card_actions([action])
@@ -4277,6 +4318,16 @@ func _execute_single_strike(p: Player, target: Player, card: CardBase, sub: Card
 	# “无论是否合法”只越过选目标限制，不跳过响应和伤害防止。
 	if not ignore_target_restrictions and (target.effective_armor() == CardData.CardSubType.TENGJIA \
 			or (not awakening_target_bound and _awake_blocks(target, 1)) or _is_bare_running(target) or _is_kneeling(target)):
+		return false
+	var imm_rev = turn_manager.get_context_revision()
+	var imm_gen = _dying_lifecycle_generation
+	var imm_valid = func():
+		return not _game_over and imm_rev == turn_manager.get_context_revision() \
+			and imm_gen == _dying_lifecycle_generation and _has_character_body(target) and target.is_alive()
+	var jb_decline = await _check_jack_bird_distance_immunity(p, target, sub, CardData.get_type_name(sub), imm_valid, true)
+	if jb_decline == CHOICE_INVALID:
+		return CHOICE_INVALID
+	if jb_decline == 1:
 		return false
 	var chain = _new_damage_chain(p, target, card, base_damage, element)
 	chain.ignore_target_restrictions = ignore_target_restrictions
@@ -4997,8 +5048,8 @@ func play_card(sub: CardData.CardSubType):
 					_abandon_card_actions([action])
 					return
 				_complete_card_actions([action])
-				_public_result("%s 装备了【%s】（坐骑 +%d 匹 -%d 匹，共 %d/4）" % [
-					p.player_name, CardData.get_type_name(sub), p.mount_plus, p.mount_minus, p.mount_count()
+				_public_result("%s 装备了【%s】（坐骑 +%d 匹 -%d 匹，共 %d/%d）" % [
+					p.player_name, CardData.get_type_name(sub), p.mount_plus, p.mount_minus, p.mount_count(), p.available_mount_slots().size()
 				])
 				_sync_all_ui()
 				_reset_play_countdown_if_p0()
@@ -5025,7 +5076,7 @@ func play_card(sub: CardData.CardSubType):
 			if _game_over or not p.is_alive() or not turn_manager.can_play_card() \
 					or _play_actor() != p \
 					or turn_manager.get_context_revision() != play_context \
-					or not Player.MOUNT_SLOTS.has(target_slot) or not mount_snapshot.has(target_slot) \
+					or not Player.is_mount_slot(target_slot) or not mount_snapshot.has(target_slot) \
 					or not p.equipment.has(target_slot):
 				return
 			var selected_mount: Dictionary = mount_snapshot[target_slot]
@@ -5070,9 +5121,9 @@ func play_card(sub: CardData.CardSubType):
 				_abandon_card_actions([action])
 				return
 			_complete_card_actions([action])
-			_update_debug("%s 用【%s】顶掉了%s的【%s】（坐骑 +%d 匹 -%d 匹，共 %d/4）" % [
+			_update_debug("%s 用【%s】顶掉了%s的【%s】（坐骑 +%d 匹 -%d 匹，共 %d/%d）" % [
 				p.player_name, CardData.get_type_name(sub), Player.EQUIP_SLOT_NAMES[target_slot],
-				CardData.get_type_name(old_sub), p.mount_plus, p.mount_minus, p.mount_count()
+				CardData.get_type_name(old_sub), p.mount_plus, p.mount_minus, p.mount_count(), p.available_mount_slots().size()
 			])
 			_sync_all_ui()
 			_reset_play_countdown_if_p0()
@@ -5147,6 +5198,14 @@ func _resolve_paid_aoe(p: Player, required_sub: CardData.CardSubType, card_name:
 		# 【下跪】：下跪状态不会成为任何效果的目标 → 跳过响应与伤害
 		if _is_kneeling(target):
 			_update_debug("%s 处于【下跪】状态，【%s】对其无效" % [target.player_name, card_name])
+			continue
+
+		var aoe_sub := CardData.CardSubType.BARBARIAN_INVASION if required_sub == CardData.CardSubType.STRIKE else CardData.CardSubType.VOLLEY_OF_ARROWS
+		var jb_aoe := await _check_jack_bird_distance_immunity(p, target, aoe_sub, card_name, current, true)
+		if jb_aoe == CHOICE_INVALID:
+			_abandon_card_actions(actions)
+			return
+		if jb_aoe == 1:
 			continue
 
 		# 无懈可击：效果即将对目标生效前，询问所有角色
@@ -5381,6 +5440,12 @@ func _resolve_paid_peach_garden(p: Player, actions: Array[CardActionEvent], revi
 		if _is_kneeling(target):
 			_update_debug("%s 处于【下跪】状态，【桃园结义】对其无效" % target.player_name)
 			continue
+		var jb_pg := await _check_jack_bird_distance_immunity(p, target, CardData.CardSubType.PEACH_GARDEN, "桃园结义", current, false)
+		if jb_pg == CHOICE_INVALID:
+			_abandon_card_actions(actions)
+			return
+		if jb_pg == 1:
+			continue
 		# 无懈可击：效果即将对目标生效前
 		var nullified = await _ask_nullification_chain_result("%s的【桃园结义】即将对 %s 生效，是否打出一张【无懈可击】？" % [p.player_name, target.player_name], Callable(), p, target, peter_scope, 0, _is_philipp_unrespondable(actions))
 		if nullified == NullificationOutcome.INVALIDATED or _game_over or generation != _dying_lifecycle_generation or revision != turn_manager.get_context_revision():
@@ -5458,6 +5523,12 @@ func _resolve_paid_harvest(p: Player, actions: Array[CardActionEvent], revision:
 			_update_debug("%s 处于【下跪】状态，【五谷丰登】对其无效" % target.player_name)
 			continue
 
+		var jb_hv := await _check_jack_bird_distance_immunity(p, target, CardData.CardSubType.HARVEST, "五谷丰登", current, false)
+		if jb_hv == CHOICE_INVALID:
+			_abandon_card_actions(actions)
+			return
+		if jb_hv == 1:
+			continue
 		# 无懈可击：效果即将对目标生效前
 		var nullified = await _ask_nullification_chain_result("%s的【五谷丰登】即将对 %s 生效，是否打出一张【无懈可击】？" % [p.player_name, target.player_name], Callable(), p, target, peter_scope, 0, _is_philipp_unrespondable(actions))
 		if nullified == NullificationOutcome.INVALIDATED or _game_over or generation != _dying_lifecycle_generation or revision != turn_manager.get_context_revision():
@@ -5535,6 +5606,12 @@ func _resolve_paid_disarm(p: Player, actions: Array[CardActionEvent], revision: 
 			_update_debug("%s 处于【下跪】状态，【卸甲归田】对其无效" % target.player_name)
 			continue
 
+		var jb_dis := await _check_jack_bird_distance_immunity(p, target, CardData.CardSubType.DISARM, "卸甲归田", current, true)
+		if jb_dis == CHOICE_INVALID:
+			_abandon_card_actions(actions)
+			return
+		if jb_dis == 1:
+			continue
 		# 无懈可击：效果即将对目标生效前
 		var nullified = await _ask_nullification_chain_result("%s的【卸甲归田】即将对 %s 生效，是否打出一张【无懈可击】？" % [p.player_name, target.player_name], Callable(), p, target, peter_scope, 0, _is_philipp_unrespondable(actions))
 		if nullified == NullificationOutcome.INVALIDATED or _game_over or generation != _dying_lifecycle_generation or revision != turn_manager.get_context_revision():
@@ -5820,6 +5897,14 @@ func _resolve_paid_borrowed_sword(user: Player, first: Player, actions: Array[Ca
 		return
 	second_confirmed[0] = true
 	_history_event("target", "%s 指定 %s 对 %s 出杀" % [user.player_name, first.player_name, second.player_name], user, [first, second])
+	var jb_bs := await _check_jack_bird_distance_immunity(user, first, CardData.CardSubType.BORROWED_SWORD, "借刀杀人", valid, true)
+	if jb_bs == CHOICE_INVALID or not valid.call():
+		_abandon_card_actions(actions)
+		return
+	if jb_bs == 1:
+		_complete_card_actions(actions)
+		_sync_all_ui()
+		return
 	var mandatory_strike = _is_philipp_unrespondable(actions)
 	var nullified = await _ask_nullification_chain_result("%s的【借刀杀人】即将对 %s 生效，是否无懈？" % [user.player_name, first.player_name], valid, user, first, _new_peter_trick_scope(user,[first,second]), 0, mandatory_strike)
 	if nullified == NullificationOutcome.INVALIDATED or not valid.call():
@@ -6273,6 +6358,14 @@ func _resolve_paid_steal(attacker: Player, target: Player, is_snatch: bool, zone
 	_update_debug("%s 对 %s 使用【%s】" % [attacker.player_name, target.player_name, card_name])
 	_history_event("target", "%s 对 %s 使用【%s】" % [attacker.player_name, target.player_name, card_name], attacker, [target])
 
+	var jb_steal := await _check_jack_bird_distance_immunity(attacker, target, sub, card_name, valid, true)
+	if jb_steal == CHOICE_INVALID or not valid.call():
+		_abandon_card_actions(actions)
+		return
+	if jb_steal == 1:
+		_complete_card_actions(actions)
+		_sync_all_ui()
+		return
 	# 成为目标时先处理烈火盾；无效后不选装备、不移动任何目标牌。
 	var shield_result = await _try_liehuo_nullify_result(target, sub, valid)
 	if shield_result != LiehuoOutcome.NOT_USED:
@@ -6388,6 +6481,10 @@ func _resolve_forced_steal_pick(attacker: Player, target: Player, is_snatch: boo
 	var boundary = await _before_external_card_loss(attacker, "snatch" if is_snatch else "dismantle", atoms, valid)
 	if boundary == CardLossTransaction.Outcome.INVALIDATED: return CHOICE_INVALID
 	if boundary == CardLossTransaction.Outcome.PREVENTED: return 0
+	if choice.zone == "equip" and not is_snatch:
+		var shielded := await _try_jack_bird_dismantle_shield(attacker, target, str(choice.slot), valid)
+		if shielded == CHOICE_INVALID: return CHOICE_INVALID
+		if shielded == 1: return 0
 	var taken: CardBase
 	match choice.zone:
 		"hand":
@@ -6482,7 +6579,14 @@ func _steal_equip(attacker: Player, target: Player, is_snatch: bool, card_name: 
 	var boundary = await _before_external_card_loss(attacker, "snatch" if is_snatch else "dismantle", _equipment_loss_atoms(target, loss_slots), valid)
 	if boundary == CardLossTransaction.Outcome.INVALIDATED: return CHOICE_INVALID
 	if boundary == CardLossTransaction.Outcome.PREVENTED: return CardLossTransaction.Outcome.PREVENTED
+	if not is_snatch:
+		var shielded := await _try_jack_bird_dismantle_shield(attacker, target, slot, valid)
+		if shielded == CHOICE_INVALID: return CHOICE_INVALID
+		if shielded == 1: return 0
 	# 持久状态由原牌在卸下/装备时保存恢复；入手不授予佩戴效果。
+	var had_math_one := not is_snatch and Player.is_mount_slot(slot) and not target.equipment_nullified() \
+		and target.get_equipment_card(slot, false) != null and target.get_equipment_card(slot, false).math_enchant_count() == 1
+	var math_one_types: Array = target.get_equipment_card(slot, false).math_enchant_types() if had_math_one else []
 	var equipment_card = target.remove_equipment(slot)
 	if equipment_card == null:
 		return
@@ -6494,6 +6598,8 @@ func _steal_equip(attacker: Player, target: Player, is_snatch: bool, card_name: 
 		_update_debug("%s 获得 %s 的【%s】，已加入你的「已确定的牌」" % [attacker.player_name, target.player_name, CardData.get_type_name(sub)])
 	else:
 		deck.discard(equipment_card)
+		if had_math_one:
+			_public_result("%s 弃置了 %s 的【%s】及仅余的【%s】计算" % [attacker.player_name, target.player_name, CardData.get_type_name(sub), "、".join(math_one_types)])
 		_update_debug("%s 弃置了 %s 的【%s】" % [attacker.player_name, target.player_name, CardData.get_type_name(sub)])
 
 # C-S4c：同类最后一个武器／防具名称被声明后，任何牌区该类暗置牌立即暗置入弃牌堆。
@@ -6853,7 +6959,7 @@ func _show_mount_replace_picker(p: Player, allowed: Callable = Callable()) -> St
 	overlay.add_child(vbox)
 
 	var label = Label.new()
-	label.text = "坐骑槽位已满（4/4）\n选择要顶掉的马："
+	label.text = "坐骑槽位已满（%d/%d）\n选择要顶掉的马：" % [candidates.size(), p.available_mount_slots().size()]
 	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	label.add_theme_font_size_override("font_size", 22)
 	label.add_theme_color_override("font_color", Color(1, 0.9, 0.7))
@@ -7512,6 +7618,12 @@ func _resolve_paid_iron_chain(p: Player, targets: Array[Player], actions: Array[
 		var immune = await _peter_ignore_effect(t,targets,"iron_chain",current)
 		if immune == CHOICE_INVALID: _abandon_card_actions(actions); return
 		if immune == 1: continue
+		var jb_ic := await _check_jack_bird_distance_immunity(p, t, CardData.CardSubType.IRON_CHAIN, "铁索连环", current, not t.chained)
+		if jb_ic == CHOICE_INVALID:
+			_abandon_card_actions(actions)
+			return
+		if jb_ic == 1:
+			continue
 		# 无懈可击：效果即将对目标生效前
 		var nullified = await _ask_nullification_chain_result("%s的【铁索连环】即将对 %s 生效，是否打出一张【无懈可击】？" % [p.player_name, t.player_name], Callable(), p, t, peter_scope, 0, _is_philipp_unrespondable(actions))
 		if nullified == NullificationOutcome.INVALIDATED or _game_over or generation != _dying_lifecycle_generation or revision != turn_manager.get_context_revision():
@@ -7570,8 +7682,8 @@ func _play_duel(attacker: Player, target: Player, ignore_distance: bool = false,
 	var duel_bonus = 1 if phase_dive == 2 else 0
 	var max_dist = _duel_max_distance(attacker)
 	# 【决斗】距离限制（普通 2 / 相位俯冲选项1 为 3 / 霸王无距离限制）
-	if not ignore_distance and not attacker.has_general_skill("杰基·斯特朗") and attacker.attack_distance_to(target) > max_dist:
-		_update_debug("%s 距离 %s 为 %d，超出决斗距离 %d，无法发起【决斗】！" % [attacker.player_name, target.player_name, attacker.attack_distance_to(target), max_dist])
+	if not ignore_distance and not attacker.has_general_skill("杰基·斯特朗") and attacker.effective_distance_to(target) > float(max_dist) + 1e-9:
+		_update_debug("%s 距离 %s 为 %.2f，超出决斗距离 %d，无法发起【决斗】！" % [attacker.player_name, target.player_name, attacker.effective_distance_to(target), max_dist])
 		return
 	# 【战旗】：你不能成为【决斗】的目标（目标选择已拒绝，这里兜底防直调）
 	if not ignore_target_restrictions and target.effective_armor() == CardData.CardSubType.ZHANQI:
@@ -7581,6 +7693,15 @@ func _play_duel(attacker: Player, target: Player, ignore_distance: bool = false,
 	if not ignore_target_restrictions and _awake_blocks(target, 2):
 		_update_debug("%s 的【觉醒】：不能成为【决斗】的目标！" % target.player_name)
 		return
+	var duel_gen := _dying_lifecycle_generation
+	var duel_imm_valid := func():
+		return not _game_over and duel_gen == _dying_lifecycle_generation and turn_manager.same_effect_context(response_revision) \
+			and _has_character_body(target) and target.is_alive()
+	var jb_duel := await _check_jack_bird_distance_immunity(attacker, target, CardData.CardSubType.DUEL, "决斗", duel_imm_valid, true)
+	if jb_duel == CHOICE_INVALID:
+		return CHOICE_INVALID
+	if jb_duel == 1:
+		return 0
 	_update_debug("%s 对 %s 发起【决斗】！" % [attacker.player_name, target.player_name])
 
 	# I05l-Q1 B: 不可响应决斗（相位俯冲选项1 / 日式英语）不可被无懈可击抵消，
@@ -8678,6 +8799,11 @@ func _on_chain_trigger(chain: EffectChain, event_name: String, subject: Player, 
 		source = record.source
 		if await _offer_damage_sacrifice(chain, subject, source, data["value"]):
 			return true
+		if await _try_jack_bird_fear(chain, subject, data) == CHOICE_INVALID:
+			chain.is_cancelled = true
+			return true
+		record.refresh_source()
+		source = record.source
 		record.converted_to_hp_loss = subject.has_nathaniel_skills()
 		record.smoking_hp_protected = _sally_hp_is_protected(subject)
 
@@ -9200,7 +9326,7 @@ func _ask_gou_lian_slot(victim: Player, slots: Array[String], allowed: Callable 
 	var candidates: Array[String] = []
 	var originals: Dictionary = {}
 	for slot in slots:
-		if Player.MOUNT_SLOTS.has(slot):
+		if Player.is_mount_slot(slot):
 			var card = _equipment_resource_for_pick(victim, slot)
 			if card != null:
 				candidates.append(slot)
@@ -9641,7 +9767,7 @@ func _do_sao_reveal(p: Player) -> int:
 	var reveal_context = turn_manager.get_context_revision()
 	var generation = _dying_lifecycle_generation
 	var hidden_slots: Array[String] = []
-	for slot in Player.EQUIP_SLOTS:
+	for slot in p.available_equip_slots():
 		if p.get_hidden_equipment_card(slot) != null:
 			hidden_slots.append(slot)
 	if hidden_slots.is_empty():
@@ -9711,7 +9837,7 @@ func _do_sao_reveal(p: Player) -> int:
 func _declare_hidden_slots_after_sao_loss(p: Player, allowed: Callable) -> int:
 	while allowed.call() and p.has_hidden_equip():
 		var slots: Array[String] = []
-		for slot in Player.EQUIP_SLOTS:
+		for slot in p.available_equip_slots():
 			if p.get_hidden_equipment_card(slot) != null:
 				slots.append(slot)
 		if slots.is_empty(): break
@@ -9755,7 +9881,7 @@ func _reveal_hidden_slot_as(p: Player, slot: String, source: CardBase,
 		return false
 	if p.get_hidden_equipment_card(slot) != source:
 		return false
-	var slot_type = "mount" if Player.MOUNT_SLOTS.has(slot) else slot
+	var slot_type = "mount" if Player.is_mount_slot(slot) else slot
 	if CardData.get_equipment_slot_type(sub) != slot_type \
 			or source.hidden_category != slot_type \
 			or source.sub_type != CardData.CardSubType.HIDDEN_EQUIPMENT \
@@ -9864,7 +9990,7 @@ func _maybe_ask_reveal() -> int:
 	var lifecycle_generation = _dying_lifecycle_generation
 	var revision = turn_manager.get_context_revision()
 	var originals: Dictionary = {}
-	for slot in Player.EQUIP_SLOTS:
+	for slot in owner.available_equip_slots():
 		var original = owner.get_hidden_equipment_card(slot)
 		if original != null: originals[slot] = original
 	var valid = func():
@@ -10295,6 +10421,16 @@ func _pay_jack_gang_delayed_trick(jack: Player, target: Player, sub: int, curren
 		_abandon_card_actions([action])
 		return
 	card.judgment_unrespondable = action.philipp_unrespondable
+	var jb_gang_delay := await _check_jack_bird_distance_immunity(jack, target, sub, CardData.get_type_name(sub), current, true)
+	if jb_gang_delay == CHOICE_INVALID or not current.call():
+		deck.discard(card)
+		_abandon_card_actions([action])
+		return
+	if jb_gang_delay == 1:
+		deck.discard(card)
+		_complete_card_actions([action])
+		_sync_all_ui()
+		return
 	if _has_damage_target_body(target) and target.is_alive() and not _has_delayed_card(target, sub):
 		target.judgment_cards.append(card)
 		_public_result("%s 对 %s 使用【%s】，置入其判定区" % [jack.player_name, target.player_name, card.card_name])
@@ -10792,7 +10928,7 @@ func _play_skill_execution_busy(continuing_zhuangbi: int = -1) -> bool:
 			or not _philipp_lantern_payment.is_empty() or not _tony_skill_pending.is_empty(): return true
 	if not _jim_mountain_skill_pending.is_empty() or not _tim_penalty_pending.is_empty(): return true
 	if _egg_heal_pending or _roar_pending or not _summon_dragon_pending.is_empty(): return true
-	if _gay_execution_owner != -1 or _campus_execution_owner != -1 or _lanzhonghou_execution_owner != -1:
+	if _gay_execution_owner != -1 or _campus_execution_owner != -1 or _lanzhonghou_execution_owner != -1 or _jack_bird_skill_owner != -1:
 		return true
 	if _zhuangbi_execution_owner != -1 and _zhuangbi_execution_owner != continuing_zhuangbi:
 		return true
@@ -12481,10 +12617,10 @@ func _benny_swap_targets(body: Player, first: Player = null) -> Array[Player]:
 
 func _benny_swap_pairs(a: Player, b: Player, picked: Array) -> Array[Dictionary]:
 	var pairs: Array[Dictionary] = []
-	for slot_a in Player.EQUIP_SLOTS:
-		for slot_b in Player.EQUIP_SLOTS:
-			var zone = "mount" if Player.MOUNT_SLOTS.has(slot_a) else slot_a
-			if slot_a != slot_b and (zone != "mount" or not Player.MOUNT_SLOTS.has(slot_b)): continue
+	for slot_a in a.available_equip_slots():
+		for slot_b in b.available_equip_slots():
+			var zone = "mount" if Player.is_mount_slot(slot_a) else slot_a
+			if slot_a != slot_b and (zone != "mount" or not Player.is_mount_slot(slot_b)): continue
 			if picked.any(func(entry): return entry.slot_a == slot_a or entry.slot_b == slot_b): continue
 			if not a.equipment.has(slot_a) and not b.equipment.has(slot_b): continue
 			if zone == "mount" and a.equipment.get(slot_a) == CardData.CardSubType.HIDDEN_EQUIPMENT \
@@ -13333,6 +13469,16 @@ func _resolve_tim_breath_win(tim: Player, actor: Player) -> int:
 			_abandon_card_actions([d_action])
 			return CHOICE_INVALID
 		used_card.judgment_unrespondable = d_action.philipp_unrespondable
+		var jb_tim_delay := await _check_jack_bird_distance_immunity(tim, actor, chosen_sub, used_card.card_name, win_valid, true)
+		if jb_tim_delay == CHOICE_INVALID or not win_valid.call():
+			deck.discard(used_card)
+			_abandon_card_actions([d_action])
+			return CHOICE_INVALID
+		if jb_tim_delay == 1:
+			deck.discard(used_card)
+			_complete_card_actions([d_action])
+			_sync_all_ui()
+			return 0
 		if _has_character_body(actor) and not actor.is_dead() and not actor.blocks_delayed_trick(chosen_sub) and not _has_delayed_card(actor, chosen_sub):
 			actor.judgment_cards.append(used_card)
 			_public_result("%s 对 %s 使用【%s】，置入其判定区" % [tim.player_name, actor.player_name, used_card.card_name])
@@ -13563,7 +13709,10 @@ func _tim_rotate_meiyong_entries(p: Player, a: Player, b: Player, pending: Array
 	for entry in pending:
 		if not entry.ok:
 			continue
-		var slot_map: Dictionary = {a: entry.slot_a, b: entry.slot_b, tim: entry.slot_a if entry.zone == "mount" else entry.zone}
+		var tim_slot: String = entry.slot_a if entry.zone == "mount" else entry.zone
+		if entry.zone == "mount" and not tim.available_mount_slots().has(tim_slot):
+			tim_slot = entry.slot_b if tim.available_mount_slots().has(entry.slot_b) else "mount_1"
+		var slot_map: Dictionary = {a: entry.slot_a, b: entry.slot_b, tim: tim_slot}
 		var slots: Array[String] = [slot_map[order[0]], slot_map[order[1]], slot_map[order[2]]]
 		var cards: Array = []
 		var hidden_flags: Array[bool] = []
@@ -13585,7 +13734,7 @@ func _tim_rotate_meiyong_entries(p: Player, a: Player, b: Player, pending: Array
 			rotated_any = true
 			continue
 		for i in 3:
-			order[i].remove_equipment(slots[i])
+			order[i].remove_equipment(slots[i], true, true)
 		for i in 3:
 			var src_card: CardBase = cards[i]
 			if src_card == null:
@@ -15408,11 +15557,11 @@ func _run_lanzhonghou_pending(a: Player, b: Player, owner: int) -> void:
 						used_a[entry.slot_a] = true
 						used_b[entry.slot_b] = true
 				var slots_a: Array[String] = []
-				for s in Player.MOUNT_SLOTS:
+				for s in a.available_mount_slots():
 					if not used_a.has(s):
 						slots_a.append(s)
 				var slots_b: Array[String] = []
-				for s in Player.MOUNT_SLOTS:
+				for s in b.available_mount_slots():
 					if not used_b.has(s):
 						slots_b.append(s)
 				if slots_a.is_empty() or slots_b.is_empty() or not _lanzhonghou_has_swappable_mount(a, pending, true) and not _lanzhonghou_has_swappable_mount(b, pending, false):
@@ -15580,7 +15729,7 @@ func _ask_lanzhonghou_zone(a: Player, b: Player, picked: Array, max_pick: int, a
 	var originals: Array = []
 	for owner in [a, b]:
 		var slots: Dictionary = {}
-		for slot in Player.EQUIP_SLOTS:
+		for slot in owner.available_equip_slots():
 			slots[slot] = [owner.equipment.get(slot, -1), _equipment_resource_for_pick(owner, slot)]
 		originals.append({"owner": owner, "slots": slots})
 	var valid = func():
@@ -15680,7 +15829,7 @@ func _ask_lanzhonghou_mount_slot(target: Player, slots: Array[String], title: St
 	var options: Array[String] = []
 	var originals: Dictionary = {}
 	for slot in slots:
-		if Player.MOUNT_SLOTS.has(slot) and not options.has(slot):
+		if Player.is_mount_slot(slot) and not options.has(slot):
 			options.append(slot)
 			originals[slot] = [target.equipment.get(slot, -1), _equipment_resource_for_pick(target, slot)]
 	var valid = func():
@@ -15781,7 +15930,7 @@ func _swap_equip_slot(pA: Player, slot_a: String, pB: Player, slot_b: String) ->
 			if exchange_hidden_card == null or exchange_visible_card == null:
 				return false
 			exchange_hidden_owner.remove_equipment(exchange_hidden_slot)
-			exchange_visible_owner.remove_equipment(exchange_visible_slot)
+			exchange_visible_owner.remove_equipment(exchange_visible_slot, true, true)
 			if not exchange_hidden_owner.equip_card_to_slot(exchange_hidden_slot, exchange_visible_card):
 				exchange_hidden_owner.equip_hidden_card_to_slot(exchange_hidden_slot, exchange_hidden_card)
 				exchange_visible_owner.equip_card_to_slot(exchange_visible_slot, exchange_visible_card)
@@ -15812,7 +15961,7 @@ func _swap_equip_slot(pA: Player, slot_a: String, pB: Player, slot_b: String) ->
 		var source_slot = slot_a if has_a else slot_b
 		var dest = pB if has_a else pA
 		var dest_slot = slot_b if has_a else slot_a
-		var moved = source.remove_equipment(source_slot)
+		var moved = source.remove_equipment(source_slot, true, true)
 		if moved == null:
 			return false
 		if not dest.equip_card_to_slot(dest_slot, moved):
@@ -16524,7 +16673,7 @@ func _try_mule_transfer(p: Player, mule_sub: CardData.CardSubType, is_minus: boo
 		return 0
 	var source_slot := ""
 	var original_card: CardBase = null
-	for s in Player.MOUNT_SLOTS:
+	for s in p.available_mount_slots():
 		if p.equipment.get(s, -1) == mule_sub:
 			source_slot = s
 			original_card = p.get_equipment_card(s)
@@ -16544,16 +16693,16 @@ func _try_mule_transfer(p: Player, mule_sub: CardData.CardSubType, is_minus: boo
 	if not target is Player or not _has_character_body(target) or target == p or not target.is_alive():
 		return CHOICE_INVALID
 	var replace_slot := ""
-	if target.mount_count() == Player.MOUNT_SLOTS.size():
+	if target.mount_count() == target.available_mount_slots().size():
 		# I05-D-Q13: forced minus-mule reception/replacement cannot be prevented
 		# by Wrestle. Keep the transferor's mandatory selection; no loss reaction.
 		var originals: Dictionary = {}
-		for slot in Player.MOUNT_SLOTS:
+		for slot in target.available_mount_slots():
 			originals[slot] = _equipment_resource_for_pick(target, slot)
 		var replacement_valid = func():
 			return allowed.call() and _has_character_body(target) and target.is_alive() \
-				and target.mount_count() == Player.MOUNT_SLOTS.size() \
-				and Player.MOUNT_SLOTS.all(func(slot): return originals[slot] != null and _equipment_resource_for_pick(target, slot) == originals[slot])
+				and target.mount_count() == target.available_mount_slots().size() \
+				and target.available_mount_slots().all(func(slot): return originals[slot] != null and _equipment_resource_for_pick(target, slot) == originals[slot])
 		# 最新Q1：选择权属于转移者；AI沿用第一槽策略，非固定规则。
 		_set_input_player(p)
 		replace_slot = await _show_mule_replace_picker(target, replacement_valid) if _is_human(p) else target.get_mount_slots()[0]
@@ -16690,7 +16839,7 @@ func _show_mule_replace_picker(target: Player, allowed: Callable) -> String:
 func _place_mount_for(target: Player, card: CardBase, replace_slot: String = "") -> bool:
 	if target.equip_mount_card(card):
 		return true
-	if not Player.MOUNT_SLOTS.has(replace_slot) or not target.equipment.has(replace_slot):
+	if not Player.is_mount_slot(replace_slot) or not target.equipment.has(replace_slot):
 		return false
 	var result = target.replace_mount_card_result(replace_slot, card)
 	if result.success and result.replaced_card != null:
@@ -17537,7 +17686,7 @@ func _select_hand_discard(p: Player, count: int, mandatory: bool, allowed: Calla
 	return outcome == HandDiscardOutcome.PAID
 
 func _select_hand_discard_result(p: Player, count: int, mandatory: bool, allowed: Callable = Callable(), external_source: Player = null, external_reason: String = "chixiong",
-		initial_step: float = STEP_SECONDS) -> HandDiscardOutcome:
+		initial_step: float = STEP_SECONDS, skip_discard: bool = false, retained_cards_out: Array = []) -> HandDiscardOutcome:
 	if p == null or count <= 0:
 		return HandDiscardOutcome.ACTION_INVALIDATED
 	var revision = turn_manager.get_context_revision()
@@ -17605,10 +17754,14 @@ func _select_hand_discard_result(p: Player, count: int, mandatory: bool, allowed
 				if boundary == CardLossTransaction.Outcome.PREVENTED: return HandDiscardOutcome.EFFECT_PREVENTED
 		var paid = snapshot.take(indices, count)
 		if paid.size() == count:
-			for card in paid:
-				if card != null:
-					deck.discard(card)
-			_history_event("discard", "%s 弃置%d张手牌" % [p.player_name, count], p, [], {"count": count})
+			if skip_discard:
+				retained_cards_out.append_array(paid)
+				_history_event("skill", "%s 押上%d张手牌" % [p.player_name, count], p, [], {"count": count})
+			else:
+				for card in paid:
+					if card != null:
+						deck.discard(card)
+				_history_event("discard", "%s 弃置%d张手牌" % [p.player_name, count], p, [], {"count": count})
 			# Payment is committed, so an invalid nested reaction cannot retry or
 			# refund it. Join the mandatory awakening before the parent continues.
 			if await _await_hand_awakening(p) == CHOICE_INVALID or _game_over \
@@ -17803,6 +17956,8 @@ func reset_game_over_state():
 	_gay_execution_owner = -1
 	_lanzhonghou_execution_generation += 1
 	_lanzhonghou_execution_owner = -1
+	_jack_bird_skill_generation += 1
+	_jack_bird_skill_owner = -1
 	_kneel_execution_generation += 1
 	_kneel_execution_owner = -1
 	_shensu_execution_generation += 1
@@ -18675,7 +18830,7 @@ func _on_target_click(target: Player):
 	]
 	var qiling_bow = is_strike_target and attacker.effective_weapon() == CardData.CardSubType.QILING_BOW
 	# 【决斗】距离限制 2（含马修正）：与杀的距离规则一致，只是上限为 2
-	var duel_in_range = _targeting_card_sub == CardData.CardSubType.DUEL and attacker.attack_distance_to(target) <= _duel_max_distance(attacker)
+	var duel_in_range = _targeting_card_sub == CardData.CardSubType.DUEL and attacker.effective_distance_to(target) <= float(_duel_max_distance(attacker)) + 1e-9
 	# 【霸王】（杰基·斯特朗）：你的【决斗】无距离限制
 	var jacqui_duel_free = _targeting_card_sub == CardData.CardSubType.DUEL and attacker.has_general_skill("杰基·斯特朗")
 	if not no_distance_sub_types.has(_targeting_card_sub) and not qiling_bow and not duel_in_range and not jacqui_duel_free and not attacker.can_attack(target):
@@ -18830,6 +18985,12 @@ func _on_detail_skill_clicked(skill_key: String, owner_player: Player):
 		return
 	if skill_key == "没用":
 		await _on_lanzhonghou_skill_clicked(owner_player)
+		return
+	if skill_key == "数学计算":
+		await _perform_jack_bird_calc(owner_player)
+		return
+	if skill_key == "血之计算":
+		await _perform_jack_bird_blood(owner_player)
 		return
 	if skill_key != "下跪":
 		return
@@ -19181,3 +19342,585 @@ func _update_debug(msg: String, color: Color = Color(1, 1, 1, 0.55)):
 func _set_label_font_color(label: Label, color: Color):
 	if not label.has_theme_color_override("font_color") or label.get_theme_color("font_color") != color:
 		label.add_theme_color_override("font_color", color)
+
+# ============================
+#  I05q：杰克·伯德（「大数学家」）
+# ============================
+
+func _on_child_player_entered(node: Node) -> void:
+	if node is Player and not node.math_cards_released.is_connected(_on_math_cards_released):
+		node.math_cards_released.connect(_on_math_cards_released)
+
+func _on_math_cards_released(cards: Array) -> void:
+	for card in cards:
+		if card != null and is_instance_valid(deck):
+			deck.discard(card)
+
+func _run_jack_bird_start(p: Player, current: Callable) -> int:
+	if not is_instance_valid(p):
+		return 0
+	p.jack_bird_sqrt2_active = false
+	if not p.is_alive() or not p.has_jack_bird_math_rep() or p.hp >= p.max_hp:
+		return 0
+	p.jack_bird_sqrt2_active = true
+	_history_event("skill", "%s 发动【数学课代表】：受伤状态，本轮他人至你距离 +√2" % p.player_name, p)
+	_public_result("%s 的【数学课代表】生效：本轮他人至你距离 +√2" % p.player_name)
+	if await _check_tim_breath(p, "数学课代表") == CHOICE_INVALID or not current.call():
+		return CHOICE_INVALID
+	_sync_all_ui()
+	return 0
+
+func _try_jack_bird_fear(chain: EffectChain, victim: Player, data: Dictionary) -> int:
+	if _game_over or not is_instance_valid(victim) or victim.is_dead() \
+			or int(data.get("value", 0)) <= 0 or _is_mountain_body(victim):
+		return 0
+	for jb in _character_order_from(victim):
+		if not players.has(jb) or jb == victim or chain.damage.source == jb:
+			continue
+		if not jb.is_alive() or not jb.has_jack_bird_fear() or not _skill_active_for_turn(jb, "大家都怕我") or _is_kneeling(jb):
+			continue
+		if not _can_target_body(jb, victim) or not _mountain_effect_reaches(_retained_effect_anchor(jb), victim):
+			continue
+		var rev := turn_manager.get_context_revision()
+		var gen := _dying_lifecycle_generation
+		var reset := jb.general_reset_revision
+		var current_src: Player = chain.damage.source
+		var valid := func():
+			return not _game_over and gen == _dying_lifecycle_generation and turn_manager.same_effect_context(rev) \
+				and _has_character_body(jb) and jb.is_alive() and jb.has_jack_bird_fear() \
+				and _skill_active_for_turn(jb, "大家都怕我") and not _is_kneeling(jb) and jb.general_reset_revision == reset \
+				and _has_character_body(victim) and victim.is_alive() and chain.target_player == victim \
+				and chain.damage.source == current_src and chain.damage.source != jb
+		var want := 0
+		if _jack_bird_fear_override.is_valid():
+			var reply = await _jack_bird_fear_override.call(jb, victim, chain.damage.source, int(data.get("value", 0)), valid)
+			if not valid.call() or (typeof(reply) == TYPE_INT and reply == CHOICE_INVALID):
+				return CHOICE_INVALID
+			want = 1 if bool(reply) else 0
+		elif not _is_human(jb):
+			var victim_seat: int = victim.seat_index if players.has(victim) else (
+				unit_registry.summoner(unit_registry.id_for(victim)).seat_index
+				if unit_registry.contains_active(victim) and unit_registry.summoner(unit_registry.id_for(victim)) != null else -1)
+			var src_seat: int = chain.damage.source.seat_index if is_instance_valid(chain.damage.source) and players.has(chain.damage.source) else -1
+			want = 1 if JackBirdPolicy.should_hijack_damage(_ai_observation(jb), victim_seat, src_seat, int(data.get("value", 0))) else 0
+		else:
+			_set_input_player(jb)
+			var src_label := chain.damage.source.player_name if is_instance_valid(chain.damage.source) else "无来源"
+			var idx := await _show_choice_popup("【大家都怕我】%s 即将对 %s 造成 %d 点伤害\n是否成为该伤害的伤害来源？" % [
+				src_label, victim.player_name, int(data.get("value", 0))
+			], ["成为伤害来源"], valid, true)
+			if idx == CHOICE_INVALID or not valid.call():
+				return CHOICE_INVALID
+			want = 1 if idx == 0 else 0
+		if want != 1:
+			continue
+		var ei := await _check_christine_ei(jb, "大家都怕我")
+		if ei == CHOICE_INVALID:
+			return CHOICE_INVALID
+		if ei != 0:
+			continue
+		if not valid.call():
+			return CHOICE_INVALID
+		chain.damage.source = jb
+		chain.source_player = jb
+		_history_event("skill", "%s 发动【大家都怕我】：成为对 %s 伤害的伤害来源" % [jb.player_name, victim.player_name], jb, [victim])
+		_public_result("%s 发动【大家都怕我】：成为本次伤害的伤害来源！" % jb.player_name)
+		if await _learn_steve_skill(jb, "大家都怕我") == CHOICE_INVALID:
+			return CHOICE_INVALID
+		if await _check_tim_breath(jb, "大家都怕我", [], Callable()) == CHOICE_INVALID:
+			return CHOICE_INVALID
+		chain.damage.refresh_source()
+		chain.source_player = chain.damage.source
+		return 1
+	return 0
+
+func _check_jack_bird_distance_immunity(source: Player, target: Player, card_sub: CardData.CardSubType, card_name: String, allowed: Callable, harmful: bool = true) -> int:
+	if _game_over or not is_instance_valid(target) or not is_instance_valid(source) or source == target:
+		return 0
+	if not players.has(target) or not target.is_alive() or not target.has_jack_bird_math_rep():
+		return 0
+	if card_sub == CardData.CardSubType.DISMANTLE:
+		return 0
+	if card_sub in [CardData.CardSubType.STRIKE, CardData.CardSubType.FIRE_STRIKE, CardData.CardSubType.THUNDER_STRIKE] \
+			and source.effective_weapon() == CardData.CardSubType.QILING_BOW:
+		return 0
+	var dist := source.effective_distance_to(target)
+	if dist >= float(LivingTable.UNREACHABLE) - 1.0:
+		return 0
+	var is_aoe := card_sub in [CardData.CardSubType.BARBARIAN_INVASION, CardData.CardSubType.VOLLEY_OF_ARROWS]
+	var threshold := 5.0 if is_aoe else 64.0
+	if dist < threshold - 1e-9:
+		return 0
+	var imm_valid := func():
+		return (not allowed.is_valid() or allowed.call()) and is_instance_valid(target) \
+			and target.is_alive() and target.has_jack_bird_math_rep()
+	if not imm_valid.call():
+		return CHOICE_INVALID
+	var decline := false
+	if _jack_bird_immunity_override.is_valid():
+		var reply = await _jack_bird_immunity_override.call(target, source, card_sub, dist, imm_valid)
+		if not imm_valid.call() or (typeof(reply) == TYPE_INT and reply == CHOICE_INVALID):
+			return CHOICE_INVALID
+		decline = bool(reply)
+	elif not _is_human(target):
+		decline = JackBirdPolicy.should_decline_card_target(_ai_observation(target), card_sub, harmful)
+	else:
+		_set_input_player(target)
+		var labels := ["不成为目标（默认）", "成为目标"] if harmful else ["不成为目标", "成为目标（默认）"]
+		var idx := await _show_choice_popup("【数学课代表】%s 至你距离为 %.2f（≥ %d），是否拒绝成为【%s】的目标？" % [
+			source.player_name, dist, int(threshold), card_name
+		], labels, imm_valid, true)
+		if idx == CHOICE_INVALID or not imm_valid.call():
+			return CHOICE_INVALID
+		decline = (idx != 1) if harmful else (idx == 0)
+	if decline:
+		_history_event("skill", "%s 的【数学课代表】（距离 %.2f ≥ %d）：拒绝成为 %s 的【%s】目标" % [
+			target.player_name, dist, int(threshold), source.player_name, card_name
+		], target, [source])
+		_public_result("%s 距离 ≥ %d，拒绝成为【%s】的目标！" % [target.player_name, int(threshold), card_name])
+		if await _check_tim_breath(target, "数学课代表") == CHOICE_INVALID:
+			return CHOICE_INVALID
+		return 1
+	return 0
+
+func _try_jack_bird_dismantle_shield(attacker: Player, target: Player, slot: String, valid: Callable) -> int:
+	if not Player.is_mount_slot(slot) or target.equipment_nullified():
+		return 0
+	var mcard := target.get_equipment_card(slot, false)
+	if mcard == null or mcard.math_enchant_count() < 2:
+		return 0
+	var types := mcard.math_enchant_types()
+	var picked: Array[String] = []
+	if types.size() == 2:
+		picked = types.duplicate()
+	elif _jack_bird_dismantle_override.is_valid():
+		var reply = await _jack_bird_dismantle_override.call(attacker, target, slot, types.duplicate(), valid)
+		if not valid.call() or (typeof(reply) == TYPE_INT and reply == CHOICE_INVALID):
+			return CHOICE_INVALID
+		if reply is Array:
+			for k in reply:
+				var s := str(k)
+				if types.has(s) and not picked.has(s):
+					picked.append(s)
+					if picked.size() == 2:
+						break
+		while picked.size() < 2 and picked.size() < types.size():
+			for k in types:
+				if not picked.has(k):
+					picked.append(k)
+					if picked.size() == 2:
+						break
+	elif not _is_human(attacker):
+		picked = JackBirdPolicy.choose_dismantle_enchants(_ai_observation(attacker), types)
+	else:
+		var remaining := types.duplicate()
+		for step_num in 2:
+			var step_valid := func():
+				return valid.call() and target.get_equipment_card(slot, false) == mcard \
+					and remaining.all(func(k): return mcard.has_math_enchant(k))
+			_set_input_player(attacker)
+			var idx := await _show_sao_reveal_picker(remaining, step_valid,
+				"【过河拆桥】防拆生效，选择弃置 %s 上第 %d 项【数学计算】：" % [Player.EQUIP_SLOT_NAMES[slot], step_num + 1], true)
+			if idx == CHOICE_INVALID or not step_valid.call():
+				return CHOICE_INVALID
+			var chosen_idx := clampi(idx if idx >= 0 else 0, 0, remaining.size() - 1)
+			picked.append(remaining[chosen_idx])
+			remaining.remove_at(chosen_idx)
+	if not valid.call() or target.get_equipment_card(slot, false) != mcard:
+		return CHOICE_INVALID
+	for k in picked:
+		var dropped := mcard.remove_math_enchant(k)
+		for c in dropped:
+			if c != null:
+				deck.discard(c)
+	_history_event("skill", "%s 的【过河拆桥】触发防拆，弃置 %s %s 上的计算：%s" % [
+		attacker.player_name, target.player_name, Player.EQUIP_SLOT_NAMES[slot], "、".join(picked)
+	], attacker, [target])
+	_public_result("%s 防止了【过河拆桥】，%s 选择弃置两项【数学计算】：%s！" % [
+		target.player_name, attacker.player_name, "、".join(picked)
+	])
+	_sync_all_ui()
+	_refresh_detail_popup()
+	return 1
+
+func _jack_bird_calc_cost(p: Player, card: CardBase) -> int:
+	var idx := clampi(card.math_enchant_count(), 0, Player.MATH_CALC_COSTS.size() - 1)
+	var base_cost := Player.MATH_CALC_COSTS[idx]
+	if card.has_math_enchant("除法") and not p.equipment_nullified():
+		var x := maxi(1, p.mount_count())
+		@warning_ignore("integer_division")
+		return (base_cost + x - 1) / x
+	return base_cost
+
+func _jack_bird_calc_options(p: Player) -> Array:
+	var opts: Array = []
+	if not is_instance_valid(p) or not p.has_jack_bird_calc() or not _skill_active_for_turn(p, "数学计算"):
+		return opts
+	var mc := p.mount_count()
+	for slot in p.get_mount_slots():
+		if p.equipment.get(slot, -1) == CardData.CardSubType.HIDDEN_EQUIPMENT:
+			continue
+		var card := p.get_equipment_card(slot, false)
+		if card == null or card.math_enchant_count() >= 6:
+			continue
+		var cost := _jack_bird_calc_cost(p, card)
+		if p.hand_size() < cost:
+			continue
+		for kind in Player.MATH_CALC_TYPES:
+			if not card.has_math_enchant(kind):
+				opts.append({"slot": slot, "type": kind, "cost": cost, "mount_count": mc})
+	return opts
+
+func _jack_bird_blood_options(p: Player) -> Array:
+	var opts: Array = []
+	if not is_instance_valid(p) or not p.has_jack_bird_blood() or not _skill_active_for_turn(p, "血之计算") or p.max_hp <= 0:
+		return opts
+	for slot in p.get_mount_slots():
+		if p.equipment.get(slot, -1) == CardData.CardSubType.HIDDEN_EQUIPMENT:
+			continue
+		var card := p.get_equipment_card(slot, false)
+		if card == null or card.math_enchant_count() >= 6:
+			continue
+		var missing: Array[String] = []
+		for kind in Player.MATH_CALC_TYPES:
+			if not card.has_math_enchant(kind):
+				missing.append(kind)
+		if not missing.is_empty():
+			opts.append({"slot": slot, "missing": missing})
+	return opts
+
+func _can_use_jack_bird_calc(p: Player) -> bool:
+	return _can_use_play_skill(p) and not _jack_bird_calc_options(p).is_empty()
+
+func _can_use_jack_bird_blood(p: Player) -> bool:
+	return _can_use_play_skill(p) and not _jack_bird_blood_options(p).is_empty()
+
+func _ai_jack_bird_actions(p: Player, observation: Dictionary) -> Array:
+	if _is_human(p) or _play_skill_execution_busy():
+		return []
+	var result: Array = []
+	var calc_opts := _jack_bird_calc_options(p)
+	if not calc_opts.is_empty():
+		var pick := JackBirdPolicy.choose_math_calc(observation, calc_opts)
+		if not pick.is_empty():
+			result.append({
+				"skill": "jack_bird_calc", "slot": str(pick.slot), "type": str(pick.type),
+				"owner_epoch": p.general_reset_revision, "priority": 72, "sub": -1, "target": -1
+			})
+	var blood_opts := _jack_bird_blood_options(p)
+	if not blood_opts.is_empty():
+		var bpick := JackBirdPolicy.choose_blood_calc(observation, blood_opts)
+		if not bpick.is_empty():
+			result.append({
+				"skill": "jack_bird_blood", "slot": str(bpick.slot), "types": bpick.types,
+				"owner_epoch": p.general_reset_revision, "priority": 45, "sub": -1, "target": -1
+			})
+	return result
+
+func _ai_jack_bird_action_current(p: Player, action: Dictionary) -> bool:
+	if _play_skill_execution_busy() or int(action.get("owner_epoch", -1)) != p.general_reset_revision:
+		return false
+	if str(action.get("skill", "")) == "jack_bird_calc":
+		var slot := str(action.get("slot", ""))
+		var kind := str(action.get("type", ""))
+		return _can_use_jack_bird_calc(p) and _jack_bird_calc_options(p).any(func(o): return o.slot == slot and o.type == kind)
+	if str(action.get("skill", "")) == "jack_bird_blood":
+		var slot := str(action.get("slot", ""))
+		var types: Array = action.get("types", [])
+		return _can_use_jack_bird_blood(p) and _jack_bird_blood_options(p).any(func(o):
+			return o.slot == slot and not types.is_empty() and types.all(func(k): return o.missing.has(k)))
+	return false
+
+func _tim_apply_math_calc_copy(tim: Player, chosen_types: Array[String], _outer_valid: Callable) -> int:
+	if not is_instance_valid(tim) or not tim.is_alive() or chosen_types.is_empty():
+		return 0
+	var eligible_slots: Array[String] = []
+	for s in tim.get_mount_slots():
+		if tim.equipment.get(s, -1) == CardData.CardSubType.HIDDEN_EQUIPMENT:
+			continue
+		var c := tim.get_equipment_card(s, false)
+		if c == null or c.math_enchant_count() >= 6:
+			continue
+		if chosen_types.any(func(k): return not c.has_math_enchant(k)):
+			eligible_slots.append(s)
+	if eligible_slots.is_empty():
+		return 0
+	var rev := turn_manager.get_context_revision()
+	var gen := _dying_lifecycle_generation
+	var valid := func():
+		return not _game_over and gen == _dying_lifecycle_generation and turn_manager.same_effect_context(rev) \
+			and is_instance_valid(tim) and tim.is_alive()
+	var picked_slot := eligible_slots[0]
+	if eligible_slots.size() > 1:
+		if _tim_math_mount_override.is_valid():
+			var reply = await _tim_math_mount_override.call(tim, eligible_slots.duplicate(), chosen_types.duplicate(), valid)
+			if not valid.call() or (typeof(reply) == TYPE_INT and reply == CHOICE_INVALID):
+				return CHOICE_INVALID
+			if reply is String and eligible_slots.has(reply):
+				picked_slot = reply
+		elif _is_human(tim):
+			var labels := eligible_slots.map(func(s):
+				var c := tim.get_equipment_card(s, false)
+				return "%s：%s（已附 %d 项）" % [Player.EQUIP_SLOT_NAMES[s], c.card_name, c.math_enchant_count()])
+			_set_input_player(tim)
+			var idx := await _show_sao_reveal_picker(labels, valid,
+				"【呼吸】拼点失败：选择一匹坐骑获得附魔（%s）：" % "、".join(chosen_types), true)
+			if idx == CHOICE_INVALID or not valid.call():
+				return CHOICE_INVALID
+			if idx >= 0 and idx < eligible_slots.size():
+				picked_slot = eligible_slots[idx]
+	var target_card := tim.get_equipment_card(picked_slot, false)
+	if target_card == null:
+		return 0
+	var added: Array[String] = []
+	for k in chosen_types:
+		if target_card.add_math_enchant(k, []):
+			added.append(k)
+	if added.is_empty():
+		return 0
+	_history_event("skill", "%s 因【呼吸】在 %s 获得【%s】" % [tim.player_name, Player.EQUIP_SLOT_NAMES[picked_slot], "、".join(added)], tim)
+	_public_result("%s 拼点失败，%s 获得【数学计算】：%s！" % [tim.player_name, Player.EQUIP_SLOT_NAMES[picked_slot], "、".join(added)])
+	_sync_all_ui()
+	return 1
+
+func _perform_jack_bird_calc(p: Player, preset: Dictionary = {}) -> void:
+	if _play_skill_execution_busy() or not _can_use_jack_bird_calc(p):
+		return
+	for child in _detail_popup_root.get_children():
+		child.queue_free()
+	_detail_popup_root.visible = false
+	_jack_bird_skill_generation += 1
+	var owner := _jack_bird_skill_generation
+	_jack_bird_skill_owner = owner
+	await _perform_jack_bird_calc_pending(p, owner, preset)
+	if _jack_bird_skill_owner == owner:
+		_jack_bird_skill_owner = -1
+
+func _perform_jack_bird_calc_pending(p: Player, owner: int, preset: Dictionary) -> void:
+	var rev := turn_manager.get_context_revision()
+	var gen := _dying_lifecycle_generation
+	var reset := p.general_reset_revision
+	var valid := func():
+		return not _game_over and _jack_bird_skill_owner == owner and gen == _dying_lifecycle_generation \
+			and turn_manager.same_effect_context(rev) and _can_use_play_skill(p) \
+			and p.has_jack_bird_calc() and _skill_active_for_turn(p, "数学计算") and p.general_reset_revision == reset
+	var opts := _jack_bird_calc_options(p)
+	if opts.is_empty():
+		return
+	var slot := ""
+	var kind := ""
+	if _jack_bird_calc_override.is_valid():
+		var reply = await _jack_bird_calc_override.call(p, opts.duplicate(true), valid)
+		if not valid.call() or (typeof(reply) == TYPE_INT and reply == CHOICE_INVALID):
+			return
+		if reply is Dictionary and not reply.is_empty():
+			slot = str(reply.get("slot", ""))
+			kind = str(reply.get("type", ""))
+	elif not preset.is_empty():
+		slot = str(preset.get("slot", ""))
+		kind = str(preset.get("type", ""))
+	elif not _is_human(p):
+		var ai_pick := JackBirdPolicy.choose_math_calc(_ai_observation(p), opts)
+		slot = str(ai_pick.get("slot", ""))
+		kind = str(ai_pick.get("type", ""))
+	else:
+		var slot_list: Array[String] = []
+		for o in opts:
+			if not slot_list.has(o.slot):
+				slot_list.append(o.slot)
+		slot = slot_list[0]
+		if slot_list.size() > 1:
+			var s_labels := slot_list.map(func(s):
+				var c := p.get_equipment_card(s, false)
+				return "%s：%s（需%d张牌）" % [Player.EQUIP_SLOT_NAMES[s], c.card_name, _jack_bird_calc_cost(p, c)])
+			_set_input_player(p)
+			var s_idx := await _show_sao_reveal_picker(s_labels, valid, "【数学计算】选择要附魔的坐骑（可取消）：", true)
+			if s_idx == CHOICE_INVALID or not valid.call() or s_idx < 0 or s_idx >= slot_list.size():
+				return
+			slot = slot_list[s_idx]
+		var type_opts: Array[String] = []
+		for o in opts:
+			if o.slot == slot:
+				type_opts.append(o.type)
+		if type_opts.is_empty():
+			return
+		_set_input_player(p)
+		var t_idx := await _show_sao_reveal_picker(type_opts, valid, "【数学计算】选择计算种类（可取消）：", true)
+		if t_idx == CHOICE_INVALID or not valid.call() or t_idx < 0 or t_idx >= type_opts.size():
+			return
+		kind = type_opts[t_idx]
+	if slot.is_empty() or kind.is_empty() or not valid.call():
+		return
+	var mount_card := p.get_equipment_card(slot, false)
+	if mount_card == null or mount_card.has_math_enchant(kind) or mount_card.math_enchant_count() >= 6:
+		return
+	var cost := _jack_bird_calc_cost(p, mount_card)
+	if p.hand_size() < cost:
+		return
+	var ei := await _check_christine_ei(p, "数学计算")
+	if ei != 0 or not valid.call():
+		return
+	mount_card = p.get_equipment_card(slot, false)
+	if mount_card == null or mount_card.has_math_enchant(kind) or mount_card.math_enchant_count() >= 6:
+		return
+	cost = _jack_bird_calc_cost(p, mount_card)
+	if p.hand_size() < cost:
+		return
+	var pay_valid := func():
+		return valid.call() and p.get_equipment_card(slot, false) == mount_card
+	var paid_cards: Array = []
+	var pay_outcome := await _select_hand_discard_result(p, cost, false, pay_valid, null, "chixiong", STEP_SECONDS, true, paid_cards)
+	if pay_outcome != HandDiscardOutcome.PAID:
+		for pc in paid_cards:
+			if pc != null:
+				deck.discard(pc)
+		return
+	var chosen_types: Array[String] = [kind]
+	if await _learn_steve_skill(p, "数学计算") == CHOICE_INVALID:
+		for pc in paid_cards:
+			if pc != null:
+				deck.discard(pc)
+		return
+	var lose_calc := func(t: Player) -> int:
+		return await _tim_apply_math_calc_copy(t, chosen_types, valid)
+	var breath_res := await _check_tim_breath(p, "数学计算", [], lose_calc)
+	if breath_res == CHOICE_INVALID or _game_over or not is_instance_valid(p) or p.is_dead() \
+			or p.general_reset_revision != reset or not p.has_jack_bird_calc() \
+			or p.get_equipment_card(slot, false) != mount_card or mount_card.math_enchant_count() >= 6 \
+			or mount_card.has_math_enchant(kind):
+		for pc in paid_cards:
+			if pc != null:
+				deck.discard(pc)
+		_sync_all_ui()
+		return
+	mount_card.add_math_enchant(kind, paid_cards)
+	_history_event("skill", "%s 发动【数学计算】：将 %d 张手牌置于 %s，获得【%s】" % [p.player_name, cost, Player.EQUIP_SLOT_NAMES[slot], kind], p)
+	_public_result("%s 发动【数学计算】：%s 获得【%s】！" % [p.player_name, Player.EQUIP_SLOT_NAMES[slot], kind])
+	_sync_all_ui()
+	_refresh_detail_popup()
+
+func _perform_jack_bird_blood(p: Player, preset: Dictionary = {}) -> void:
+	if _play_skill_execution_busy() or not _can_use_jack_bird_blood(p):
+		return
+	for child in _detail_popup_root.get_children():
+		child.queue_free()
+	_detail_popup_root.visible = false
+	_jack_bird_skill_generation += 1
+	var owner := _jack_bird_skill_generation
+	_jack_bird_skill_owner = owner
+	await _perform_jack_bird_blood_pending(p, owner, preset)
+	if _jack_bird_skill_owner == owner:
+		_jack_bird_skill_owner = -1
+
+func _perform_jack_bird_blood_pending(p: Player, owner: int, preset: Dictionary) -> void:
+	var rev := turn_manager.get_context_revision()
+	var gen := _dying_lifecycle_generation
+	var reset := p.general_reset_revision
+	var valid := func():
+		return not _game_over and _jack_bird_skill_owner == owner and gen == _dying_lifecycle_generation \
+			and turn_manager.same_effect_context(rev) and _can_use_play_skill(p) \
+			and p.has_jack_bird_blood() and _skill_active_for_turn(p, "血之计算") and p.max_hp > 0 and p.general_reset_revision == reset
+	var opts := _jack_bird_blood_options(p)
+	if opts.is_empty():
+		return
+	var slot := ""
+	var chosen_types: Array[String] = []
+	if _jack_bird_blood_override.is_valid():
+		var reply = await _jack_bird_blood_override.call(p, opts.duplicate(true), valid)
+		if not valid.call() or (typeof(reply) == TYPE_INT and reply == CHOICE_INVALID):
+			return
+		if reply is Dictionary and not reply.is_empty():
+			slot = str(reply.get("slot", ""))
+			for k in reply.get("types", []):
+				chosen_types.append(str(k))
+	elif not preset.is_empty():
+		slot = str(preset.get("slot", ""))
+		for k in preset.get("types", []):
+			chosen_types.append(str(k))
+	elif not _is_human(p):
+		var bpick := JackBirdPolicy.choose_blood_calc(_ai_observation(p), opts)
+		slot = str(bpick.get("slot", ""))
+		for k in bpick.get("types", []):
+			chosen_types.append(str(k))
+	else:
+		var slot_list: Array = opts.map(func(o): return str(o.slot))
+		slot = str(slot_list[0])
+		if slot_list.size() > 1:
+			var s_labels := slot_list.map(func(s):
+				var c := p.get_equipment_card(s, false)
+				return "%s：%s（已附 %d 项）" % [Player.EQUIP_SLOT_NAMES[s], c.card_name, c.math_enchant_count()])
+			_set_input_player(p)
+			var s_idx := await _show_sao_reveal_picker(s_labels, valid, "【血之计算】选择目标坐骑（失去1点体力上限，可取消）：", true)
+			if s_idx == CHOICE_INVALID or not valid.call() or s_idx < 0 or s_idx >= slot_list.size():
+				return
+			slot = str(slot_list[s_idx])
+		var missing: Array[String] = []
+		for o in opts:
+			if o.slot == slot:
+				missing = o.missing.duplicate()
+				break
+		if missing.size() <= 3:
+			chosen_types = missing.duplicate()
+		else:
+			var pool := missing.duplicate()
+			for step_num in 3:
+				_set_input_player(p)
+				var t_idx := await _show_sao_reveal_picker(pool, valid, "【血之计算】选择第 %d/3 项计算（可取消）：" % (step_num + 1), true)
+				if t_idx == CHOICE_INVALID or not valid.call() or t_idx < 0 or t_idx >= pool.size():
+					return
+				chosen_types.append(pool[t_idx])
+				pool.remove_at(t_idx)
+	if slot.is_empty() or chosen_types.is_empty() or not valid.call():
+		return
+	var mount_card := p.get_equipment_card(slot, false)
+	if mount_card == null:
+		return
+	var target_count := mini(3, 6 - mount_card.math_enchant_count())
+	var dedup: Array[String] = []
+	for k in chosen_types:
+		if Player.MATH_CALC_TYPES.has(k) and not mount_card.has_math_enchant(k) and not dedup.has(k):
+			dedup.append(k)
+			if dedup.size() >= target_count:
+				break
+	chosen_types = dedup
+	if chosen_types.is_empty():
+		return
+	var ei := await _check_christine_ei(p, "血之计算")
+	if ei != 0 or not valid.call():
+		return
+	mount_card = p.get_equipment_card(slot, false)
+	if mount_card == null:
+		return
+	p.max_hp -= 1
+	p.hp = mini(p.hp, p.max_hp)
+	_history_event("skill", "%s 发动【血之计算】：失去1点体力上限，选定 %s 获得【%s】" % [p.player_name, Player.EQUIP_SLOT_NAMES[slot], "、".join(chosen_types)], p)
+	_public_result("%s 发动【血之计算】：失去1点体力上限（%d/%d）" % [p.player_name, p.hp, p.max_hp])
+	_sync_all_ui()
+	if p.max_hp <= 0:
+		var fatal_dr: Variant = await _resolve_dying(p, null, "benny_zero_max_hp")
+		if typeof(fatal_dr) == TYPE_INT and fatal_dr == CHOICE_INVALID:
+			return
+		if _game_over or not is_instance_valid(p) or not p.is_alive() or p.general_reset_revision != reset:
+			_sync_all_ui()
+			return
+	if await _learn_steve_skill(p, "血之计算") == CHOICE_INVALID:
+		return
+	var lose_blood := func(t: Player) -> int:
+		return await _tim_apply_math_calc_copy(t, chosen_types, valid)
+	var breath_res := await _check_tim_breath(p, "血之计算", [], lose_blood)
+	if breath_res == CHOICE_INVALID:
+		return
+	if p.is_dying():
+		var dr: Variant = await _resolve_dying(p, null, "benny_zero_max_hp" if p.max_hp <= 0 else "blood_calc")
+		if typeof(dr) == TYPE_INT and dr == CHOICE_INVALID:
+			return
+	if _game_over or not is_instance_valid(p) or not p.is_alive() \
+			or p.general_reset_revision != reset or not p.has_jack_bird_blood() \
+			or p.get_equipment_card(slot, false) != mount_card:
+		_sync_all_ui()
+		return
+	for k in chosen_types:
+		mount_card.add_math_enchant(k, [])
+	_public_result("%s 的 %s 经【血之计算】获得：%s！" % [p.player_name, Player.EQUIP_SLOT_NAMES[slot], "、".join(chosen_types)])
+	_sync_all_ui()
+	_refresh_detail_popup()

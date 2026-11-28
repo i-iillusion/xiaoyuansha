@@ -223,6 +223,11 @@ func _state_changed(state: Dictionary) -> void:
 		if player.general == "辛巴·古德曼": text += "\n团费累计：%d" % int(player.get("tuanfei_extra_draws", 0))
 		if player.general == "克里斯·西弗": text += "\n火龙蛋：%d" % int(player.get("eggs", 0))
 		if player.general == "大卫·法米尔": text += "\n空田：%d  好田：%d" % [int(player.get("empty_fields", 0)), int(player.get("good_fields", 0))]
+		if player.get("jack_bird_sqrt2", false): text += "\n数学课代表：+√2"
+		var mount_enchants: Dictionary = player.get("mount_enchants", {})
+		for mslot in mount_enchants:
+			var mtypes: Array = mount_enchants[mslot]
+			text += "\n%s：%s" % [Player.EQUIP_SLOT_NAMES.get(str(mslot), str(mslot)), "、".join(mtypes)]
 		var token: String = state.targets.get(str(player.seat), "")
 		var button = _button(board, text, func(): _send(token))
 		button.set_meta("seat", int(player.seat))
@@ -232,7 +237,11 @@ func _state_changed(state: Dictionary) -> void:
 		var equipment: Array[String] = []
 		for slot in player.equipment:
 			var sub = player.equipment[slot]
-			if sub != null: equipment.append(str(slot) + ": " + CardData.get_type_name(sub))
+			if sub != null:
+				var line := str(slot) + ": " + CardData.get_type_name(sub)
+				if mount_enchants.has(slot):
+					line += " [%s]" % "、".join(mount_enchants[slot])
+				equipment.append(line)
 		var skill_text = "技能尚未实装（资料武将）" if GeneralData.get_implementation_status(player.general) == "metadata_only" else "\n".join(GeneralData.get_skills(player.general))
 		button.tooltip_text = "\n".join(equipment) + "\n" + skill_text
 	var units: Array = state.get("units", [])

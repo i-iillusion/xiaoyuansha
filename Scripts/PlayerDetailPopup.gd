@@ -116,6 +116,15 @@ func _populate():
 			skills.append("【呼吸】同区其他角色发动有明确结算的武将技能（含锁定/觉醒/限定技）后，可与之拼点：赢则对其用1张牌或造成1点伤害；输则成为目标之一或失去1点体力。")
 		if _player.has_tim_penalty():
 			skills.append("【惩罚游戏】出牌阶段限一次，选择含你在内的X名同区非下跪/未封锁存活角色（含显形火龙，X≥2）猜拳至唯一输家，其下一轮装备失效。")
+	if skills.is_empty() and _player.general_name == "杰克·伯德":
+		if _player.has_jack_bird_fear():
+			skills.append("【大家都怕我】除你外同区角色受到伤害时（防伤判定后），你可成为该伤害来源并保留已算定数值。")
+		if _player.has_jack_bird_math_rep():
+			skills.append("【数学课代表】锁定技，坐骑区额外+1马位；受伤回合开始使他人至你距+√2；距你≥5可不中南蛮/万箭，≥64可只中过河拆桥或麒麟弓杀。")
+		if _player.has_jack_bird_calc():
+			skills.append("【数学计算】出牌阶段将X张手牌（1/1/2/2/3/4）置于非暗置坐骑并选择一项计算（加法/减法/乘法/除法/乘方/开方）。")
+		if _player.has_jack_bird_blood():
+			skills.append("【血之计算】出牌阶段失去1点体力上限，令一张非暗置坐骑获得最多3项未选【数学计算】。")
 	if skills.is_empty():
 		var skill_label = Label.new()
 		var status = GeneralData.get_implementation_status(_player.general_name)
@@ -168,6 +177,10 @@ func _populate():
 				_add_skill_btn("科学演讲", sk)
 			elif _viewer == _player and _player.has_tim_penalty() and sk.begins_with("【惩罚游戏】"):
 				_add_skill_btn("惩罚游戏", sk)
+			elif _viewer == _player and _player.has_jack_bird_calc() and sk.begins_with("【数学计算】"):
+				_add_skill_btn("数学计算", sk)
+			elif _viewer == _player and _player.has_jack_bird_blood() and sk.begins_with("【血之计算】"):
+				_add_skill_btn("血之计算", sk)
 			elif _viewer == _player and _player.simba_good_deeds_enabled and sk.begins_with("【做好事】"):
 				_add_skill_btn("做好事", sk)
 			elif _viewer == _player and _player.has_jiegui() and sk.begins_with("【姐贵】"):
@@ -199,6 +212,10 @@ func _populate():
 			_add_sally_turn_skill("肺部手术", "【肺部手术】累计抽烟三次后，本人完整回合出牌阶段弃置1手牌；获赠阶段不能发动")
 	if skills.is_empty() and _viewer == _player and _player.general_name == "辛巴·古德曼" and _player.simba_good_deeds_enabled:
 		_add_skill_btn("做好事", "【做好事】失去1体力，令另一名角色获得1额外体力及1好事标记")
+	if skills.is_empty() and _viewer == _player and _player.has_jack_bird_calc():
+		_add_skill_btn("数学计算", "【数学计算】出牌阶段将X张手牌置于非暗置坐骑上并选一项【数学计算】")
+	if skills.is_empty() and _viewer == _player and _player.has_jack_bird_blood():
+		_add_skill_btn("血之计算", "【血之计算】出牌阶段失去1点体力上限，令一张非暗置坐骑获得最多3项【数学计算】")
 
 	_clear_container(_equip_container)
 	var equip_rows := 0
@@ -216,12 +233,16 @@ func _populate():
 		else:
 			_add_equip_row(asub, "护甲：%s" % CardData.get_type_name(asub), CardData.get_description(asub))
 		equip_rows += 1
-	# 坐骑统计（按类型计数，保持 +1/-1/劣马 顺序）
+	# 坐骑统计（按类型计数，保持 +1/-1/劣马 顺序，支持第 5 坐骑槽与【数学计算】附魔明细）
 	var mount_counts := {}
-	for s in Player.MOUNT_SLOTS:
+	var mount_enchant_rows: Array[String] = []
+	for s in _player.available_mount_slots():
 		if _player.equipment.has(s):
 			var msub = _player.equipment[s]
 			mount_counts[msub] = mount_counts.get(msub, 0) + 1
+			var mcard = _player.get_equipment_card(s, false)
+			if mcard != null and mcard.math_enchant_count() > 0:
+				mount_enchant_rows.append("%s：%s [%s]" % [Player.EQUIP_SLOT_NAMES[s], CardData.get_type_name(msub), "、".join(mcard.math_enchant_types())])
 	if not mount_counts.is_empty():
 		var parts: Array[String] = []
 		var tip_parts: Array[String] = []
@@ -233,6 +254,8 @@ func _populate():
 				parts.append("%s ×%d" % [CardData.get_type_name(msub), mount_counts[msub]])
 				tip_parts.append("%s：%s" % [CardData.get_type_name(msub), CardData.get_description(msub)])
 		_add_equip_row(-1, "坐骑：" + " / ".join(parts), "\n".join(tip_parts))
+		for erow in mount_enchant_rows:
+			_add_equip_row(-1, "  · " + erow, "附魔计算：%s" % erow)
 		equip_rows += 1
 	if equip_rows == 0:
 		var empty = Label.new()
@@ -305,6 +328,13 @@ func _populate():
 		equip_null_status.text = "🚫 装备失效（惩罚游戏：一轮内所有装备效果失效，原牌保留）"
 		equip_null_status.add_theme_color_override("font_color", Color(1.0, 0.55, 0.55))
 		_status_container.add_child(equip_null_status)
+		has_status = true
+
+	if _player.has_active_jack_bird_sqrt2():
+		var sqrt2_status = Label.new()
+		sqrt2_status.text = "📐 数学课代表：本轮他人至你距离 +√2"
+		sqrt2_status.add_theme_color_override("font_color", Color(0.6, 0.9, 1.0))
+		_status_container.add_child(sqrt2_status)
 		has_status = true
 
 	var ei_disabled = _player.active_ei_disabled_skills()

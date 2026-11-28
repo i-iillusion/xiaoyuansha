@@ -60,7 +60,7 @@ static func valid(rows: Variant, count: int, viewer: int) -> bool:
 		if row.gender not in (["male", "female", "none"] if row.kind == UnitRegistry.Kind.FIRE_DRAGON else [""]): return false
 		if typeof(row.equipment) != TYPE_DICTIONARY or typeof(row.judgments) != TYPE_ARRAY or typeof(row.own_cards) != TYPE_ARRAY: return false
 		for slot in row.equipment:
-			if slot not in Player.EQUIP_SLOTS or typeof(row.equipment[slot]) != TYPE_INT or row.equipment[slot] not in CardData.CardSubType.values(): return false
+			if slot not in Player.ALL_EQUIP_SLOTS or typeof(row.equipment[slot]) != TYPE_INT or row.equipment[slot] not in CardData.CardSubType.values(): return false
 		for sub in row.judgments:
 			if typeof(sub) != TYPE_INT or sub not in CardData.CardSubType.values(): return false
 		if row.own_cards.size() != (row.hand_count if row.controller == viewer else 0): return false

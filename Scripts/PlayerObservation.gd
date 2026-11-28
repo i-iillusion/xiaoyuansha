@@ -74,6 +74,9 @@ static func capture(players: Array, actor: Player, phase: int, revision: int) ->
 		if not status.is_empty(): visible.back()["sally"] = status
 		var form = nathaniel_status(p)
 		if not form.is_empty(): visible.back()["nathaniel"] = form
+		if p.has_active_jack_bird_sqrt2(): visible.back()["jack_bird_sqrt2"] = true
+		var ench: Dictionary = p.mount_enchant_summary()
+		if not ench.is_empty(): visible.back()["mount_enchants"] = ench
 	var own_cards: Array = []
 	for zone in ["hand", "determined_cards"]:
 		var cards: Array = actor.get(zone)

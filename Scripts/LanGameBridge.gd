@@ -132,10 +132,11 @@ func _refresh_commands() -> void:
 	for p in game.players:
 		shape.append([p.hp, p.hand_size(), p.kneeling, p.kneel_used, p.is_dead(), p.farm_empty_fields, p.farm_good_fields, p.wrestle_round, p.spy_used, p.identity, p.identity_revealed, p.good_deed_marks, p.tuanfei_extra_draws])
 		shape.append([p.gender, PlayerObservation.sally_status(p), p.philipp_han_marks, p.philipp_han_pending_marks, p.philipp_sealed, p.basketball_marks, p.playing_basketball, p.tony_match_round])
-		shape.append([p.max_hp, PlayerObservation.nathaniel_status(p), p.wine_attack_bonus(), p.christine_yourong_turn, p.christine_ei_used_turn, p.active_ei_disabled_skills(), p.sunny_time_phase_dive_mode, p.sunny_time_phase_dive_turn, p.tim_equip_nullified, p.tim_borrowed_yourong_turn])
+		shape.append([p.max_hp, PlayerObservation.nathaniel_status(p), p.wine_attack_bonus(), p.christine_yourong_turn, p.christine_ei_used_turn, p.active_ei_disabled_skills(), p.sunny_time_phase_dive_mode, p.sunny_time_phase_dive_turn, p.tim_equip_nullified, p.tim_borrowed_yourong_turn, p.has_active_jack_bird_sqrt2(), p.mount_enchant_summary()])
 	var owner = input_owner()
 	var philipp_actions: Array[String] = []
 	var tony_actions: Array[String] = []
+	var jack_bird_actions: Array[String] = []
 	var tim_can_penalty := false
 	var benny_can_place := false
 	var benny_can_speak := false
@@ -155,8 +156,13 @@ func _refresh_commands() -> void:
 				tony_actions.append("篮球")
 			if actor.tony_match_enabled and game._can_use_basketball_match(actor):
 				tony_actions.append("篮球比赛")
+			if actor.has_jack_bird_calc() and game._can_use_jack_bird_calc(actor):
+				jack_bird_actions.append("数学计算")
+			if actor.has_jack_bird_blood() and game._can_use_jack_bird_blood(actor):
+				jack_bird_actions.append("血之计算")
 	shape.append(philipp_actions)
 	shape.append(tony_actions)
+	shape.append(jack_bird_actions)
 	shape.append(tim_can_penalty)
 	shape.append(benny_can_place)
 	shape.append(benny_can_speak)
@@ -188,6 +194,9 @@ func _refresh_commands() -> void:
 		_controls.append({"id": token, "text": skill, "disabled": false, "toggle": false, "pressed": false, "hint": ""})
 	for skill in tony_actions:
 		var token = _add_command(owner, "tony_skill", skill)
+		_controls.append({"id": token, "text": skill, "disabled": false, "toggle": false, "pressed": false, "hint": ""})
+	for skill in jack_bird_actions:
+		var token = _add_command(owner, "jack_bird_skill", skill)
 		_controls.append({"id": token, "text": skill, "disabled": false, "toggle": false, "pressed": false, "hint": ""})
 	if tim_can_penalty:
 		var token = _add_command(owner, "tim_penalty", "惩罚游戏")
@@ -305,7 +314,7 @@ func submit(seat: int, token: String) -> bool:
 			event.button_index = MOUSE_BUTTON_LEFT
 			game._on_player_panel_click(event, panel)
 			panel.free()
-		"philipp_skill", "tony_skill", "tim_penalty", "benny_follower", "benny_speech":
+		"philipp_skill", "tony_skill", "jack_bird_skill", "tim_penalty", "benny_follower", "benny_speech":
 			game._on_detail_skill_clicked(command.value, game.players[seat])
 		"kneel":
 			game._on_kneel_skill_clicked(game.players[seat])
