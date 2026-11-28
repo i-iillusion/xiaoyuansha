@@ -5266,25 +5266,32 @@ func _try_steve_basic_review(p: Player, expected: CardData.CardSubType, prior: C
 	var ei = await _check_christine_ei(p, "复习")
 	if ei == CHOICE_INVALID or not current.call(): return BasicResponseOutcome.INVALIDATED
 	if ei != 0 or not allowed.call(): return BasicResponseOutcome.DECLINED
-	var peach_and_wine_rewards: Array[CardBase] = []
-	if await _check_tim_breath(p, "复习", [], Callable(), peach_and_wine_rewards) == CHOICE_INVALID or not current.call():
+	var reviewable_breath_discards: Array[CardBase] = []
+	if await _check_tim_breath(p, "复习", [], Callable(), reviewable_breath_discards) == CHOICE_INVALID or not current.call():
 		return BasicResponseOutcome.INVALIDATED
 	var top = deck.discard_top()
-	var replay_reward = top != null and peach_and_wine_rewards.has(top)
+	var replay_reward = top != null and reviewable_breath_discards.has(top)
+	var replay_mount = replay_reward and top.sub_type in [CardData.CardSubType.MOUNT_PLUS, CardData.CardSubType.MOUNT_MINUS]
 	if not p.has_steve_learning() or not _skill_active_for_turn(p, "复习") or p.steve_review_round == round_id \
-			or (top != card and not replay_reward):
+			or (top != card and not replay_reward) or (replay_mount and not p.has_free_mount_slot()):
 		return BasicResponseOutcome.DECLINED
 	if deck.take_discard_top(top) == null: return BasicResponseOutcome.DECLINED
 	p.steve_review_round = round_id
 	_history_event("skill", "%s 发动【复习】" % p.player_name, p)
 	if replay_reward:
-		# UB-Q21/Q22: the reward is its own card use and leaves the Strike pending.
-		deck.discard(top)
+		# UB-Q21–Q23: this separate card use leaves the Strike response pending.
+		if not replay_mount: deck.discard(top)
 		var action = _record_card_action(p, top, CardActionEvent.Kind.USE, false, false, [p])
 		if await _before_heinrich_card_effect(action, action.sub_type) == CHOICE_INVALID or not current.call():
+			if replay_mount: deck.discard(top)
 			_abandon_card_actions([action])
 			return BasicResponseOutcome.INVALIDATED
-		if action.sub_type == CardData.CardSubType.WINE:
+		if replay_mount:
+			if not p.equip_mount_card(top):
+				deck.discard(top)
+				_abandon_card_actions([action])
+				return BasicResponseOutcome.DECLINED
+		elif action.sub_type == CardData.CardSubType.WINE:
 			_apply_wine_attack_bonus(p)
 		elif p.hp < p.max_hp:
 			_heal_with_staff(p)
@@ -13181,7 +13188,7 @@ func _learn_steve_skill(actor: Player, skill_id: String) -> int:
 	return 0
 
 func _check_tim_breath(actor: Player, skill_id: String, current_targets: Array = [], lose_handler: Callable = Callable(),
-		peach_and_wine_rewards: Array[CardBase] = []) -> int:
+		reviewable_breath_discards: Array[CardBase] = []) -> int:
 	if _game_over or not is_instance_valid(actor) or not _has_character_body(actor) or actor.is_dead() or skill_id.is_empty():
 		return 0
 	var has_tim := false
@@ -13262,7 +13269,7 @@ func _check_tim_breath(actor: Player, skill_id: String, current_targets: Array =
 			# The reward may trigger another Pat Chest by the same actor.
 			if skill_id == "拍胸脯":
 				_tim_paixiong_reward_pairs.append(paixiong_pair)
-			var wr = await _resolve_tim_breath_win(tim, actor, peach_and_wine_rewards)
+			var wr = await _resolve_tim_breath_win(tim, actor, reviewable_breath_discards)
 			if skill_id == "拍胸脯":
 				_tim_paixiong_reward_pairs.erase(paixiong_pair)
 			if wr == CHOICE_INVALID:
@@ -13353,7 +13360,7 @@ func _declare_replaced_hidden_equipment(actor: Player, card: CardBase, forbidden
 		_public_result("%s 声明被顶替的暗置装备为【%s】" % [actor.player_name, card.card_name])
 	deck.discard(card)
 
-func _resolve_tim_breath_win(tim: Player, actor: Player, peach_and_wine_rewards: Array[CardBase] = []) -> int:
+func _resolve_tim_breath_win(tim: Player, actor: Player, reviewable_breath_discards: Array[CardBase] = []) -> int:
 	var generation = _dying_lifecycle_generation
 	var revision = turn_manager.get_context_revision()
 	var reset = tim.general_reset_revision
@@ -13517,7 +13524,7 @@ func _resolve_tim_breath_win(tim: Player, actor: Player, peach_and_wine_rewards:
 			_apply_wine_attack_bonus(actor)
 		_complete_card_actions([b_action])
 		if b_action.settlement_completed:
-			peach_and_wine_rewards.append(used_card)
+			reviewable_breath_discards.append(used_card)
 		_sync_all_ui()
 		return 0
 	var t_scope: Array[Player] = [actor]
@@ -13547,7 +13554,17 @@ func _resolve_tim_breath_win(tim: Player, actor: Player, peach_and_wine_rewards:
 				_public_result("%s 对无牌可动 %s 使用【%s】，空发入弃" % [tim.player_name, actor.player_name, used_card.card_name])
 				_complete_card_actions(t_actions)
 			else:
+				var original_mounts: Array[CardBase] = []
+				if chosen_sub == CardData.CardSubType.DISMANTLE:
+					for slot in actor.get_mount_slots():
+						var mount = actor.get_equipment_card(slot)
+						if mount != null and mount.sub_type in [CardData.CardSubType.MOUNT_PLUS, CardData.CardSubType.MOUNT_MINUS]:
+							original_mounts.append(mount)
 				await _resolve_paid_steal(tim, actor, chosen_sub == CardData.CardSubType.SNATCH, "", t_actions, action_valid, true, TurnManager.INDEPENDENT_CARD_USE, false)
+				# UB-Q23 follows the discarded mount at the top, not Dismantle itself.
+				var top = deck.discard_top()
+				if t_action.settlement_completed and original_mounts.has(top):
+					reviewable_breath_discards.append(top)
 		CardData.CardSubType.IRON_CHAIN:
 			await _resolve_paid_iron_chain(tim, [actor], t_actions)
 		CardData.CardSubType.BORROWED_SWORD:

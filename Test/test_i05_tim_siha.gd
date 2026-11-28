@@ -74,6 +74,7 @@ func run():
 	await check_steve_paid_sao_declaration()
 	await check_steve_review_second_duel_strike()
 	await check_steve_review_breath_rewards()
+	await check_steve_review_dismantled_mount()
 	await check_paid_follower_and_woman_breath()
 	await check_paid_skill_after_breath_dying()
 	await check_good_deed_breath_window()
@@ -578,6 +579,57 @@ func check_steve_review_breath_rewards():
 			if reward == CardData.CardSubType.WINE:
 				check(steve.wine_attack_bonus() == 1, "UB-Q22 reviewing Wine consumes the card without stacking the normal bonus")
 			await dispose_game(game)
+
+func check_steve_review_dismantled_mount():
+	for has_second in [false, true]:
+		var game: GameManager = tim_fixture(self)
+		game.lan_enabled = false
+		var tim: Player = game.players[1]
+		var jackie: Player = game.players[2]
+		var steve: Player = game.players[4]
+		jackie.general_name = "杰基·斯特朗"
+		steve.general_name = "史蒂夫·UB"
+		steve.steve_learning_enabled = true
+		game.turn_manager.current_player_idx = jackie.seat_index
+		game.turn_manager.play_actor_idx = jackie.seat_index
+		var opened = CardBase.create(CardData.CardSubType.STRIKE)
+		var second = CardBase.create(CardData.CardSubType.STRIKE)
+		var dismantle = CardBase.create(CardData.CardSubType.DISMANTLE)
+		var mount = CardBase.create(CardData.CardSubType.MOUNT_PLUS)
+		steve.equip_card_to_slot("mount_1", mount)
+		if has_second: steve.determined_cards.append(second)
+		steve.determined_cards.append(opened)
+		tim.determined_cards.append(dismantle)
+		game._ai_response_override = func(_view, _kind, options): return options[0]
+		game._steve_review_override = func(_p, card, _valid): return 0 if card == opened else -1
+		game._tim_breath_ask_override = func(_tim, actor, skill, _valid): return actor == steve and skill == "复习"
+		game._rps_override = func(p):
+			return GameManager.RPS_ROCK if p == tim else GameManager.RPS_SCISSORS
+		game._tim_breath_win_override = func(_t, _a, _opts, _v):
+			return {"mode": "card", "sub": CardData.CardSubType.DISMANTLE}
+		game._prep_steal_pick_override = func(choices):
+			return choices.find({"zone": "equip", "slot": "mount_1"})
+		var events: Array[CardActionEvent] = []
+		var removed_before_review: Array[bool] = []
+		game.card_action_completed.connect(func(event: CardActionEvent):
+			events.append(event)
+			if event.card == dismantle:
+				removed_before_review.append(not steve.equipment.has("mount_1") and game.deck.discard_top() == mount))
+		var steve_hp = steve.hp
+		var jackie_hp = jackie.hp
+		await game._play_duel(jackie, steve)
+		var expected: Array = [opened, dismantle, mount]
+		if has_second: expected.append(second)
+		check(removed_before_review == [true] and events.map(func(event): return event.card) == expected,
+			"UB-Q23 Dismantle first discards the physical mount, then Review uses that top card")
+		check(steve.get_equipment_card("mount_1") == mount and steve.mount_count() == 1
+			and not game.deck._discard.has(mount) and game.deck._discard.count(dismantle) == 1
+			and steve.steve_review_round == game.turn_manager.rounds.round_id,
+			"UB-Q23 Review installs that same mount, keeps Dismantle discarded and spends the round")
+		check(steve.hp == steve_hp - (0 if has_second else 1) and jackie.hp == jackie_hp - (1 if has_second else 0)
+			and (not has_second or (events.back().card == second and events.back().kind == CardActionEvent.Kind.RESPONSE)),
+			"UB-Q23 equipping the mount leaves the Duel's actual second Strike requirement intact")
+		await dispose_game(game)
 
 func check_remote_breath_reward_owner():
 	var game: GameManager = tim_fixture(self)
