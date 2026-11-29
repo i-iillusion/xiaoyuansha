@@ -52,6 +52,10 @@ func has_benny_follower_skill() -> bool:
 	return not is_dead() and not unit_disappeared \
 		and ((benny_follower_enabled and has_general_skill("本尼·康绸尔")) or has_steve_borrowed_skill("信徒"))
 
+func has_benny_speech_skill() -> bool:
+	return not is_dead() and not unit_disappeared \
+		and ((benny_follower_enabled and has_general_skill("本尼·康绸尔")) or has_steve_borrowed_skill("科学演讲"))
+
 func has_benny_slander() -> bool:
 	return benny_slander_enabled and has_general_skill("本尼·康绸尔") and not is_dead() and not unit_disappeared
 

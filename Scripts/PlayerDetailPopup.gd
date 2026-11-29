@@ -164,7 +164,7 @@ func _populate():
 				_add_skill_btn("篮球比赛", sk)
 			elif _viewer == _player and _player.has_benny_follower_skill() and sk.begins_with("【信徒】"):
 				_add_skill_btn("信徒", sk)
-			elif _viewer == _player and _player.has_benny_follower_skill() and sk.begins_with("【科学演讲】"):
+			elif _viewer == _player and _player.has_benny_speech_skill() and sk.begins_with("【科学演讲】"):
 				_add_skill_btn("科学演讲", sk)
 			elif _viewer == _player and _player.has_tim_penalty() and sk.begins_with("【惩罚游戏】"):
 				_add_skill_btn("惩罚游戏", sk)
@@ -189,6 +189,8 @@ func _populate():
 		_add_skill_btn("聚山", "【聚山】出牌阶段限一次，弃置一张手牌，使较少侧玩家回复1体力，或使较多侧玩家失去1体力")
 
 	# 装备区：只显示名字，悬停浮现效果描述；顺序 = 武器 → 防具 → 坐骑
+	if _viewer == _player and _player.has_steve_borrowed_skill("科学演讲"):
+		_add_skill_btn("科学演讲", "【科学演讲】出牌阶段限一次，只统计、选择和清除自己施加的信徒")
 	if _viewer == _player and _player.has_steve_borrowed_skill("信徒"):
 		_add_skill_btn("信徒", "【信徒】出牌阶段弃置1张手牌，使另一名合法角色成为你的信徒")
 	if _viewer == _player and _player.has_steve_borrowed_skill("苕"):

@@ -84,6 +84,7 @@ func run():
 	await check_steve_review_dodge_breath_peach()
 	await check_steve_borrowed_follower()
 	await check_steve_follower_speech_scope()
+	await check_steve_borrowed_speech()
 	await check_paid_follower_and_woman_breath()
 	await check_paid_skill_after_breath_dying()
 	await check_good_deed_breath_window()
@@ -1101,6 +1102,53 @@ func check_steve_follower_speech_scope():
 		and game._benny_followers == {foreign: steve}
 		and game.turn_manager.phase_skill_used("benny_speech", benny.seat_index),
 		"UB-Q32 losing a speech clears Benny's own marks and retains Steve's mark")
+	await dispose_game(game)
+
+func check_steve_borrowed_speech():
+	var game: GameManager = tim_fixture(self, 7)
+	game.lan_enabled = false
+	var steve: Player = game.players[2]
+	var benny: Player = game.players[3]
+	var first: Player = game.players[0]
+	var second: Player = game.players[1]
+	var speech_victim: Player = game.players[4]
+	steve.general_name = "史蒂夫·UB"
+	steve.steve_learning_enabled = true
+	steve.steve_learned_skill = "信徒"
+	benny.general_name = "本尼·康绸尔"
+	benny.benny_follower_enabled = true
+	game.turn_manager.current_player_idx = benny.seat_index
+	game.turn_manager.play_actor_idx = benny.seat_index
+	game._benny_followers = {first: steve, second: steve, steve: benny}
+	for body in game.players.slice(4): game._benny_followers[body] = benny
+	game._tim_breath_ask_override = func(_tim, _actor, _skill, _valid): return false
+	game._rescue_choice_override = func(_rescuer, _dying, _options): return -1
+	game._rps_override = func(body): return GameManager.RPS_ROCK if body in [benny, first] else GameManager.RPS_SCISSORS
+	check(await game._perform_benny_speech(benny, speech_victim) == 1 and speech_victim.is_dead()
+		and steve.has_steve_borrowed_skill("科学演讲") and not steve.has_benny_follower_skill(),
+		"I05o-2m a committed Speech replaces Steve's borrowed Follower skill with Speech")
+	for body in game.players.slice(5):
+		body.hp = 1
+		await game._deal_damage(benny, body, 1, EffectChain.DamageType.PHYSICAL)
+	game.turn_manager.current_player_idx = steve.seat_index
+	game.turn_manager.play_actor_idx = steve.seat_index
+	check(game._benny_speech_candidates(steve) == [first, second],
+		"I05o-2m after the deaths, Steve qualifies using his own retained markers")
+	game.lan_enabled = true
+	game._set_input_player(steve)
+	var bridge = LanGameBridge.new()
+	root.add_child(bridge)
+	bridge.game = game
+	var controls = load("res://Test/i05_sally_smoking_action_cases.gd").new()
+	var action = controls.token(bridge, steve.seat_index, "科学演讲")
+	check(not action.is_empty() and not bridge.submit(benny.seat_index, action) and bridge.submit(steve.seat_index, action),
+		"I05o-2m only Steve's remote seat can submit the borrowed Speech action")
+	var selection = controls.token(bridge, steve.seat_index, "对%s发动【科学演讲】" % first.player_name)
+	check(not selection.is_empty() and bridge.submit(steve.seat_index, selection)
+		and game._benny_followers == {steve: benny} and game.turn_manager.phase_skill_used("benny_speech", steve.seat_index)
+		and first.is_alive(), "I05o-2m Steve loses the borrowed Speech and clears only his own markers")
+	bridge.game = null
+	bridge.queue_free()
 	await dispose_game(game)
 
 func check_remote_breath_reward_owner():

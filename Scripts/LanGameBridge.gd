@@ -142,9 +142,8 @@ func _refresh_commands() -> void:
 	if owner >= 0 and root == null and not _targeting():
 		var actor: Player = game.players[owner]
 		if game._can_use_play_skill(actor) and not game._play_skill_execution_busy():
-			if actor.has_benny_follower_skill():
-				benny_can_place = not game._benny_follower_candidates(actor).is_empty()
-				benny_can_speak = not game._benny_speech_candidates(actor).is_empty()
+			benny_can_place = not game._benny_follower_candidates(actor).is_empty()
+			benny_can_speak = not game._benny_speech_candidates(actor).is_empty()
 			if actor.tim_penalty_enabled:
 				tim_can_penalty = game._can_use_tim_penalty(actor)
 			if actor.has_philipp_han() and game._skill_active_for_turn(actor, "下番") and (actor.hand_size() > 0 or actor.philipp_han_marks > 0):

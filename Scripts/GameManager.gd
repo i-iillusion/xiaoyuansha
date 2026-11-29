@@ -2360,7 +2360,8 @@ func _ai_philipp_han_action_current(p: Player, action: Dictionary) -> bool:
 	return _ai_philipp_han_action(p) == expected
 
 func _ai_benny_action(p: Player, view: Dictionary) -> Dictionary:
-	if _is_human(p) or not p.has_benny_follower_skill() or _play_skill_execution_busy():
+	if _is_human(p) or _play_skill_execution_busy() \
+			or not (p.has_benny_follower_skill() or p.has_benny_speech_skill()):
 		return {}
 	var request = view.duplicate()
 	for target in _benny_speech_candidates(p):
@@ -12566,8 +12567,7 @@ func _perform_benny_follower(source: Player, ai_target: Player = null) -> int:
 
 
 func _benny_speech_candidates(source: Player) -> Array[Player]:
-	if not _can_use_play_skill(source) or not source.has_benny_follower_skill() \
-			or not source.has_general_skill("本尼·康绸尔") or not _skill_active_for_turn(source, "科学演讲") \
+	if not _can_use_play_skill(source) or not source.has_benny_speech_skill() or not _skill_active_for_turn(source, "科学演讲") \
 			or turn_manager.phase_skill_used("benny_speech", source.seat_index):
 		return []
 	var others = players.filter(func(body): return body != source and body.is_alive())
@@ -12584,7 +12584,7 @@ func _perform_benny_speech(source: Player, ai_target: Player = null) -> int:
 	var reset = source.general_reset_revision
 	var valid = func():
 		return _paid_skill_rps_valid(source, null, revision) and source.general_reset_revision == reset \
-			and source.has_benny_follower_skill() and _skill_active_for_turn(source, "科学演讲")
+			and source.has_benny_speech_skill() and _skill_active_for_turn(source, "科学演讲")
 	var target = ai_target
 	if _is_human(source):
 		_set_input_player(source)
@@ -12611,6 +12611,7 @@ func _perform_benny_speech(source: Player, ai_target: Player = null) -> int:
 		_benny_followers.erase(t)
 		if not speech_targets.has(t): speech_targets.append(t)
 		return 1
+	if await _learn_steve_skill(source, "科学演讲") == CHOICE_INVALID or not valid.call(): return CHOICE_INVALID
 	if await _check_tim_breath(source, "科学演讲", speech_targets, lose_sp) == CHOICE_INVALID or not valid.call(): return CHOICE_INVALID
 	for sp_t in speech_targets:
 		if not is_instance_valid(sp_t) or not sp_t.is_alive() or not _paid_skill_target_allowed(source, sp_t): continue
