@@ -189,6 +189,8 @@ func _populate():
 		_add_skill_btn("聚山", "【聚山】出牌阶段限一次，弃置一张手牌，使较少侧玩家回复1体力，或使较多侧玩家失去1体力")
 
 	# 装备区：只显示名字，悬停浮现效果描述；顺序 = 武器 → 防具 → 坐骑
+	if _viewer == _player and _player.has_steve_borrowed_skill("惩罚游戏"):
+		_add_skill_btn("惩罚游戏", "【惩罚游戏】出牌阶段限一次，选择含你在内的同区角色猜拳，唯一输家的装备效果暂停一轮")
 	if _viewer == _player and _player.has_steve_borrowed_skill("科学演讲"):
 		_add_skill_btn("科学演讲", "【科学演讲】出牌阶段限一次，只统计、选择和清除自己施加的信徒")
 	if _viewer == _player and _player.has_steve_borrowed_skill("信徒"):

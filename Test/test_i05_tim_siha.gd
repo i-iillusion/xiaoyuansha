@@ -115,6 +115,7 @@ func run():
 	await check_remote_breath_reward_owner()
 	await check_breath_lose_targets()
 	await check_penalty_game_and_expiry()
+	await check_steve_overlapping_penalties()
 	print("RESULT: %d asserts, %d failures" % [checks, failures])
 	quit(1 if failures > 0 else 0)
 
@@ -2739,6 +2740,55 @@ func check_breath_lose_targets():
 		"I05n-Q3b4 losing Breath on Smoking establishes borrowed smoking state while keeping enabled(Tim) false")
 	await dispose_game(g_misc)
 
+func check_steve_overlapping_penalties():
+	var game: GameManager = tim_fixture(self)
+	var tim: Player = game.players[1]
+	var steve: Player = game.players[2]
+	var target: Player = game.players[3]
+	steve.general_name = "史蒂夫·UB"
+	steve.steve_learning_enabled = true
+	var weapon = CardBase.create(CardData.CardSubType.QILING_BOW)
+	target.equip_card_to_slot("weapon", weapon)
+	game.turn_manager.current_player_idx = tim.seat_index
+	game.turn_manager.play_actor_idx = tim.seat_index
+	game._rps_override = func(body): return GameManager.RPS_SCISSORS if body == target else GameManager.RPS_ROCK
+	game._tim_breath_ask_override = func(_tim, _actor, _skill, _valid): return false
+	check(await game._perform_tim_penalty(tim, [target]) == 1 and target.effective_weapon() == -1
+		and steve.has_tim_penalty(), "UB-Q40 Tim disables the weapon and Steve learns Penalty Game")
+	game.turn_manager.turn_id += 1
+	game.turn_manager.current_player_idx = steve.seat_index
+	game.turn_manager.play_actor_idx = steve.seat_index
+	game._set_input_player(steve)
+	var bridge = LanGameBridge.new()
+	root.add_child(bridge)
+	bridge.game = game
+	var controls = load("res://Test/i05_sally_smoking_action_cases.gd").new()
+	var start = controls.token(bridge, steve.seat_index, "惩罚游戏")
+	check(not start.is_empty() and not bridge.submit(tim.seat_index, start)
+		and bridge.submit(steve.seat_index, start), "UB-Q40 the borrowed Penalty Game uses an actor-owned command")
+	check(bridge.submit(steve.seat_index, controls.token(bridge, steve.seat_index, target.player_name))
+		and bridge.submit(steve.seat_index, controls.token(bridge, steve.seat_index, "确认（已选1名）"))
+		and game._tim_penalties.get(target, {}).size() == 2 and target.effective_weapon() == -1,
+		"UB-Q40 the second RPS adds a separate penalty for Steve")
+	bridge.game = null
+	bridge.queue_free()
+	game.lan_enabled = false
+	steve.hp = 1
+	target.determined_cards.append(CardBase.create(CardData.CardSubType.STRIKE))
+	game._ai_response_override = func(_view, _kind, options): return options[0]
+	game._rescue_choice_override = func(_rescuer, _dying, _options): return -1
+	await game._play_duel(steve, target)
+	check(steve.is_dead(), "UB-Q40 Steve dies in a real Duel during his turn")
+	game.turn_manager.turn_id += 1
+	game._expire_tim_penalties(target)
+	check(target.effective_weapon() == -1 and game._tim_penalties.get(target, {}).keys() == [tim],
+		"UB-Q40 Steve's next living successor removes only Steve's penalty")
+	game.turn_manager.turn_id += 1
+	game._expire_tim_penalties(tim)
+	check(target.get_equipment_card("weapon") == weapon and target.effective_weapon() == weapon.sub_type
+		and not game._tim_penalties.has(target), "UB-Q40 Tim's next START restores the same weapon after the final expiry")
+	await dispose_game(game)
+
 func check_penalty_game_and_expiry():
 	var game = tim_fixture(self, 5)
 	var tim: Player = game.players[1]
@@ -2847,7 +2897,7 @@ func check_penalty_game_and_expiry():
 
 	# If Tim dies, expiry precedes the next living spatial successor's START effects.
 	loser.tim_equip_nullified = true
-	gp._tim_penalties[loser] = {"source": tp, "turn": gp.turn_manager.turn_id}
+	gp._tim_penalties[loser] = {tp: gp.turn_manager.turn_id}
 	gp.turn_manager.turn_id += 1
 	tp.hp = 0
 	tp.mark_dead()

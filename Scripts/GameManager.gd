@@ -13146,17 +13146,18 @@ func _expire_tim_penalties(p: Player) -> void:
 	if _tim_penalties.is_empty():
 		return
 	for target in _tim_penalties.keys():
-		var record: Dictionary = _tim_penalties[target]
-		var source: Player = record.source
-		if turn_manager.turn_id <= record.turn:
-			continue
-		var expire = p == source and source.is_alive()
-		if source.is_dead():
-			for candidate in _spatial_from(source).slice(1):
-				if candidate.is_alive():
-					expire = candidate == p
-					break
-		if expire:
+		var sources: Dictionary = _tim_penalties[target]
+		for source: Player in sources.keys():
+			if turn_manager.turn_id <= sources[source]:
+				continue
+			var expire = p == source and source.is_alive()
+			if source.is_dead():
+				for candidate in _spatial_from(source).slice(1):
+					if candidate.is_alive():
+						expire = candidate == p
+						break
+			if expire: sources.erase(source)
+		if sources.is_empty():
 			_tim_penalties.erase(target)
 			if is_instance_valid(target):
 				target.tim_equip_nullified = false
@@ -13384,7 +13385,9 @@ func _perform_tim_penalty(actor: Player, preset_targets: Array = []) -> int:
 		active_pool = next_pool
 	if active_pool.size() == 1 and current.call():
 		var loser: Player = active_pool[0]
-		_tim_penalties[loser] = {"source": actor, "turn": turn_manager.turn_id}
+		var sources: Dictionary = _tim_penalties.get(loser, {})
+		sources[actor] = turn_manager.turn_id
+		_tim_penalties[loser] = sources
 		loser.tim_equip_nullified = true
 		_public_result("%s 在【惩罚游戏】中落败，接下来一轮装备失效！" % loser.player_name)
 		_history_event("skill", "%s 在【惩罚游戏】中落败，装备失效一轮" % loser.player_name, actor, [loser])
