@@ -1168,6 +1168,7 @@ func start_game():
 		if game_mode in [MODE_CLASSIC_IDENTITY, MODE_AMBITIOUS_IDENTITY] and p.identity == "主公":
 			p.identity_max_hp_bonus = 1
 		p.gender = GeneralData.get_gender(p.general_name)
+		p.steve_study_suspension = _benny_has_skill_loss.bind(p, "学习")
 		add_child(p)
 		players.append(p)
 		_history_hp[p] = p.hp
@@ -1860,7 +1861,8 @@ func _fire_dragon_skill_suppressed(id: String) -> bool:
 	var owner: Player = unit_registry.entry(id).get("summoner")
 	if not is_instance_valid(owner): return false
 	# Seals pause skill use but do not remove the skill behind an existing dragon.
-	return _benny_has_skill_loss(owner, "火龙") or (owner.steve_learning_enabled and owner.steve_learned_skill != "火龙")
+	return _benny_has_skill_loss(owner, "火龙") or (owner.steve_learning_enabled \
+		and (owner.steve_learned_skill != "火龙" or owner.is_steve_study_suspended()))
 
 func _can_play_egg(p: Player) -> bool:
 	return _can_use_play_skill(p) and _has_fire_dragon_skill(p) \
@@ -9954,7 +9956,7 @@ func _do_sao_hide(p: Player, replace: bool) -> void:
 	if p.get_hidden_equipment_card(slot) == source:
 		_public_result("%s 发动【苕】：暗置了一件%s——你装备了一件装备" % [p.player_name, type_name])
 		# UB-Q20: the paid original enters its slot before the mandatory declaration.
-		if p.steve_learning_enabled and (p.steve_learned_skill != "苕" or _benny_has_skill_loss(p, "学习")):
+		if p.steve_learning_enabled and (p.steve_learned_skill != "苕" or p.is_steve_study_suspended()):
 			var valid_declaration = func():
 				return not _game_over and hide_generation == _dying_lifecycle_generation \
 					and turn_manager.same_effect_context(hide_context) and _has_character_body(p) \
@@ -10117,8 +10119,8 @@ func _reveal_hidden_slot_as(p: Player, slot: String, source: CardBase,
 # C-S1～3：抢先只适用于其他角色尚未成功声明的唯一武器/防具。
 # true 表示原装备动作应停止（已被抢先，或等待后动作失效）；从未先收取手牌。
 func _has_sao_skill(p: Player) -> bool:
-	var borrowed = p.has_steve_borrowed_skill("苕") and not _benny_has_skill_loss(p, "学习")
-	return p.is_alive() and (p.has_general_skill("安普提·斯丢皮得") or borrowed) and _skill_active_for_turn(p, "苕")
+	return p.is_alive() and (p.has_general_skill("安普提·斯丢皮得") or p.has_steve_borrowed_skill("苕")) \
+		and _skill_active_for_turn(p, "苕")
 
 func _try_sao_preempt(equipper: Player, sub: CardData.CardSubType, type_key: String, independent: Callable = Callable()) -> bool:
 	if not ["weapon", "armor"].has(type_key) or equipment_pool.is_claimed(sub):
@@ -12421,10 +12423,11 @@ func _try_benny_slander(record: DamageRecord) -> int:
 		selected = 1
 	# BN-Q11: the target cannot cancel; expiry chooses max HP loss.
 	var lost = "" if selected <= 0 else skills[selected - 1]
+	var lost_borrowed_sao = lost == "学习" and target.has_steve_borrowed_skill("苕")
 	if not _commit_benny_slander_choice(source, target, lost): return CHOICE_INVALID
 	var outcome = "失去1点体力上限" if lost.is_empty() else "暂失【%s】" % lost
 	_public_result("%s 发动【恶意中伤他人】，%s %s" % [source.player_name, target.player_name, outcome])
-	if lost == "苕" or (lost == "学习" and target.has_steve_borrowed_skill("苕")):
+	if lost == "苕" or lost_borrowed_sao:
 		var declaration_valid = func():
 			return not _game_over and generation == _dying_lifecycle_generation and turn_manager.same_effect_context(revision) \
 				and _has_character_body(target) and target.is_alive() and target.general_reset_revision == target_reset \
@@ -12724,8 +12727,7 @@ func _perform_benny_dodge_order(source: Player) -> void:
 
 func _can_command_benny_strike(source: Player) -> bool:
 	return not _game_over and _has_character_body(source) and source.is_alive() and not _is_kneeling(source) \
-		and source.has_benny_follower_skill() and _skill_active_for_turn(source, "信徒") \
-		and not _benny_has_skill_loss(source, "学习")
+		and source.has_benny_follower_skill() and _skill_active_for_turn(source, "信徒")
 
 func _benny_strike_orders(source: Player) -> Array[Dictionary]:
 	var options: Array[Dictionary] = []
@@ -19213,7 +19215,7 @@ func _open_player_detail(player: Player):
 		child.queue_free()
 
 	_detail_popup_root.visible = true
-	var popup = PlayerDetailPopup.create(_detail_popup_root, player, player.wine_attack_bonus(), _local_player(), _mountain_rules_enabled and player == _local_player(), _david_rules_enabled, _paipian_rules_enabled, _spy_rules_enabled, _can_use_sally_turn_skill(player), _has_sao_skill.bind(player))
+	var popup = PlayerDetailPopup.create(_detail_popup_root, player, player.wine_attack_bonus(), _local_player(), _mountain_rules_enabled and player == _local_player(), _david_rules_enabled, _paipian_rules_enabled, _spy_rules_enabled, _can_use_sally_turn_skill(player))
 	popup.equip_clicked.connect(_on_detail_equip_clicked.bind(player))
 	popup.skill_clicked.connect(_on_detail_skill_clicked.bind(player))
 	popup.tree_exited.connect(_on_detail_popup_closed)

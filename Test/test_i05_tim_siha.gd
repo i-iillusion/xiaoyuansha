@@ -68,6 +68,7 @@ func run():
 	await check_steve_sao_loss_during_equipment_swap()
 	await check_steve_learned_awakening()
 	await check_steve_dual_overlord_duel()
+	await check_steve_suspended_overlord()
 	await check_steve_opening_dragon_egg()
 	await check_steve_dragon_actions()
 	await check_steve_sao_preemption()
@@ -324,6 +325,40 @@ func check_steve_dual_overlord_duel():
 		check(not game._trick_quota_available(attacker, CardData.CardSubType.DUEL),
 			"UB-Q16 a held Overlord caps Duel at three")
 		await dispose_game(game)
+
+func check_steve_suspended_overlord():
+	var game: GameManager = tim_fixture(self)
+	game.lan_enabled = false
+	var attacker: Player = game.players[2]
+	var steve: Player = game.players[4]
+	steve.general_name = "史蒂夫·UB"
+	steve.steve_learning_enabled = true
+	steve.steve_learned_skill = "霸王"
+	game.turn_manager.current_player_idx = attacker.seat_index
+	game.turn_manager.play_actor_idx = attacker.seat_index
+	game._ai_response_override = func(_view, _kind, options): return options[0]
+	var strikes: Array[Player] = []
+	game.card_action_committed.connect(func(event: CardActionEvent):
+		if event.kind == CardActionEvent.Kind.RESPONSE and event.sub_type == CardData.CardSubType.STRIKE:
+			strikes.append(event.actor_body))
+	check(game._apply_benny_skill_loss(steve, "学习") and steve.steve_learned_skill == "霸王"
+		and not game._has_duel_overlord(steve),
+		"UB-Q37 suppressing Study disables borrowed Overlord while retaining the recorded skill")
+	for body in [steve, attacker]:
+		for i in 2: body.determined_cards.append(CardBase.create(CardData.CardSubType.STRIKE))
+	await game._play_duel(attacker, steve)
+	check(strikes == [steve, attacker, steve, attacker],
+		"UB-Q37 a Duel under suspended Study starts at the target and asks one Strike at a time")
+	game.turn_manager.turn_id += 1
+	game._expire_benny_skill_losses(attacker)
+	check(game._has_duel_overlord(steve), "UB-Q37 Overlord automatically returns after normal START expiry")
+	strikes.clear()
+	for i in 2: attacker.determined_cards.append(CardBase.create(CardData.CardSubType.STRIKE))
+	steve.determined_cards.append(CardBase.create(CardData.CardSubType.STRIKE))
+	await game._play_duel(attacker, steve)
+	check(strikes == [attacker, attacker, steve],
+		"UB-Q37 a Duel after restoration asks the attacker to answer with two Strikes first")
+	await dispose_game(game)
 
 func check_steve_opening_dragon_egg():
 	for chris_present in [false, true]:

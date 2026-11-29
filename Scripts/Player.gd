@@ -85,12 +85,16 @@ func has_nathaniel_skills() -> bool:
 var steve_learning_enabled := false
 var steve_learned_skill := ""
 var steve_review_round := -1
+var steve_study_suspension: Callable
 
 func has_steve_learning() -> bool:
 	return steve_learning_enabled and has_general_skill("史蒂夫·UB") and not is_dead()
 
+func is_steve_study_suspended() -> bool:
+	return steve_study_suspension.is_valid() and steve_study_suspension.call()
+
 func has_steve_borrowed_skill(skill_id: String) -> bool:
-	return has_steve_learning() and steve_learned_skill == skill_id
+	return has_steve_learning() and steve_learned_skill == skill_id and not is_steve_study_suspended()
 
 # I05n private server capabilities for 6.29 蒂姆·斯哈; NOT in GENERAL_STATE_FIELDS.
 var tim_breath_enabled := false

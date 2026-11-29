@@ -18,7 +18,6 @@ var _farming_skills_enabled: bool = false
 var _filming_skills_enabled: bool = false
 var _spy_skills_enabled: bool = false
 var _sally_turn_actions_allowed := true
-var _borrowed_sao_allowed: Callable
 # 悬停效果描述浮层
 var _tooltip: PanelContainer
 var _tooltip_label: Label
@@ -35,7 +34,7 @@ var _tooltip_label: Label
 @onready var _close_btn: Button = $Panel/CloseBtn
 
 # 静态方法：创建一个新的详情弹窗
-static func create(parent: Node, player: Player, wine_stacks: int = 0, viewer: Player = null, mountain_skills_enabled: bool = false, farming_skills_enabled: bool = false, filming_skills_enabled: bool = false, spy_skills_enabled: bool = false, sally_turn_actions_allowed: bool = true, borrowed_sao_allowed: Callable = Callable()) -> PlayerDetailPopup:
+static func create(parent: Node, player: Player, wine_stacks: int = 0, viewer: Player = null, mountain_skills_enabled: bool = false, farming_skills_enabled: bool = false, filming_skills_enabled: bool = false, spy_skills_enabled: bool = false, sally_turn_actions_allowed: bool = true) -> PlayerDetailPopup:
 	var scene = load("res://Scenes/PlayerDetailPopup.tscn")
 	if scene == null:
 		# 代码兜底：直接实例化
@@ -48,7 +47,6 @@ static func create(parent: Node, player: Player, wine_stacks: int = 0, viewer: P
 		popup._filming_skills_enabled = filming_skills_enabled
 		popup._spy_skills_enabled = spy_skills_enabled
 		popup._sally_turn_actions_allowed = sally_turn_actions_allowed
-		popup._borrowed_sao_allowed = borrowed_sao_allowed
 		parent.add_child(popup)
 		return popup
 
@@ -61,7 +59,6 @@ static func create(parent: Node, player: Player, wine_stacks: int = 0, viewer: P
 	popup._filming_skills_enabled = filming_skills_enabled
 	popup._spy_skills_enabled = spy_skills_enabled
 	popup._sally_turn_actions_allowed = sally_turn_actions_allowed
-	popup._borrowed_sao_allowed = borrowed_sao_allowed
 	parent.add_child(popup)
 	return popup
 
@@ -196,8 +193,7 @@ func _populate():
 		_add_skill_btn("科学演讲", "【科学演讲】出牌阶段限一次，只统计、选择和清除自己施加的信徒")
 	if _viewer == _player and _player.has_steve_borrowed_skill("信徒"):
 		_add_skill_btn("信徒", "【信徒】出牌阶段弃置1张手牌，使另一名合法角色成为你的信徒")
-	if _viewer == _player and _player.has_steve_borrowed_skill("苕") \
-			and (not _borrowed_sao_allowed.is_valid() or _borrowed_sao_allowed.call()):
+	if _viewer == _player and _player.has_steve_borrowed_skill("苕"):
 		_add_skill_btn("苕", "【苕】暗置同类装备，或声明已有暗置装备的具体名称")
 	if _spy_skills_enabled and _viewer == _player and _player.has_steve_borrowed_skill("间谍"):
 		_add_skill_btn("间谍", "【间谍】限定技，出牌阶段交换两名非主公角色的身份" + ("（已使用）" if _player.spy_used else ""))
