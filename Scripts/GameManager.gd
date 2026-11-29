@@ -12517,10 +12517,11 @@ func _perform_benny_follower(source: Player, ai_target: Player = null) -> int:
 	var lifecycle = _dying_lifecycle_generation
 	var revision = turn_manager.get_context_revision()
 	var source_reset = source.general_reset_revision
+	var active_play = func():
+		return _can_use_play_skill(source) and lifecycle == _dying_lifecycle_generation \
+			and turn_manager.same_effect_context(revision) and source.general_reset_revision == source_reset
 	var valid = func():
-		return _can_use_play_skill(source) and source.has_benny_follower_skill() \
-			and _skill_active_for_turn(source, "信徒") and lifecycle == _dying_lifecycle_generation \
-			and revision == turn_manager.get_context_revision() and source.general_reset_revision == source_reset
+		return active_play.call() and source.has_benny_follower_skill() and _skill_active_for_turn(source, "信徒")
 	for child in _detail_popup_root.get_children(): child.queue_free()
 	_detail_popup_root.hide()
 	var target = ai_target
@@ -12548,7 +12549,8 @@ func _perform_benny_follower(source: Player, ai_target: Player = null) -> int:
 		if not _paid_skill_target_allowed(source, t): return 0
 		targets.append(t)
 		return 1
-	if await _check_tim_breath(source, "信徒", targets, lose_bf) == CHOICE_INVALID or not valid.call(): return CHOICE_INVALID
+	if await _learn_steve_skill(source, "信徒") == CHOICE_INVALID or not active_play.call(): return CHOICE_INVALID
+	if await _check_tim_breath(source, "信徒", targets, lose_bf) == CHOICE_INVALID or not active_play.call(): return CHOICE_INVALID
 	for body in targets:
 		if not _paid_skill_target_allowed(source, body): continue
 		if body == target and body.general_reset_revision != target_reset: continue
@@ -12563,7 +12565,7 @@ func _perform_benny_follower(source: Player, ai_target: Player = null) -> int:
 
 func _benny_speech_candidates(source: Player) -> Array[Player]:
 	if not _can_use_play_skill(source) or not source.has_benny_follower_skill() \
-			or not _skill_active_for_turn(source, "科学演讲") \
+			or not source.has_general_skill("本尼·康绸尔") or not _skill_active_for_turn(source, "科学演讲") \
 			or turn_manager.phase_skill_used("benny_speech", source.seat_index):
 		return []
 	var others = players.filter(func(body): return body != source and body.is_alive())

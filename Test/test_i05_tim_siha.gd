@@ -81,6 +81,7 @@ func run():
 	await check_steve_review_rescue_peach()
 	await check_steve_review_nullification()
 	await check_steve_review_double_basic_response()
+	await check_steve_borrowed_follower()
 	await check_paid_follower_and_woman_breath()
 	await check_paid_skill_after_breath_dying()
 	await check_good_deed_breath_window()
@@ -986,6 +987,48 @@ func check_steve_review_double_basic_response():
 				and game.deck._discard.count(first) == 1,
 				"I05o-3m both response events share one physical card")
 			await dispose_game(game)
+
+func check_steve_borrowed_follower():
+	var game: GameManager = tim_fixture(self)
+	game.lan_enabled = false
+	var steve: Player = game.players[2]
+	var benny: Player = game.players[3]
+	var native_follower: Player = game.players[4]
+	var borrowed_follower: Player = game.players[1]
+	steve.general_name = "史蒂夫·UB"
+	steve.steve_learning_enabled = true
+	benny.general_name = "本尼·康绸尔"
+	benny.benny_follower_enabled = true
+	benny.hand.append(null)
+	steve.hand.append_array([null, null])
+	borrowed_follower.hand.append(null)
+	native_follower.hand.append(null)
+	game.turn_manager.current_player_idx = benny.seat_index
+	game.turn_manager.play_actor_idx = benny.seat_index
+	game._tim_breath_ask_override = func(_tim, _actor, _skill, _valid): return false
+	check(await game._perform_benny_follower(benny, native_follower) == 1
+		and game._benny_followers.get(native_follower) == benny
+		and steve.has_steve_borrowed_skill("信徒") and steve.has_benny_follower_skill(),
+		"BN-Q10 actual native application teaches Steve the Follower skill")
+	game.turn_manager.current_player_idx = steve.seat_index
+	game.turn_manager.play_actor_idx = steve.seat_index
+	check(await game._perform_benny_follower(steve, borrowed_follower) == 1
+		and game._benny_followers.get(borrowed_follower) == steve and steve.hand_size() == 1,
+		"BN-Q10 Steve can pay for a separately owned follower")
+	check(await game._perform_benny_follower(steve, native_follower) == 1
+		and game._benny_followers.get(native_follower) == benny and steve.hand_size() == 0,
+		"BN-Q10 applying to an existing follower spends a card without changing ownership")
+	var steve_orders = game._benny_strike_orders(steve)
+	var benny_orders = game._benny_strike_orders(benny)
+	check(not steve_orders.is_empty() and not benny_orders.is_empty()
+		and steve_orders.all(func(order): return order.body == borrowed_follower)
+		and benny_orders.all(func(order): return order.body == native_follower),
+		"BN-Q10 neither skill owner can command the other owner's followers")
+	check(await game._learn_steve_skill(benny, "恶意中伤他人") == 0
+		and not steve.has_benny_follower_skill() and game._benny_strike_orders(steve).is_empty()
+		and game._benny_followers.get(borrowed_follower) == steve,
+		"BN-Q10 changing skills disables commands and retains the mark")
+	await dispose_game(game)
 
 func check_remote_breath_reward_owner():
 	var game: GameManager = tim_fixture(self)

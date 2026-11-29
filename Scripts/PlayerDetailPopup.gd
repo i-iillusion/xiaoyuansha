@@ -189,6 +189,8 @@ func _populate():
 		_add_skill_btn("聚山", "【聚山】出牌阶段限一次，弃置一张手牌，使较少侧玩家回复1体力，或使较多侧玩家失去1体力")
 
 	# 装备区：只显示名字，悬停浮现效果描述；顺序 = 武器 → 防具 → 坐骑
+	if _viewer == _player and _player.has_steve_borrowed_skill("信徒"):
+		_add_skill_btn("信徒", "【信徒】出牌阶段弃置1张手牌，使另一名合法角色成为你的信徒")
 	if _viewer == _player and _player.has_steve_borrowed_skill("苕"):
 		_add_skill_btn("苕", "【苕】暗置同类装备，或声明已有暗置装备的具体名称")
 	if _spy_skills_enabled and _viewer == _player and _player.has_steve_borrowed_skill("间谍"):
