@@ -5428,8 +5428,10 @@ func _resolve_steve_basic_review(p: Player, card: CardBase, expected: CardData.C
 	if await _check_tim_breath(p, "复习", [], Callable(), reviewable_breath_discards) == CHOICE_INVALID or not current.call():
 		return BasicResponseOutcome.INVALIDATED
 	var top = deck.discard_top()
-	var replay_reward = allow_breath_reward and top != null and reviewable_breath_discards.has(top) \
-		and top.sub_type in [CardData.CardSubType.PEACH, CardData.CardSubType.WINE, CardData.CardSubType.MOUNT_PLUS, CardData.CardSubType.MOUNT_MINUS]
+	var reward_types := [CardData.CardSubType.PEACH] if expected == CardData.CardSubType.DODGE else []
+	if allow_breath_reward:
+		reward_types = [CardData.CardSubType.PEACH, CardData.CardSubType.WINE, CardData.CardSubType.MOUNT_PLUS, CardData.CardSubType.MOUNT_MINUS]
+	var replay_reward = top != null and reviewable_breath_discards.has(top) and top.sub_type in reward_types
 	var replay_mount = replay_reward and top.sub_type in [CardData.CardSubType.MOUNT_PLUS, CardData.CardSubType.MOUNT_MINUS]
 	if p.philipp_sealed or not p.has_steve_learning() or not _skill_active_for_turn(p, "复习") or p.steve_review_round == round_id \
 			or (top != card and not replay_reward) or (replay_mount and not p.has_free_mount_slot()):
@@ -5438,7 +5440,7 @@ func _resolve_steve_basic_review(p: Player, card: CardBase, expected: CardData.C
 	p.steve_review_round = round_id
 	_history_event("skill", "%s 发动【复习】" % p.player_name, p)
 	if replay_reward:
-		# UB-Q21–Q23: this separate card use leaves the Strike response pending.
+		# UB-Q21–Q23 and UB-Q31: separately using the reward leaves the response pending.
 		if not replay_mount: deck.discard(top)
 		var action = _record_card_action(p, top, CardActionEvent.Kind.USE, false, false, [p])
 		if await _before_heinrich_card_effect(action, action.sub_type) == CHOICE_INVALID or not current.call():

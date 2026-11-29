@@ -81,6 +81,7 @@ func run():
 	await check_steve_review_rescue_peach()
 	await check_steve_review_nullification()
 	await check_steve_review_double_basic_response()
+	await check_steve_review_dodge_breath_peach()
 	await check_steve_borrowed_follower()
 	await check_paid_follower_and_woman_breath()
 	await check_paid_skill_after_breath_dying()
@@ -987,6 +988,44 @@ func check_steve_review_double_basic_response():
 				and game.deck._discard.count(first) == 1,
 				"I05o-3m both response events share one physical card")
 			await dispose_game(game)
+
+func check_steve_review_dodge_breath_peach():
+	var game: GameManager = tim_fixture(self)
+	var sally: Player = game.players[0]
+	var tim: Player = game.players[1]
+	var steve: Player = game.players[4]
+	sally.general_name = "萨利·赛克斯"
+	sally.sally_smoking_enabled = true
+	sally.sally_boost_turn = game.turn_manager.turn_id
+	steve.general_name = "史蒂夫·UB"
+	steve.steve_learning_enabled = true
+	steve.hp = 2
+	var first = CardBase.create(CardData.CardSubType.DODGE)
+	var second = CardBase.create(CardData.CardSubType.DODGE)
+	var peach = CardBase.create(CardData.CardSubType.PEACH)
+	steve.determined_cards.append_array([second, first])
+	tim.determined_cards.append(peach)
+	sally.determined_cards.append(CardBase.create(CardData.CardSubType.STRIKE))
+	var responses: Array = []
+	game._dodge_override = func():
+		responses.append([steve.hp, steve.steve_review_round])
+		return true
+	game._steve_review_override = func(_actor, card, valid): return 0 if card == first and valid.call() else -1
+	game._tim_breath_ask_override = func(_tim, actor, skill, _valid): return actor == steve and skill == "复习"
+	game._rps_override = func(p): return GameManager.RPS_ROCK if p == tim else GameManager.RPS_SCISSORS
+	game._tim_breath_win_override = func(_tim, _actor, _options, _valid):
+		return {"mode": "card", "sub": CardData.CardSubType.PEACH}
+	var completed: Array[CardActionEvent] = []
+	game.card_action_completed.connect(func(action: CardActionEvent):
+		if action.actor_body == steve: completed.append(action))
+	await game.execute_card_on_target(steve, CardData.CardSubType.STRIKE)
+	check(responses == [[2, -1], [4, game.turn_manager.rounds.round_id]] and steve.hp == 4,
+		"UB-Q31 the two Peach uses heal before the second Dodge is requested")
+	check(completed.size() == 3 and completed[0].card == first and completed[1].card == peach
+		and not completed[1].from_hand and completed[2].card == second and completed[2].from_hand
+		and game.deck._discard.count(peach) == 1 and steve.hand_size() == 0,
+		"UB-Q31 Review consumes the single Peach and leaves the original second Dodge mandatory")
+	await dispose_game(game)
 
 func check_steve_borrowed_follower():
 	var game: GameManager = tim_fixture(self)
