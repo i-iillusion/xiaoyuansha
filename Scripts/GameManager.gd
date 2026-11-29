@@ -4285,12 +4285,21 @@ func _resolve_single_play_strike(p: Player, target: Player, card: CardBase, from
 	return true
 
 var _steve_review_play_target_override: Callable
+var _steve_review_in_progress := false
+
+# UB-Q27: even before taking the card, a confirmed Review owns its resolution.
+func _run_confirmed_steve_review(continuation: Callable) -> Variant:
+	if _steve_review_in_progress: return BasicResponseOutcome.DECLINED
+	_steve_review_in_progress = true
+	var result = await continuation.call()
+	_steve_review_in_progress = false
+	return result
 
 # UB-Q5: a granted stage has a legal play actor, while its full turn still
 # belongs to the giver. The original paid Strike is an eligible discard.
 func _maybe_steve_review_play_strike(p: Player, prior: CardActionEvent) -> void:
 	var ledger = turn_manager.rounds
-	if ledger == null or ledger.round_id <= 0 or not prior.settlement_completed:
+	if _steve_review_in_progress or ledger == null or ledger.round_id <= 0 or not prior.settlement_completed:
 		return
 	var round_id = ledger.round_id
 	var revision = turn_manager.get_context_revision()
@@ -4322,6 +4331,11 @@ func _maybe_steve_review_play_strike(p: Player, prior: CardActionEvent) -> void:
 	if picked < 0 or picked >= candidates.size() or not valid.call(): return
 	var target = candidates[picked]
 	if not _get_strike_targets(p).has(target): return
+	await _run_confirmed_steve_review(_resolve_steve_play_review.bind(
+		p, target, card, round_id, revision, generation, current, available, valid))
+
+func _resolve_steve_play_review(p: Player, target: Player, card: CardBase, round_id: int,
+		revision: int, generation: int, current: Callable, available: Callable, valid: Callable) -> void:
 	if await _check_christine_ei(p, "复习") != 0 or not valid.call(): return
 	var reviewable: Array[CardBase] = []
 	if await _check_tim_breath(p, "复习", [], Callable(), reviewable) == CHOICE_INVALID or not available.call():
@@ -5310,6 +5324,7 @@ var _steve_review_override: Callable
 # The response loop supplies the exact preceding settlement and a legal open
 # response. Merely finding a matching card in the discard pile is insufficient.
 func _try_steve_basic_review(p: Player, expected: CardData.CardSubType, prior: CardActionEvent) -> BasicResponseOutcome:
+	if _steve_review_in_progress: return BasicResponseOutcome.DECLINED
 	var ledger = turn_manager.rounds
 	var revision = turn_manager.get_context_revision()
 	var generation = _dying_lifecycle_generation
@@ -5339,6 +5354,11 @@ func _try_steve_basic_review(p: Player, expected: CardData.CardSubType, prior: C
 	if not current.call(): return BasicResponseOutcome.INVALIDATED
 	_input_seat = previous_input
 	if answer != 0 or not allowed.call(): return BasicResponseOutcome.DECLINED
+	return await _run_confirmed_steve_review(_resolve_steve_basic_review.bind(
+		p, card, expected, round_id, revision, generation, current, allowed))
+
+func _resolve_steve_basic_review(p: Player, card: CardBase, expected: CardData.CardSubType,
+		round_id: int, revision: int, generation: int, current: Callable, allowed: Callable) -> BasicResponseOutcome:
 	var ei = await _check_christine_ei(p, "复习")
 	if ei == CHOICE_INVALID or not current.call(): return BasicResponseOutcome.INVALIDATED
 	if ei != 0 or not allowed.call(): return BasicResponseOutcome.DECLINED
