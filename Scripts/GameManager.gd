@@ -4281,7 +4281,7 @@ func _resolve_single_play_strike(p: Player, target: Player, card: CardBase, from
 		return false
 	_complete_card_actions([action])
 	if from_hand and p.has_steve_learning():
-		await _maybe_steve_review_play_strike(p, action)
+		await _maybe_steve_review_targeted_play(p, action)
 	return true
 
 var _steve_review_play_target_override: Callable
@@ -4295,9 +4295,16 @@ func _run_confirmed_steve_review(continuation: Callable) -> Variant:
 	_steve_review_in_progress = false
 	return result
 
+func _steve_review_targets(p: Player, sub: CardData.CardSubType) -> Array[Player]:
+	if sub == CardData.CardSubType.DUEL:
+		return get_trick_targets(p, sub) if _trick_quota_available(p, sub) else []
+	if sub in [CardData.CardSubType.STRIKE, CardData.CardSubType.FIRE_STRIKE, CardData.CardSubType.THUNDER_STRIKE]:
+		return _get_strike_targets(p) if turn_manager.can_play_strike(p.strike_limit()) else []
+	return []
+
 # UB-Q5: a granted stage has a legal play actor, while its full turn still
 # belongs to the giver. The original paid Strike is an eligible discard.
-func _maybe_steve_review_play_strike(p: Player, prior: CardActionEvent) -> void:
+func _maybe_steve_review_targeted_play(p: Player, prior: CardActionEvent) -> void:
 	var ledger = turn_manager.rounds
 	if _steve_review_in_progress or ledger == null or ledger.round_id <= 0 or not prior.settlement_completed:
 		return
@@ -4314,9 +4321,9 @@ func _maybe_steve_review_play_strike(p: Player, prior: CardActionEvent) -> void:
 			and turn_manager.get_turn_actor_key() != p.seat_index and _can_use_play_skill(p)
 	var available = func(): return current.call() and p.steve_review_round != round_id
 	var valid = func():
-		return available.call() and turn_manager.can_play_strike(p.strike_limit()) and deck.discard_top() == card
+		return available.call() and deck.discard_top() == card
 	if not valid.call(): return
-	var candidates = _get_strike_targets(p)
+	var candidates = _steve_review_targets(p, card.sub_type)
 	if candidates.is_empty(): return
 	var previous_input = _input_seat
 	var picked := -1
@@ -4330,7 +4337,7 @@ func _maybe_steve_review_play_strike(p: Player, prior: CardActionEvent) -> void:
 		_input_seat = previous_input
 	if picked < 0 or picked >= candidates.size() or not valid.call(): return
 	var target = candidates[picked]
-	if not _get_strike_targets(p).has(target): return
+	if not _steve_review_targets(p, card.sub_type).has(target): return
 	await _run_confirmed_steve_review(_resolve_steve_play_review.bind(
 		p, target, card, round_id, revision, generation, current, available, valid))
 
@@ -4344,12 +4351,12 @@ func _resolve_steve_play_review(p: Player, target: Player, card: CardBase, round
 	if not _has_character_body(target) or not target.is_alive(): return
 	var top = deck.discard_top()
 	if top == card:
-		if not valid.call() or not _get_strike_targets(p).has(target): return
+		if not valid.call() or not _steve_review_targets(p, card.sub_type).has(target): return
 	else:
 		if top == null or not reviewable.has(top): return
 		match top.sub_type:
 			CardData.CardSubType.STRIKE, CardData.CardSubType.FIRE_STRIKE, CardData.CardSubType.THUNDER_STRIKE:
-				if not turn_manager.can_play_strike(p.strike_limit()) or not _get_strike_targets(p).has(target): return
+				if not _steve_review_targets(p, top.sub_type).has(target): return
 			CardData.CardSubType.DUEL:
 				if not _prep_single_duel_legal(p, target): return
 			CardData.CardSubType.PEACH_GARDEN:
@@ -6214,7 +6221,11 @@ func _resolve_prep_effect(p: Player, original_targets: Array, sub: int, actions:
 		if (result is int and result == CHOICE_INVALID) or _game_over \
 				or generation != _dying_lifecycle_generation or revision != turn_manager.get_context_revision():
 			_abandon_card_actions(actions)
-		else: _complete_card_actions(actions)
+		else:
+			_complete_card_actions(actions)
+			if p.has_steve_learning() and not actions.is_empty() and actions[0].from_hand \
+					and actions[0].sub_type == CardData.CardSubType.DUEL:
+				await _maybe_steve_review_targeted_play(p, actions[0])
 		_sync_all_ui()
 		return
 	_abandon_card_actions(actions)

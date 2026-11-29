@@ -688,12 +688,13 @@ func check_steve_review_granted_play():
 		await dispose_game(game)
 
 func check_steve_review_granted_target_retained():
-	for scenario in ["duel", "exhausted", "garden", "target_died", "target_survived", "rescue_pending"]:
+	for scenario in ["duel", "exhausted", "garden", "target_died", "target_survived", "rescue_pending", "plain_duel"]:
 		var exhausted = scenario == "exhausted"
 		var garden = scenario == "garden"
 		var target_died = scenario == "target_died"
 		var fire = target_died or scenario == "target_survived"
 		var rescue_pending = scenario == "rescue_pending"
+		var plain_duel = scenario == "plain_duel"
 		var game: GameManager = tim_fixture(self)
 		var donor: Player = game.players[0]
 		var tim: Player = game.players[1]
@@ -710,11 +711,11 @@ func check_steve_review_granted_target_retained():
 		game._meiyong_option_override = func(): return 2
 		game._meiyong_target_override = func(): return steve
 		game._duel_respond_override = func(): return false
-		game._tim_breath_ask_override = func(_t, actor, skill, _valid): return actor == steve and skill == "复习"
+		game._tim_breath_ask_override = func(_t, actor, skill, _valid): return not plain_duel and actor == steve and skill == "复习"
 		game._rps_override = func(p):
 			return GameManager.RPS_ROCK if p == tim else GameManager.RPS_SCISSORS
 		game._tim_breath_win_override = func(_t, _a, _opts, _v): return {"mode":"card", "sub":reward_sub}
-		var first = CardBase.create(CardData.CardSubType.STRIKE)
+		var first = CardBase.create(CardData.CardSubType.DUEL if plain_duel else CardData.CardSubType.STRIKE)
 		var duel = CardBase.create(reward_sub)
 		var rescue_progress: Array = []
 		if rescue_pending:
@@ -743,7 +744,7 @@ func check_steve_review_granted_target_retained():
 			return candidates.find(original_target if fire else donor)
 		var receipts: Array[CardActionEvent] = []
 		game.card_action_completed.connect(func(event: CardActionEvent):
-			if event.card == duel: receipts.append(event))
+			if event.card == (first if plain_duel else duel): receipts.append(event))
 		var run_play = func():
 			if exhausted:
 				for i in 2: game.turn_manager.use_card("duel")
@@ -753,6 +754,13 @@ func check_steve_review_granted_target_retained():
 			check(game.get_trick_targets(steve, CardData.CardSubType.DUEL).has(alternative),
 				"UB-Q24 a second legal Duel target exists in the normal granted phase")
 			await game.execute_card_on_target(donor if fire else original_target, first.sub_type)
+			if plain_duel:
+				check(picks == [first] and receipts.size() == 2 and receipts[0].from_hand and not receipts[1].from_hand
+					and original_target.hp == original_target.max_hp - 1 and donor.hp == donor_hp - 1 and alternative.hp == alternate_hp
+					and game.turn_manager._get_turn_count("duel") == 2 and game.deck._discard.count(first) == 1,
+					"Review of an ordinary settled Duel uses the same card and the second Duel quota")
+				game.end_play_phase()
+				return
 			if rescue_pending:
 				check(rescue_progress == [[0, true, -1], [1, true, -1]] and steve.hp == 1
 					and picks == [first] and not game._steve_review_in_progress and steve.steve_review_round == -1,
