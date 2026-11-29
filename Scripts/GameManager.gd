@@ -13344,7 +13344,8 @@ func _perform_tim_penalty(actor: Player, preset_targets: Array = []) -> int:
 		if not participants.has(losing_tim):
 			participants.append(losing_tim)
 		return 1
-	if await _check_tim_breath(actor, "惩罚游戏", participants, lose_append) == CHOICE_INVALID or not current.call():
+	if await _learn_steve_skill(actor, "惩罚游戏") == CHOICE_INVALID or not current.call() \
+			or await _check_tim_breath(actor, "惩罚游戏", participants, lose_append) == CHOICE_INVALID or not current.call():
 		if is_same(_tim_penalty_pending, lease): _tim_penalty_pending = {}
 		_restore_input_owner()
 		return CHOICE_INVALID

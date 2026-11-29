@@ -2785,6 +2785,10 @@ func check_penalty_game_and_expiry():
 	var loser: Player = gp.players[2]
 	var winner_a: Player = gp.players[0]
 	var winner_b: Player = gp.players[4]
+	var steve: Player = gp.players[3]
+	steve.general_name = "史蒂夫·UB"
+	steve.steve_learning_enabled = true
+	steve.steve_learned_skill = "信徒"
 	loser.hp = 3; loser.max_hp = 4
 	var wp = CardBase.create(CardData.CardSubType.QILING_BOW)
 	var ar = CardBase.create(CardData.CardSubType.SILVER_LION)
@@ -2803,7 +2807,10 @@ func check_penalty_game_and_expiry():
 	]
 	var r_idx := [0]
 	var seen_in_round := [0]
+	var first_round_learning: Array[bool] = []
 	gp._rps_override = func(p):
+		if r_idx[0] == 0 and seen_in_round[0] == 0:
+			first_round_learning.append(steve.has_steve_borrowed_skill("惩罚游戏"))
 		var cur: Dictionary = round_seq[r_idx[0]]
 		var g: int = cur[p.seat_index]
 		seen_in_round[0] += 1
@@ -2819,6 +2826,7 @@ func check_penalty_game_and_expiry():
 	check(res == 1 and r_idx[0] == 4 and loser.tim_equip_nullified
 		and not tp.tim_equip_nullified and not winner_a.tim_equip_nullified and not winner_b.tim_equip_nullified,
 		"I05n-Q4A RPS-03 3-distinct tie, all-same tie, winner exit, and sole loser selection work")
+	check(first_round_learning == [true], "I05o-2u Steve learns the committed Penalty Game before RPS")
 	check(not gp._can_use_tim_penalty(tp), "I05n-Q4A once per PLAY phase enforced")
 	check(loser.equipment_cards.get("weapon") == wp and loser.equipment_cards.get("armor") == ar
 		and loser.equipment_cards.get("mount_1") == mt and loser.effective_weapon() == -1
