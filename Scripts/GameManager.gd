@@ -4326,12 +4326,16 @@ func _maybe_steve_review_play_strike(p: Player, prior: CardActionEvent) -> void:
 	var reviewable: Array[CardBase] = []
 	if await _check_tim_breath(p, "复习", [], Callable(), reviewable) == CHOICE_INVALID or not available.call():
 		return
+	# UB-Q26: a dead original target ends Review before taking the card or spending the round.
+	if not _has_character_body(target) or not target.is_alive(): return
 	var top = deck.discard_top()
 	if top == card:
 		if not valid.call() or not _get_strike_targets(p).has(target): return
 	else:
 		if top == null or not reviewable.has(top): return
 		match top.sub_type:
+			CardData.CardSubType.STRIKE, CardData.CardSubType.FIRE_STRIKE, CardData.CardSubType.THUNDER_STRIKE:
+				if not turn_manager.can_play_strike(p.strike_limit()) or not _get_strike_targets(p).has(target): return
 			CardData.CardSubType.DUEL:
 				if not _prep_single_duel_legal(p, target): return
 			CardData.CardSubType.PEACH_GARDEN:
@@ -4342,8 +4346,8 @@ func _maybe_steve_review_play_strike(p: Player, prior: CardActionEvent) -> void:
 	if deck.take_discard_top(top) == null: return
 	p.steve_review_round = round_id
 	_history_event("skill", "%s 发动【复习】" % p.player_name, p, [target])
-	if top == card:
-		await _resolve_single_play_strike(p, target, card, false, revision, generation)
+	if top.sub_type in [CardData.CardSubType.STRIKE, CardData.CardSubType.FIRE_STRIKE, CardData.CardSubType.THUNDER_STRIKE]:
+		await _resolve_single_play_strike(p, target, top, false, revision, generation)
 		return
 	# UB-Q24/Q25: the new card uses the already selected legal target.
 	deck.discard(top)
@@ -13579,6 +13583,8 @@ func _resolve_tim_breath_win(tim: Player, actor: Player, reviewable_breath_disca
 				_abandon_card_actions([s_action])
 				return CHOICE_INVALID
 		_complete_card_actions([s_action])
+		if s_action.settlement_completed and deck.discard_top() == used_card:
+			reviewable_breath_discards.append(used_card)
 		_sync_all_ui()
 		return 0
 	if chosen_sub in [CardData.CardSubType.PEACH, CardData.CardSubType.WINE]:

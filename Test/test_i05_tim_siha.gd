@@ -688,14 +688,17 @@ func check_steve_review_granted_play():
 		await dispose_game(game)
 
 func check_steve_review_granted_target_retained():
-	for scenario in ["duel", "exhausted", "garden"]:
+	for scenario in ["duel", "exhausted", "garden", "target_died", "target_survived"]:
 		var exhausted = scenario == "exhausted"
 		var garden = scenario == "garden"
+		var target_died = scenario == "target_died"
+		var fire = target_died or scenario == "target_survived"
 		var game: GameManager = tim_fixture(self)
 		var donor: Player = game.players[0]
 		var tim: Player = game.players[1]
 		var alternative: Player = game.players[2]
 		var original_target: Player = game.players[3]
+		var reward_sub = CardData.CardSubType.FIRE_STRIKE if fire else (CardData.CardSubType.PEACH_GARDEN if garden else CardData.CardSubType.DUEL)
 		var steve: Player = game.players[4]
 		donor.general_name = "麦克斯·欧尼斯特"
 		steve.general_name = "史蒂夫·UB"
@@ -709,9 +712,14 @@ func check_steve_review_granted_target_retained():
 		game._tim_breath_ask_override = func(_t, actor, skill, _valid): return actor == steve and skill == "复习"
 		game._rps_override = func(p):
 			return GameManager.RPS_ROCK if p == tim else GameManager.RPS_SCISSORS
-		game._tim_breath_win_override = func(_t, _a, _opts, _v): return {"mode":"card", "sub":CardData.CardSubType.PEACH_GARDEN if garden else CardData.CardSubType.DUEL}
+		game._tim_breath_win_override = func(_t, _a, _opts, _v): return {"mode":"card", "sub":reward_sub}
 		var first = CardBase.create(CardData.CardSubType.STRIKE)
-		var duel = CardBase.create(CardData.CardSubType.PEACH_GARDEN if garden else CardData.CardSubType.DUEL)
+		var duel = CardBase.create(reward_sub)
+		if fire:
+			original_target.hp = 1 if target_died else 3
+			original_target.chained = true
+			steve.chained = true
+			steve.equip_card_to_slot("mount_1", CardBase.create(CardData.CardSubType.MOUNT_MINUS))
 		if garden:
 			for body in [donor, alternative, steve]: body.hp -= 2
 		tim.determined_cards.append(duel)
@@ -720,7 +728,7 @@ func check_steve_review_granted_target_retained():
 		game._steve_review_play_target_override = func(_p, card, candidates, allowed):
 			if not allowed.call(): return -1
 			picks.append(card)
-			return candidates.find(donor)
+			return candidates.find(original_target if fire else donor)
 		var receipts: Array[CardActionEvent] = []
 		game.card_action_completed.connect(func(event: CardActionEvent):
 			if event.card == duel: receipts.append(event))
@@ -732,7 +740,24 @@ func check_steve_review_granted_target_retained():
 			var steve_hp = steve.hp
 			check(game.get_trick_targets(steve, CardData.CardSubType.DUEL).has(alternative),
 				"UB-Q24 a second legal Duel target exists in the normal granted phase")
-			await game.execute_card_on_target(original_target, first.sub_type)
+			await game.execute_card_on_target(donor if fire else original_target, first.sub_type)
+			if target_died:
+				check(original_target.is_dead() and steve.hp == steve_hp - 1 and game._get_strike_targets(steve).has(tim),
+					"UB-Q26 Breath's chain kills the selected target while another legal target remains")
+				check(picks == [first] and receipts.size() == 1 and receipts[0].actor_body == tim
+					and game.deck.discard_top() == duel and steve.steve_review_round == -1
+					and game.turn_manager.strikes_used() == 1,
+					"UB-Q26 stopping leaves the replacement card, strike count and Review limit intact")
+				game.end_play_phase()
+				return
+			if fire:
+				check(original_target.hp == 1 and steve.hp == steve_hp - 1 and picks == [first]
+					and receipts.size() == 2 and receipts[0].actor_body == tim and receipts[1].actor_body == steve
+					and steve.steve_review_round == game.turn_manager.rounds.round_id
+					and game.turn_manager.strikes_used() == 2 and game.deck._discard.count(duel) == 1,
+					"UB-Q26 a surviving fixed target receives the physical replacement Fire Strike")
+				game.end_play_phase()
+				return
 			check(picks == [first] and steve.hp == steve_hp + (1 if garden else -1) and alternative.hp == alternate_hp
 				and donor.hp == donor_hp + (1 if garden else (0 if exhausted else -1)),
 				"UB-Q24/Q25 only the originally selected target receives the reviewed card effect")
