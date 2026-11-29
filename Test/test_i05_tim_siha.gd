@@ -79,6 +79,7 @@ func run():
 	await check_steve_review_granted_target_retained()
 	await check_steve_review_attack_aoe()
 	await check_steve_review_rescue_peach()
+	await check_steve_review_nullification()
 	await check_paid_follower_and_woman_breath()
 	await check_paid_skill_after_breath_dying()
 	await check_good_deed_breath_window()
@@ -905,6 +906,43 @@ func check_steve_review_rescue_peach():
 			and game.deck.discard_top() == (reward if inserted else original)
 			and not game._steve_review_in_progress,
 			"UB-Q29 spends the round once and returns the actual reviewed Peach to discard")
+		await dispose_game(game)
+
+func check_steve_review_nullification():
+	for accept in [true, false]:
+		var game: GameManager = tim_fixture(self)
+		var source: Player = game.players[0]
+		var target: Player = game.players[2]
+		var steve: Player = game.players[4]
+		steve.general_name = "史蒂夫·UB"
+		steve.steve_learning_enabled = true
+		steve.hand.append(null)
+		game._nullify_override = func(): return true
+		game._duel_respond_override = func(): return false
+		game._tim_breath_ask_override = func(_tim, _actor, _skill, _valid): return false
+		var paid: Array[CardActionEvent] = []
+		var completed: Array[CardActionEvent] = []
+		game.card_action_committed.connect(func(event: CardActionEvent):
+			if event.actor_body == steve: paid.append(event))
+		game.card_action_completed.connect(func(event: CardActionEvent):
+			if event.actor_body == steve: completed.append(event))
+		var asked: Array[CardBase] = []
+		game._steve_review_override = func(actor, card, valid):
+			check(actor == steve and valid.call() and paid.size() == 1 and completed.is_empty()
+				and paid[0].card == card and steve.hand.is_empty(),
+				"UB-Q30 Steve may review the exact counter once his action comes around")
+			asked.append(card)
+			return 0 if accept else -1
+		var hp_before = target.hp
+		await game._play_duel(source, target)
+		check(asked.size() == 1 and paid.size() == (2 if accept else 1)
+			and completed == paid and paid[0].from_hand
+			and (not accept or (paid[1].card == asked[0] and not paid[1].from_hand and not paid[1].is_virtual)),
+			"UB-Q30 records both counter uses when the chain ends")
+		check(target.hp == hp_before - (1 if accept else 0) and asked.size() == 1
+			and game.deck._discard.count(asked[0]) == 1
+			and steve.steve_review_round == (game.turn_manager.rounds.round_id if accept else -1),
+			"UB-Q30 accepting restores Duel; declining keeps it canceled and preserves Review")
 		await dispose_game(game)
 
 func check_remote_breath_reward_owner():

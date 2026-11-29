@@ -8175,6 +8175,7 @@ func _ask_nullification_chain_result(desc: String, allowed: Callable = Callable(
 	var required = judgment_count if judgment_count > 0 else _sally_response_count(first_origin)
 	var pending := false
 	var paid_in_group := 0
+	var prior_counter: CardActionEvent
 	var actions: Array[CardActionEvent] = []
 	var round_desc: String = desc
 	var revision = turn_manager.get_context_revision()
@@ -8197,7 +8198,7 @@ func _ask_nullification_chain_result(desc: String, allowed: Callable = Callable(
 		var prompt = round_desc
 		if required > 1:
 			prompt += "\n【抽烟】本组需%d张无懈，已打出%d张" % [required, paid_in_group]
-		var reply = await _ask_nullification_round_result(prompt, allowed, scope)
+		var reply = await _ask_nullification_round_result(prompt, allowed, scope, prior_counter)
 		if reply.get("card_action") is CardActionEvent:
 			actions.append(reply.card_action)
 		if reply.outcome == NullificationOutcome.INVALIDATED or _game_over or revision != turn_manager.get_context_revision() or generation != _dying_lifecycle_generation:
@@ -8212,6 +8213,7 @@ func _ask_nullification_chain_result(desc: String, allowed: Callable = Callable(
 				return NullificationOutcome.INVALIDATED
 			if paid_in_group + 1 == required and counter.philipp_unrespondable:
 				return _finish_nullification_chain(actions, not pending)
+		prior_counter = counter if required == 1 else null
 		paid_in_group += 1
 		if not scope.is_empty():
 			scope.origin = reply.actor
@@ -8277,7 +8279,44 @@ func _farming_nullification_choices(p: Player) -> Array[String]:
 	if p.farm_good_fields > 0: choices.append("field_good")
 	return choices
 
-func _ask_nullification_round_result(desc: String, allowed: Callable = Callable(), scope: Dictionary = {}) -> Dictionary:
+# UB-Q30: a single counter has taken effect once its group toggles the chain.
+# Complete the action events together at chain end so 【预习】 stays batched.
+func _maybe_steve_review_counter(p: Player, prior: CardActionEvent, responder_valid: Callable) -> Dictionary:
+	if _steve_review_in_progress or prior.is_virtual: return {}
+	var ledger = turn_manager.rounds
+	if ledger == null or ledger.round_id <= 0: return {}
+	var round_id = ledger.round_id
+	var generation = _dying_lifecycle_generation
+	var reset = p.general_reset_revision
+	var card = prior.card
+	var valid = func():
+		return responder_valid.call() and ledger == turn_manager.rounds and round_id == ledger.round_id \
+			and p.is_alive() and p.general_reset_revision == reset and not _is_kneeling(p) and not p.philipp_sealed \
+			and _steve_review_is_outside_turn(p) and p.has_steve_learning() and _skill_active_for_turn(p, "复习") \
+			and p.steve_review_round != round_id and deck.discard_top() == card
+	if not valid.call(): return {}
+	var previous_input = _input_seat
+	var answer := -1
+	if _steve_review_override.is_valid():
+		answer = await _steve_review_override.call(p, card, valid)
+	elif _is_human(p):
+		_set_input_player(p)
+		answer = await _show_choice_popup("【复习】是否使用弃牌堆顶的【无懈可击】？", ["复习并使用"], valid)
+	if not _game_over and generation == _dying_lifecycle_generation:
+		_input_seat = previous_input
+	if answer != 0 or not valid.call(): return {}
+	return await _run_confirmed_steve_review(_pay_steve_review_counter.bind(p, card, round_id, valid, responder_valid))
+
+func _pay_steve_review_counter(p: Player, card: CardBase, round_id: int, valid: Callable, valid_after_payment: Callable) -> Dictionary:
+	if await _check_christine_ei(p, "复习") != 0 or not valid.call(): return {}
+	if await _check_tim_breath(p, "复习") == CHOICE_INVALID or not valid.call(): return {}
+	if deck.take_discard_top(card) == null: return {}
+	p.steve_review_round = round_id
+	deck.discard(card)
+	_history_event("skill", "%s 发动【复习】" % p.player_name, p)
+	return await _settle_paid_nullification(p, card, false, false, valid_after_payment)
+
+func _ask_nullification_round_result(desc: String, allowed: Callable = Callable(), scope: Dictionary = {}, prior: CardActionEvent = null) -> Dictionary:
 	var revision = turn_manager.get_context_revision()
 	var generation = _dying_lifecycle_generation
 	var valid = func():
@@ -8296,6 +8335,12 @@ func _ask_nullification_round_result(desc: String, allowed: Callable = Callable(
 		var responder_valid = func(): return valid.call() and _nullification_scope_allows(p,scope) \
 			and (scope.is_empty() or p.is_alive() or (paid_response[0] and p.is_dead()))
 		if not responder_valid.call(): continue
+		if prior != null and prior.actor_body == p and p.has_steve_learning():
+			var reviewed = await _maybe_steve_review_counter(p, prior, responder_valid)
+			if not reviewed.is_empty(): return reviewed
+			if not valid.call():
+				return {"outcome": NullificationOutcome.INVALIDATED, "actor_name": ""}
+			if not responder_valid.call(): continue
 		var snapshot = HandSelection.new(p)
 		var gang_serial = p.jack_gang_serial
 		var field_snapshot = [p.farm_empty_fields, p.farm_good_fields, p.awakening_revision]
@@ -8376,18 +8421,21 @@ func _ask_nullification_round_result(desc: String, allowed: Callable = Callable(
 				deck.discard(used_card)
 				action_card = used_card
 				paid_response[0] = true
-			var action = _record_card_action(p, action_card, CardActionEvent.Kind.USE, not virtual_use, virtual_use)
-			if await _before_heinrich_card_effect(action, action.sub_type) == CHOICE_INVALID \
-					or await _await_hand_awakening(p) == CHOICE_INVALID or not responder_valid.call():
-				return {"outcome": NullificationOutcome.INVALIDATED, "actor_name": "", "card_action": action}
-			_update_debug("%s 打出了【无懈可击】" % p.player_name)
-			_sync_all_ui()
-			# 【苕】任意玩家行动后询问是否明置
-			var revealed = await _maybe_ask_reveal()
-			if revealed == CHOICE_INVALID or not responder_valid.call():
-				return {"outcome": NullificationOutcome.INVALIDATED, "actor_name": "", "card_action": action}
-			return {"outcome": NullificationOutcome.NULLIFIED, "actor_name": p.player_name, "actor": p, "card_action": action}
+			return await _settle_paid_nullification(p, action_card, not virtual_use, virtual_use, responder_valid)
 	return {"outcome": NullificationOutcome.PASSED, "actor_name": ""}
+
+func _settle_paid_nullification(p: Player, action_card: CardBase, from_hand: bool, virtual_use: bool, responder_valid: Callable) -> Dictionary:
+	var action = _record_card_action(p, action_card, CardActionEvent.Kind.USE, from_hand, virtual_use)
+	if await _before_heinrich_card_effect(action, action.sub_type) == CHOICE_INVALID \
+			or await _await_hand_awakening(p) == CHOICE_INVALID or not responder_valid.call():
+		return {"outcome": NullificationOutcome.INVALIDATED, "actor_name": "", "card_action": action}
+	_update_debug("%s 打出了【无懈可击】" % p.player_name)
+	_sync_all_ui()
+	# 【苕】任意玩家行动后询问是否明置
+	var revealed = await _maybe_ask_reveal()
+	if revealed == CHOICE_INVALID or not responder_valid.call():
+		return {"outcome": NullificationOutcome.INVALIDATED, "actor_name": "", "card_action": action}
+	return {"outcome": NullificationOutcome.NULLIFIED, "actor_name": p.player_name, "actor": p, "card_action": action}
 
 # 无懈资源窗口：card/skill兼容原路径，field_empty/field_good为种田资源；skip/invalidated分开。
 func _show_nullification_prompt(desc: String, p: Player, allowed: Callable = Callable()) -> String:
