@@ -5364,9 +5364,15 @@ func _sally_response_count(user: Player) -> int:
 	return 2 if SallySmokingState.doubles_response(user, turn_manager.turn_id) and not _benny_has_skill_loss(user, "抽烟") else 1
 
 func _ask_basic_card_responses(p: Player, expected: CardData.CardSubType, prompt: Callable, count: int, decision: Callable = Callable()) -> BasicResponseOutcome:
+	var completed: Array = []
 	for index in range(1, count + 1):
+		if not completed.is_empty():
+			var reviewed = await _try_steve_basic_review(p, expected, completed.back(), false)
+			if reviewed == BasicResponseOutcome.INVALIDATED: return reviewed
+			completed.clear()
+			if reviewed == BasicResponseOutcome.PAID: continue
 		var progress = "\n【抽烟】需依次打出%d张（第%d张）" % [count, index] if count > 1 else ""
-		var result = await _ask_basic_card_response_result(p, expected, prompt.bind(progress), decision)
+		var result = await _ask_basic_card_response_result(p, expected, prompt.bind(progress), decision, completed if index < count else [])
 		if result != BasicResponseOutcome.PAID:
 			return result
 	return BasicResponseOutcome.PAID
@@ -5379,7 +5385,7 @@ var _steve_review_override: Callable
 
 # The response loop supplies the exact preceding settlement and a legal open
 # response. Merely finding a matching card in the discard pile is insufficient.
-func _try_steve_basic_review(p: Player, expected: CardData.CardSubType, prior: CardActionEvent) -> BasicResponseOutcome:
+func _try_steve_basic_review(p: Player, expected: CardData.CardSubType, prior: CardActionEvent, allow_breath_reward: bool = true) -> BasicResponseOutcome:
 	if _steve_review_in_progress: return BasicResponseOutcome.DECLINED
 	var ledger = turn_manager.rounds
 	var revision = turn_manager.get_context_revision()
@@ -5394,7 +5400,7 @@ func _try_steve_basic_review(p: Player, expected: CardData.CardSubType, prior: C
 			and ledger != null and round_id == ledger.round_id and _has_character_body(p) \
 			and p.is_alive() and not _is_kneeling(p) and p.general_reset_revision == reset
 	var allowed = func():
-		return current.call() and p.has_steve_learning() and _skill_active_for_turn(p, "复习") \
+		return current.call() and not p.philipp_sealed and p.has_steve_learning() and _skill_active_for_turn(p, "复习") \
 			and _steve_review_is_outside_turn(p) and round_id > 0 and p.steve_review_round != round_id \
 			and prior.settlement_completed and prior.turn_id == turn_manager.turn_id \
 			and prior.kind == CardActionEvent.Kind.RESPONSE and deck.discard_top() == card \
@@ -5411,10 +5417,10 @@ func _try_steve_basic_review(p: Player, expected: CardData.CardSubType, prior: C
 	_input_seat = previous_input
 	if answer != 0 or not allowed.call(): return BasicResponseOutcome.DECLINED
 	return await _run_confirmed_steve_review(_resolve_steve_basic_review.bind(
-		p, card, expected, round_id, revision, generation, current, allowed))
+		p, card, expected, round_id, revision, generation, current, allowed, allow_breath_reward))
 
 func _resolve_steve_basic_review(p: Player, card: CardBase, expected: CardData.CardSubType,
-		round_id: int, revision: int, generation: int, current: Callable, allowed: Callable) -> BasicResponseOutcome:
+		round_id: int, revision: int, generation: int, current: Callable, allowed: Callable, allow_breath_reward: bool) -> BasicResponseOutcome:
 	var ei = await _check_christine_ei(p, "复习")
 	if ei == CHOICE_INVALID or not current.call(): return BasicResponseOutcome.INVALIDATED
 	if ei != 0 or not allowed.call(): return BasicResponseOutcome.DECLINED
@@ -5422,10 +5428,10 @@ func _resolve_steve_basic_review(p: Player, card: CardBase, expected: CardData.C
 	if await _check_tim_breath(p, "复习", [], Callable(), reviewable_breath_discards) == CHOICE_INVALID or not current.call():
 		return BasicResponseOutcome.INVALIDATED
 	var top = deck.discard_top()
-	var replay_reward = top != null and reviewable_breath_discards.has(top) \
+	var replay_reward = allow_breath_reward and top != null and reviewable_breath_discards.has(top) \
 		and top.sub_type in [CardData.CardSubType.PEACH, CardData.CardSubType.WINE, CardData.CardSubType.MOUNT_PLUS, CardData.CardSubType.MOUNT_MINUS]
 	var replay_mount = replay_reward and top.sub_type in [CardData.CardSubType.MOUNT_PLUS, CardData.CardSubType.MOUNT_MINUS]
-	if not p.has_steve_learning() or not _skill_active_for_turn(p, "复习") or p.steve_review_round == round_id \
+	if p.philipp_sealed or not p.has_steve_learning() or not _skill_active_for_turn(p, "复习") or p.steve_review_round == round_id \
 			or (top != card and not replay_reward) or (replay_mount and not p.has_free_mount_slot()):
 		return BasicResponseOutcome.DECLINED
 	if deck.take_discard_top(top) == null: return BasicResponseOutcome.DECLINED

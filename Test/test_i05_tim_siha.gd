@@ -80,6 +80,7 @@ func run():
 	await check_steve_review_attack_aoe()
 	await check_steve_review_rescue_peach()
 	await check_steve_review_nullification()
+	await check_steve_review_double_basic_response()
 	await check_paid_follower_and_woman_breath()
 	await check_paid_skill_after_breath_dying()
 	await check_good_deed_breath_window()
@@ -944,6 +945,47 @@ func check_steve_review_nullification():
 			and steve.steve_review_round == (game.turn_manager.rounds.round_id if accept else -1),
 			"UB-Q30 accepting restores Duel; declining keeps it canceled and preserves Review")
 		await dispose_game(game)
+
+func check_steve_review_double_basic_response():
+	for attack in [CardData.CardSubType.STRIKE, CardData.CardSubType.BARBARIAN_INVASION, CardData.CardSubType.VOLLEY_OF_ARROWS]:
+		for accept in [true, false]:
+			var game: GameManager = tim_fixture(self)
+			var sally: Player = game.players[0]
+			var steve: Player = game.players[4]
+			sally.general_name = "萨利·赛克斯"
+			sally.sally_smoking_enabled = true
+			sally.sally_boost_turn = game.turn_manager.turn_id
+			steve.general_name = "史蒂夫·UB"
+			steve.steve_learning_enabled = true
+			var response_type = CardData.CardSubType.STRIKE if attack == CardData.CardSubType.BARBARIAN_INVASION else CardData.CardSubType.DODGE
+			var first = CardBase.create(response_type)
+			steve.determined_cards.append(first)
+			sally.determined_cards.append(CardBase.create(attack))
+			game._dodge_override = func(): return true
+			game._aoe_override = func(): return true
+			game._tim_breath_ask_override = func(_tim, _actor, _skill, _valid): return false
+			var responses: Array[CardActionEvent] = []
+			game.card_action_completed.connect(func(action: CardActionEvent):
+				if action.actor_body == steve and action.kind == CardActionEvent.Kind.RESPONSE: responses.append(action))
+			var offers: Array[CardBase] = []
+			game._steve_review_override = func(actor, card, valid):
+				check(actor == steve and card == first and valid.call() and responses.size() == 1,
+					"I05o-3m Review opens after the first response settles")
+				offers.append(card)
+				return 0 if accept else -1
+			var initial_hp = steve.hp
+			if attack == CardData.CardSubType.STRIKE:
+				await game.execute_card_on_target(steve, attack)
+			else:
+				await game.play_card(attack)
+			check(offers == [first] and steve.hp == initial_hp - int(not accept)
+				and steve.steve_review_round == (game.turn_manager.rounds.round_id if accept else -1),
+				"I05o-3m the second response avoids damage and spends Review only when used")
+			check(responses.size() == (2 if accept else 1) and responses[0].from_hand
+				and (not accept or (responses[1].card == first and not responses[1].from_hand))
+				and game.deck._discard.count(first) == 1,
+				"I05o-3m both response events share one physical card")
+			await dispose_game(game)
 
 func check_remote_breath_reward_owner():
 	var game: GameManager = tim_fixture(self)
