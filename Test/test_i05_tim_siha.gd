@@ -77,6 +77,8 @@ func run():
 	await check_steve_review_dismantled_mount()
 	await check_steve_review_granted_play()
 	await check_steve_review_granted_target_retained()
+	await check_steve_review_attack_aoe()
+	await check_steve_review_rescue_peach()
 	await check_paid_follower_and_woman_breath()
 	await check_paid_skill_after_breath_dying()
 	await check_good_deed_breath_window()
@@ -796,6 +798,113 @@ func check_steve_review_granted_target_retained():
 		run_play.call_deferred()
 		check(await game._maybe_meiyong(donor) == 1 and game.turn_manager.current_phase == TurnManager.Phase.START,
 			"UB-Q24 reviewed Duel returns to donor START after the gifted phase")
+		await dispose_game(game)
+
+func check_steve_review_attack_aoe():
+	for swapped in [false, true]:
+		var game: GameManager = tim_fixture(self)
+		var donor: Player = game.players[0]
+		var tim: Player = game.players[1]
+		var steve: Player = game.players[4]
+		donor.general_name = "麦克斯·欧尼斯特"
+		steve.general_name = "史蒂夫·UB"
+		steve.steve_learning_enabled = true
+		game.turn_manager.current_phase = TurnManager.Phase.START
+		game._meiyong_override = func(): return true
+		game._meiyong_option_override = func(): return 2
+		game._meiyong_target_override = func(): return steve
+		game._aoe_override = func(): return false
+		game._duel_respond_override = func(): return false
+		var invasion = CardBase.create(CardData.CardSubType.BARBARIAN_INVASION)
+		var duel = CardBase.create(CardData.CardSubType.DUEL)
+		steve.determined_cards.append(invasion)
+		tim.determined_cards.append(duel)
+		game._tim_breath_ask_override = func(_t, actor, skill, _valid):
+			return swapped and actor == steve and skill == "复习"
+		game._rps_override = func(p):
+			return GameManager.RPS_ROCK if p == tim else GameManager.RPS_SCISSORS
+		game._tim_breath_win_override = func(_t, _a, _opts, _v):
+			return {"mode": "card", "sub": CardData.CardSubType.DUEL}
+		var offered: Array[CardBase] = []
+		var target_picks: Array[bool] = []
+		game._steve_review_override = func(_p, card, allowed):
+			if not allowed.call(): return -1
+			offered.append(card)
+			return 0
+		game._steve_review_play_target_override = func(_p, _card, _candidates, _allowed):
+			target_picks.append(true)
+			return -1
+		var uses: Array[CardActionEvent] = []
+		game.card_action_completed.connect(func(event: CardActionEvent):
+			if event.actor_body == steve: uses.append(event))
+		var run_play = func():
+			var hp_before = donor.hp
+			check(game.get_trick_targets(steve, CardData.CardSubType.DUEL).size() >= 2,
+				"UB-Q28 two alternative Duel targets are available")
+			await game.play_card(invasion.sub_type)
+			check(offered == [invasion] and target_picks.is_empty()
+				and game.turn_manager._get_turn_count("aoe") == (1 if swapped else 2)
+				and game.turn_manager._get_turn_count("duel") == 0
+				and donor.hp == hp_before - (1 if swapped else 2),
+				"UB-Q28 unchanged invasion uses ordinary group targets, replacement Duel never asks for one")
+			check(game.deck.discard_top() == (duel if swapped else invasion)
+				and uses.size() == (1 if swapped else 2)
+				and (steve.steve_review_round == -1 if swapped else
+					steve.steve_review_round == game.turn_manager.rounds.round_id and uses[1].card == invasion and not uses[1].from_hand),
+				"UB-Q28 a changed top card remains in discard and preserves Review allowance")
+			game.end_play_phase()
+		run_play.call_deferred()
+		check(await game._maybe_meiyong(donor) == 1, "UB-Q28 returns to the gifting player's turn")
+		await dispose_game(game)
+
+func check_steve_review_rescue_peach():
+	for inserted in [false, true]:
+		var game: GameManager = tim_fixture(self)
+		var tim: Player = game.players[1]
+		var steve: Player = game.players[4]
+		steve.general_name = "史蒂夫·UB"
+		steve.steve_learning_enabled = true
+		steve.hp = -1
+		var original = CardBase.create(CardData.CardSubType.PEACH)
+		var reward = CardBase.create(CardData.CardSubType.PEACH)
+		steve.determined_cards.append(original)
+		tim.determined_cards.append(reward)
+		game._rescue_choice_override = func(rescuer, dying, options):
+			return CardData.CardSubType.PEACH if rescuer == steve and dying == steve and options.has(CardData.CardSubType.PEACH) else -1
+		game._tim_breath_ask_override = func(_t, actor, skill, _valid):
+			return inserted and actor == steve and skill == "复习"
+		game._rps_override = func(p):
+			return GameManager.RPS_ROCK if p == tim else GameManager.RPS_SCISSORS
+		game._tim_breath_win_override = func(_t, _a, _opts, _v):
+			return {"mode": "card", "sub": CardData.CardSubType.PEACH}
+		var offers: Array[CardBase] = []
+		game._steve_review_override = func(p, card, allowed):
+			if p != steve or not allowed.call(): return -1
+			check(steve.hp == 0 and steve.is_dying(), "UB-Q29 Review opens after Peach heals Steve to zero")
+			offers.append(card)
+			return 0
+		var actors: Array[Player] = []
+		var cards: Array[CardBase] = []
+		var health: Array[int] = []
+		var from_hand: Array[bool] = []
+		game.card_action_completed.connect(func(action: CardActionEvent):
+			if action.sub_type == CardData.CardSubType.PEACH:
+				actors.append(action.actor_body)
+				cards.append(action.card)
+				health.append(steve.hp)
+				from_hand.append(action.from_hand))
+		await game._resolve_dying(steve, game.players[0], "UB-Q29")
+		check(offers == [original] and steve.is_alive() and steve.hp == (2 if inserted else 1),
+			"UB-Q29 confirmed Review heals even when Breath's Peach has already rescued Steve")
+		check(actors == ([steve, tim, steve] if inserted else [steve, steve])
+			and cards == ([original, reward, reward] if inserted else [original, original])
+			and health == ([0, 1, 2] if inserted else [0, 1])
+			and from_hand == ([true, true, false] if inserted else [true, false]),
+			"UB-Q29 records the original and Breath Peach before the non-hand Review use")
+		check(steve.steve_review_round == game.turn_manager.rounds.round_id
+			and game.deck.discard_top() == (reward if inserted else original)
+			and not game._steve_review_in_progress,
+			"UB-Q29 spends the round once and returns the actual reviewed Peach to discard")
 		await dispose_game(game)
 
 func check_remote_breath_reward_owner():

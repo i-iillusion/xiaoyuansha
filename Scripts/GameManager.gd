@@ -4287,6 +4287,9 @@ func _resolve_single_play_strike(p: Player, target: Player, card: CardBase, from
 var _steve_review_play_target_override: Callable
 var _steve_review_in_progress := false
 
+func _steve_review_is_outside_turn(p: Player) -> bool:
+	return not turn_manager.current_unit_id.is_empty() or turn_manager.current_player_idx != p.seat_index
+
 # UB-Q27: even before taking the card, a confirmed Review owns its resolution.
 func _run_confirmed_steve_review(continuation: Callable) -> Variant:
 	if _steve_review_in_progress: return BasicResponseOutcome.DECLINED
@@ -4318,7 +4321,7 @@ func _maybe_steve_review_targeted_play(p: Player, prior: CardActionEvent) -> voi
 			and revision == turn_manager.get_context_revision() and ledger == turn_manager.rounds \
 			and round_id == ledger.round_id and p.general_reset_revision == reset \
 			and p.has_steve_learning() and _skill_active_for_turn(p, "复习") \
-			and turn_manager.get_turn_actor_key() != p.seat_index and _can_use_play_skill(p)
+			and _steve_review_is_outside_turn(p) and _can_use_play_skill(p)
 	var available = func(): return current.call() and p.steve_review_round != round_id
 	var valid = func():
 		return available.call() and deck.discard_top() == card
@@ -4384,6 +4387,48 @@ func _resolve_steve_play_review(p: Player, target: Player, card: CardBase, round
 		return
 	var effective = await _maybe_prep_fixed_effect(p, target, top.sub_type, allowed, replacements, false, roster)
 	await _resolve_prep_effect(p, [target], effective, actions, replacements, allowed, revision, "", roster)
+
+func _maybe_steve_review_attack_aoe(p: Player, prior: CardActionEvent) -> void:
+	if _steve_review_in_progress or not prior.settlement_completed: return
+	var ledger = turn_manager.rounds
+	if ledger == null or ledger.round_id <= 0: return
+	var round_id = ledger.round_id
+	var revision = turn_manager.get_context_revision()
+	var generation = _dying_lifecycle_generation
+	var reset = p.general_reset_revision
+	var card = prior.card
+	var current = func():
+		return not _game_over and generation == _dying_lifecycle_generation \
+			and revision == turn_manager.get_context_revision() and ledger == turn_manager.rounds \
+			and round_id == ledger.round_id and p.general_reset_revision == reset \
+			and p.has_steve_learning() and _skill_active_for_turn(p, "复习") \
+			and _steve_review_is_outside_turn(p) and _can_use_play_skill(p)
+	var valid = func():
+		return current.call() and p.steve_review_round != round_id and deck.discard_top() == card \
+			and _can_use_attack_aoe(p) and not _prep_group_scope(p, card.sub_type).is_empty()
+	if not valid.call(): return
+	var previous_input = _input_seat
+	var answer := -1
+	if _steve_review_override.is_valid():
+		answer = await _steve_review_override.call(p, card, valid)
+	elif _is_human(p):
+		_set_input_player(p)
+		answer = await _show_choice_popup("【复习】是否使用弃牌堆顶的【%s】？" % card.card_name, ["复习并使用"], valid)
+	if not _game_over and generation == _dying_lifecycle_generation:
+		_input_seat = previous_input
+	if answer != 0 or not valid.call(): return
+	await _run_confirmed_steve_review(_resolve_steve_attack_aoe_review.bind(p, card, round_id, revision, valid))
+
+func _resolve_steve_attack_aoe_review(p: Player, card: CardBase, round_id: int, revision: int, valid: Callable) -> void:
+	if await _check_christine_ei(p, "复习") != 0 or not valid.call(): return
+	# UB-Q28: without an original single target, a replacement Duel ends Review.
+	if await _check_tim_breath(p, "复习") == CHOICE_INVALID or not valid.call(): return
+	if deck.take_discard_top(card) == null: return
+	p.steve_review_round = round_id
+	_history_event("skill", "%s 发动【复习】" % p.player_name, p)
+	deck.discard(card)
+	var action = _record_card_action(p, card, CardActionEvent.Kind.USE, false, false, _prep_group_scope(p, card.sub_type))
+	await _replace_paid_global(p, card.sub_type, [action], revision)
 
 # 单个目标的杀结算（防具 → 雌雄 → 响应 → 伤害）：单目标杀与【方天画戟】多目标杀共用
 # 杀次数/手牌/酒 buff 已在调用方消耗
@@ -5307,6 +5352,10 @@ func _resolve_paid_aoe(p: Player, required_sub: CardData.CardSubType, card_name:
 
 	_complete_card_actions(actions)
 	_sync_all_ui()
+	if p.has_steve_learning() and not (typeof(quota_actor) == TYPE_STRING_NAME and quota_actor == TurnManager.INDEPENDENT_CARD_USE) \
+			and not actions.is_empty() and actions[0].actor_body == p and actions[0].from_hand \
+			and actions[0].sub_type in [CardData.CardSubType.BARBARIAN_INVASION, CardData.CardSubType.VOLLEY_OF_ARROWS]:
+		await _maybe_steve_review_attack_aoe(p, actions[0])
 
 # 杀/决斗/AOE共用物理响应，不消耗主动杀次数和酒，也不创建新出牌阶段。
 enum BasicResponseOutcome { DECLINED, PAID, INVALIDATED }
@@ -5346,7 +5395,7 @@ func _try_steve_basic_review(p: Player, expected: CardData.CardSubType, prior: C
 			and p.is_alive() and not _is_kneeling(p) and p.general_reset_revision == reset
 	var allowed = func():
 		return current.call() and p.has_steve_learning() and _skill_active_for_turn(p, "复习") \
-			and turn_manager.get_turn_actor_key() != p.seat_index and round_id > 0 and p.steve_review_round != round_id \
+			and _steve_review_is_outside_turn(p) and round_id > 0 and p.steve_review_round != round_id \
 			and prior.settlement_completed and prior.turn_id == turn_manager.turn_id \
 			and prior.kind == CardActionEvent.Kind.RESPONSE and deck.discard_top() == card \
 			and HandPayment.find_response_index(response_material, expected) == 0
@@ -18572,7 +18621,70 @@ func _use_rescue_card(rescuer: Player, dying: Player, sub: int) -> bool:
 	_update_debug("%s 对 %s 使用【%s】，回复 %d 点体力（%d/%d）" % [rescuer.player_name, dying.player_name, CardData.get_type_name(sub), healed, dying.hp, dying.max_hp])
 	_complete_card_actions([action])
 	_sync_all_ui()
+	if self_rescue_peach and rescuer.has_steve_learning():
+		await _maybe_steve_review_rescue_peach(rescuer, action)
 	return true
+
+func _maybe_steve_review_rescue_peach(p: Player, prior: CardActionEvent) -> void:
+	if _steve_review_in_progress or not prior.settlement_completed or not p.is_dying(): return
+	var ledger = turn_manager.rounds
+	var context: DyingContext = _dying_contexts.get(p)
+	if ledger == null or ledger.round_id <= 0 or context == null: return
+	var round_id = ledger.round_id
+	var revision = turn_manager.get_context_revision()
+	var generation = _dying_lifecycle_generation
+	var reset = p.general_reset_revision
+	var card = prior.card
+	var current = func():
+		return not _game_over and generation == _dying_lifecycle_generation \
+			and turn_manager.same_effect_context(revision) and ledger == turn_manager.rounds \
+			and round_id == ledger.round_id and p.general_reset_revision == reset \
+			and _has_character_body(p) and p.has_steve_learning() and not p.philipp_sealed and not _is_kneeling(p) \
+			and _skill_active_for_turn(p, "复习") and _steve_review_is_outside_turn(p) \
+			and p.steve_review_round != round_id and _dying_contexts.get(p) == context
+	var valid = func():
+		return current.call() and p.is_dying() and context.stage == DyingContext.Stage.RESCUE \
+			and _egg_rescue_turns.get(p) == p and deck.discard_top() == card
+	if not valid.call(): return
+	var previous_input = _input_seat
+	var answer := -1
+	if _steve_review_override.is_valid():
+		answer = await _steve_review_override.call(p, card, valid)
+	elif _is_human(p):
+		_set_input_player(p)
+		answer = await _show_choice_popup("【复习】是否使用弃牌堆顶的【桃】？", ["复习并使用"], valid)
+	if not _game_over and generation == _dying_lifecycle_generation:
+		_input_seat = previous_input
+	if answer != 0 or not valid.call(): return
+	await _run_confirmed_steve_review(_resolve_steve_rescue_peach_review.bind(p, card, round_id, current, valid))
+
+func _resolve_steve_rescue_peach_review(p: Player, original: CardBase, round_id: int,
+		current: Callable, valid: Callable) -> void:
+	if await _check_christine_ei(p, "复习") != 0 or not valid.call(): return
+	var breath_discards: Array[CardBase] = []
+	if await _check_tim_breath(p, "复习", [], Callable(), breath_discards) == CHOICE_INVALID or not current.call():
+		return
+	var top = deck.discard_top()
+	# UB-Q29: the Peach played by Breath may already have rescued Steve.
+	if top == original:
+		if not valid.call(): return
+	elif top == null or top.sub_type != CardData.CardSubType.PEACH or not breath_discards.has(top):
+		return
+	if deck.take_discard_top(top) == null: return
+	p.steve_review_round = round_id
+	_history_event("skill", "%s 发动【复习】" % p.player_name, p, [p])
+	deck.discard(top)
+	var generation = _dying_lifecycle_generation
+	var revision = turn_manager.get_context_revision()
+	var action = _record_card_action(p, top, CardActionEvent.Kind.USE, false, false, [p])
+	if await _before_heinrich_card_effect(action, action.sub_type, p.is_dying()) == CHOICE_INVALID or _game_over \
+			or generation != _dying_lifecycle_generation or not turn_manager.same_effect_context(revision) \
+			or not _has_character_body(p) or p.is_dead():
+		_abandon_card_actions([action])
+		return
+	_heal_with_staff(p)
+	_complete_card_actions([action])
+	_sync_all_ui()
 
 # 兼容既有自救按钮/用例；不再有另一套支付逻辑。
 func _use_dying_card(dying: Player, sub: CardData.CardSubType) -> bool:
