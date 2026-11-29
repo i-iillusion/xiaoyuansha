@@ -98,6 +98,7 @@ func run():
 	await check_tony_match_dependency(fixture)
 	await check_philipp_han_skill_loss(fixture)
 	await check_native_sao_skill_loss(fixture)
+	await check_steve_sao_skill_loss(fixture)
 	await check_phase_dive_skill_loss(fixture)
 	await check_sally_smoke_skill_loss(fixture)
 	await check_sally_surgery_skill_loss(fixture)
@@ -929,6 +930,44 @@ func check_philipp_han_skill_loss(fixture):
 	game._collect_philipp_han(philipp)
 	check(philipp.philipp_han_pending_marks == 0 and philipp.philipp_han_marks == 3,
 		"BN-Q5 a newly registered marker can be collected after Han returns")
+	await fixture.dispose(self, game)
+
+func check_steve_sao_skill_loss(fixture):
+	var game: GameManager = fixture.fixture(self)
+	var benny: Player = game.players[0]
+	var steve: Player = game.players[1]
+	benny.general_name = "本尼·康绸尔"
+	benny.benny_slander_enabled = true
+	steve.general_name = "史蒂夫·UB"
+	steve.steve_learning_enabled = true
+	steve.steve_learned_skill = "苕"
+	var weapon = CardBase.create(CardData.CardSubType.HIDDEN_EQUIPMENT)
+	weapon.hidden_category = "weapon"
+	steve.equip_hidden_card_to_slot("weapon", weapon)
+	benny.note_benny_damage_to(steve)
+	var bridge = LanGameBridge.new()
+	root.add_child(bridge)
+	bridge.game = game
+	var controls = load("res://Test/i05_sally_smoking_action_cases.gd").new()
+	var outcomes: Array = []
+	check(game._has_sao_skill(steve), "UB-Q36 a borrowed Sao is available before Slander")
+	start_slander_damage(game, benny, steve, outcomes)
+	check(bridge.submit(0, controls.token(bridge, 0, "发动"))
+		and bridge.submit(1, controls.token(bridge, 1, "暂失【学习】"))
+		and not game._has_sao_skill(steve) and outcomes.is_empty(),
+		"UB-Q36 losing Study suspends Sao and waits for the mandatory declaration")
+	var picked = CardData.CardSubType.CALAMITY_SWORD
+	var token = controls.token(bridge, 1, CardData.get_type_name(picked))
+	check(not token.is_empty() and not bridge.submit(0, token) and bridge.submit(1, token)
+		and steve.equipment_cards.get("weapon") == weapon and weapon.sub_type == picked
+		and not steve.has_hidden_equip() and outcomes.size() == 1,
+		"UB-Q36 the owner's declaration preserves the physical weapon before the effect resumes")
+	game.turn_manager.turn_id += 1
+	game._expire_benny_skill_losses(benny)
+	check(game._has_sao_skill(steve) and steve.equipment.get("weapon") == picked,
+		"UB-Q36 expiry restores Sao capability and keeps the declared weapon")
+	bridge.game = null
+	bridge.queue_free()
 	await fixture.dispose(self, game)
 
 func check_native_sao_skill_loss(fixture):
