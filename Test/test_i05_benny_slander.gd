@@ -264,6 +264,10 @@ func check_follower_dodge_order(fixture):
 		var attacker: Player = game.players[2]
 		benny.general_name = "本尼·康绸尔"
 		benny.benny_follower_enabled = true
+		var steve: Player = game.players[4]
+		steve.general_name = "史蒂夫·UB"
+		steve.steve_learning_enabled = true
+		steve.steve_learned_skill = "女人"
 		game._benny_followers[target] = benny
 		target.hand.assign([null])
 		attacker.hand.assign([null])
@@ -288,6 +292,7 @@ func check_follower_dodge_order(fixture):
 		check(outcomes.size() == 1 and target.hp == (4 if remove_payment else 5) and target.hand_size() == 0
 			and game.deck._discard.any(func(card): return card.sub_type == CardData.CardSubType.DODGE) != remove_payment,
 			"BN-Q8 the original Dodge uses a real card or fails when interruption removes payment")
+		check(steve.has_steve_borrowed_skill("信徒"), "I05o-2l a committed network Dodge order teaches Steve")
 		bridge.game = null
 		bridge.queue_free()
 		await fixture.dispose(self, game)
@@ -300,6 +305,10 @@ func check_follower_strike_order(fixture):
 	var active: Player = game.players[3]
 	benny.general_name = "本尼·康绸尔"
 	benny.benny_follower_enabled = true
+	var steve: Player = target
+	steve.general_name = "史蒂夫·UB"
+	steve.steve_learning_enabled = true
+	steve.steve_learned_skill = "女人"
 	follower.hand.assign([null, null])
 	game._benny_followers[follower] = benny
 	game._restore_play_skill_buttons()
@@ -310,7 +319,7 @@ func check_follower_strike_order(fixture):
 	var breath_windows: Array = []
 	game._tim_breath_ask_override = func(_tim, actor, skill_id, _valid):
 		if actor == benny and skill_id == "信徒":
-			breath_windows.append([game._benny_followers.has(follower), follower.hand_size(), target.hp])
+			breath_windows.append([game._benny_followers.has(follower), follower.hand_size(), target.hp, steve.steve_learned_skill])
 		return false
 	var bridge = LanGameBridge.new()
 	root.add_child(bridge)
@@ -323,7 +332,7 @@ func check_follower_strike_order(fixture):
 	var selected = controls.token(bridge, 0, "令%s对%s使用【杀】" % [follower.player_name, target.player_name])
 	check(bridge.submit(0, selected) and target.hp == 4 and follower.hand_size() == 1
 		and not game._benny_followers.has(follower), "BN-Q2 confirmation uses the follower's physical hand and marker")
-	check(breath_windows == [[false, 2, 5]], "I05n-Q1 Breath sees the spent follower mark before the ordered Strike")
+	check(breath_windows == [[false, 2, 5, "信徒"]], "I05n-Q1 Breath sees the spent follower mark before the ordered Strike")
 	check(game.turn_manager._get_turn_count("strike", follower.seat_index) == 1
 		and game.turn_manager._get_turn_count("strike", active.seat_index) == 1
 		and game.turn_manager._get_turn_count("strike", benny.seat_index) == 0,
@@ -1129,6 +1138,10 @@ func check_solo_benny_dodge_order(fixture):
 	check(bridge.submit(0, controls.token(bridge, 0, "对%s施加【信徒】" % follower.player_name))
 		and game._benny_followers.get(follower) == benny and benny.hand_size() == 1,
 		"I05m-5b solo detail action uses the regular Follower payment")
+	var steve: Player = game.players[2]
+	steve.general_name = "史蒂夫·UB"
+	steve.steve_learning_enabled = true
+	steve.steve_learned_skill = "女人"
 	follower.hand.assign([null])
 	game._dodge_override = Callable()
 	game._ai_response_override = func(_view, _kind, _options): return -1
@@ -1138,7 +1151,7 @@ func check_solo_benny_dodge_order(fixture):
 	var breath_windows: Array = []
 	game._tim_breath_ask_override = func(_tim, actor, skill_id, _valid):
 		if actor == benny and skill_id == "信徒":
-			breath_windows.append([game._benny_followers.has(follower), follower.hand_size()])
+			breath_windows.append([game._benny_followers.has(follower), follower.hand_size(), steve.steve_learned_skill])
 		return false
 	var finished: Array = []
 	run_benny_test_card(game, follower, CardData.CardSubType.STRIKE, finished)
@@ -1147,7 +1160,7 @@ func check_solo_benny_dodge_order(fixture):
 	check(finished == [true] and follower.hp == original_hp and follower.hand_size() == 0
 		and not game._benny_followers.has(follower) and game._choice_prompt_stack.is_empty(),
 		"I05m-5b the follower pays its own Dodge and the original Strike resumes")
-	check(breath_windows == [[false, 1]], "I05n-Q1 solo Benny's Dodge order offers Breath before the Dodge is paid")
+	check(breath_windows == [[false, 1, "信徒"]], "I05n-Q1 solo Benny's Dodge order offers Breath before the Dodge is paid")
 	bridge.game = null
 	bridge.queue_free()
 	await fixture.dispose(self, game)

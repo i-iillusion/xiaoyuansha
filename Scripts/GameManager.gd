@@ -12686,7 +12686,7 @@ func _offer_solo_benny_dodge_order(target: Player, allowed: Callable) -> int:
 	if intercepted == CHOICE_INVALID or not allowed.call(): return CHOICE_INVALID
 	if intercepted != 0 or not current.call(): return 0
 	_consume_benny_dodge_order(source, target)
-	if await _check_tim_breath(source, "信徒", [target]) == CHOICE_INVALID or not allowed.call():
+	if await _run_benny_order_reactions(source, target, allowed) == CHOICE_INVALID or not allowed.call():
 		return CHOICE_INVALID
 	return 1
 
@@ -12705,7 +12705,11 @@ func _perform_benny_dodge_order(source: Player) -> void:
 		_resume_choice_after_jack_gang(pending)
 		return
 	_consume_benny_dodge_order(source, target)
-	var breath = await _check_tim_breath(source, "信徒", [target])
+	var continuation = func():
+		return not _game_over and generation == _dying_lifecycle_generation \
+			and turn_manager.same_effect_context(revision) and _has_character_body(source) \
+			and source.is_alive() and source.general_reset_revision == reset and not pending.answer.settled
+	var breath = await _run_benny_order_reactions(source, target, continuation)
 	_resume_choice_after_jack_gang(pending)
 	if breath == CHOICE_INVALID or pending.answer.settled: return
 	# The resumed response owns payment and completion. If the required card
@@ -12793,7 +12797,7 @@ func _perform_benny_strike_order(source: Player, solo_ai_turn: bool = false) -> 
 			_benny_followers.erase(chosen.body)
 			issued = true
 			_public_result("%s：%s" % [source.player_name, labels[pick]])
-			var breath = await _check_tim_breath(source, "信徒", [chosen.body])
+			var breath = await _run_benny_order_reactions(source, chosen.body, same_play)
 			if breath != CHOICE_INVALID and same_play.call() and not chosen.body.philipp_sealed and _paid_skill_target_allowed(source, chosen.body):
 				if chosen.get("skill", "") == "间谍":
 					await _resolve_benny_spy(chosen.body, same_play)
@@ -12812,6 +12816,11 @@ func _perform_benny_strike_order(source: Player, solo_ai_turn: bool = false) -> 
 		_start_play_countdown(remaining)
 	_sync_all_ui()
 	return issued
+
+func _run_benny_order_reactions(source: Player, target: Player, allowed: Callable) -> int:
+	if await _learn_steve_skill(source, "信徒") == CHOICE_INVALID or not allowed.call():
+		return CHOICE_INVALID
+	return await _check_tim_breath(source, "信徒", [target])
 
 func _benny_spy_order_available(body: Player) -> bool:
 	return _spy_eligible(body) and _phase_actor(turn_manager.current_player_idx) == body
