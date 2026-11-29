@@ -4329,16 +4329,23 @@ func _maybe_steve_review_play_strike(p: Player, prior: CardActionEvent) -> void:
 	var top = deck.discard_top()
 	if top == card:
 		if not valid.call() or not _get_strike_targets(p).has(target): return
-	elif top == null or not reviewable.has(top) or top.sub_type != CardData.CardSubType.DUEL \
-			or not _prep_single_duel_legal(p, target):
-		return
+	else:
+		if top == null or not reviewable.has(top): return
+		match top.sub_type:
+			CardData.CardSubType.DUEL:
+				if not _prep_single_duel_legal(p, target): return
+			CardData.CardSubType.PEACH_GARDEN:
+				if not turn_manager.can_use("peach_garden") or not _has_character_body(target) \
+						or not target.is_alive() or _is_kneeling(target) \
+						or not _can_target_body(p, target) or not _mountain_effect_reaches(_retained_effect_anchor(p), target): return
+			_: return
 	if deck.take_discard_top(top) == null: return
 	p.steve_review_round = round_id
 	_history_event("skill", "%s 发动【复习】" % p.player_name, p, [target])
 	if top == card:
 		await _resolve_single_play_strike(p, target, card, false, revision, generation)
 		return
-	# UB-Q24: the new Duel uses the already selected legal target.
+	# UB-Q24/Q25: the new card uses the already selected legal target.
 	deck.discard(top)
 	var action = _record_card_action(p, top, CardActionEvent.Kind.USE, false, false, [target])
 	var actions: Array[CardActionEvent] = [action]
@@ -4346,6 +4353,10 @@ func _maybe_steve_review_play_strike(p: Player, prior: CardActionEvent) -> void:
 	var roster: Array[Player] = []
 	var allowed = func():
 		return current.call() and _has_character_body(target) and target.is_alive() and not _is_kneeling(target)
+	if top.sub_type == CardData.CardSubType.PEACH_GARDEN:
+		roster.append(target)
+		await _resolve_prep_effect(p, [target], top.sub_type, actions, replacements, allowed, revision, "", roster)
+		return
 	var effective = await _maybe_prep_fixed_effect(p, target, top.sub_type, allowed, replacements, false, roster)
 	await _resolve_prep_effect(p, [target], effective, actions, replacements, allowed, revision, "", roster)
 
@@ -13645,6 +13656,8 @@ func _resolve_tim_breath_win(tim: Player, actor: Player, reviewable_breath_disca
 			await _resolve_paid_aoe(tim, CardData.CardSubType.DODGE, "万箭齐发", "闪", t_actions, revision, [actor], TurnManager.INDEPENDENT_CARD_USE, true)
 		CardData.CardSubType.PEACH_GARDEN:
 			await _resolve_paid_peach_garden(tim, t_actions, revision, [actor], TurnManager.INDEPENDENT_CARD_USE, true)
+			if t_action.settlement_completed and deck.discard_top() == used_card:
+				reviewable_breath_discards.append(used_card)
 		CardData.CardSubType.HARVEST:
 			await _resolve_paid_harvest(tim, t_actions, revision, [actor], TurnManager.INDEPENDENT_CARD_USE, true)
 		CardData.CardSubType.DISARM:

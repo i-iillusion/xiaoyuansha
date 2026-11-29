@@ -688,7 +688,9 @@ func check_steve_review_granted_play():
 		await dispose_game(game)
 
 func check_steve_review_granted_target_retained():
-	for exhausted in [false, true]:
+	for scenario in ["duel", "exhausted", "garden"]:
+		var exhausted = scenario == "exhausted"
+		var garden = scenario == "garden"
 		var game: GameManager = tim_fixture(self)
 		var donor: Player = game.players[0]
 		var tim: Player = game.players[1]
@@ -707,9 +709,11 @@ func check_steve_review_granted_target_retained():
 		game._tim_breath_ask_override = func(_t, actor, skill, _valid): return actor == steve and skill == "复习"
 		game._rps_override = func(p):
 			return GameManager.RPS_ROCK if p == tim else GameManager.RPS_SCISSORS
-		game._tim_breath_win_override = func(_t, _a, _opts, _v): return {"mode":"card", "sub":CardData.CardSubType.DUEL}
+		game._tim_breath_win_override = func(_t, _a, _opts, _v): return {"mode":"card", "sub":CardData.CardSubType.PEACH_GARDEN if garden else CardData.CardSubType.DUEL}
 		var first = CardBase.create(CardData.CardSubType.STRIKE)
-		var duel = CardBase.create(CardData.CardSubType.DUEL)
+		var duel = CardBase.create(CardData.CardSubType.PEACH_GARDEN if garden else CardData.CardSubType.DUEL)
+		if garden:
+			for body in [donor, alternative, steve]: body.hp -= 2
 		tim.determined_cards.append(duel)
 		steve.determined_cards.append(first)
 		var picks: Array[CardBase] = []
@@ -729,12 +733,12 @@ func check_steve_review_granted_target_retained():
 			check(game.get_trick_targets(steve, CardData.CardSubType.DUEL).has(alternative),
 				"UB-Q24 a second legal Duel target exists in the normal granted phase")
 			await game.execute_card_on_target(original_target, first.sub_type)
-			check(picks == [first] and steve.hp == steve_hp - 1 and alternative.hp == alternate_hp
-				and donor.hp == donor_hp - (0 if exhausted else 1),
-				"UB-Q24 Review keeps the selected legal target after Breath's Duel")
+			check(picks == [first] and steve.hp == steve_hp + (1 if garden else -1) and alternative.hp == alternate_hp
+				and donor.hp == donor_hp + (1 if garden else (0 if exhausted else -1)),
+				"UB-Q24/Q25 only the originally selected target receives the reviewed card effect")
 			check(receipts.size() == (1 if exhausted else 2) and receipts[0].actor_body == tim
 				and (exhausted or (receipts[1].actor_body == steve and not receipts[1].from_hand))
-				and game.deck._discard.count(duel) == 1 and game.turn_manager._get_turn_count("duel") == (2 if exhausted else 1)
+				and game.deck._discard.count(duel) == 1 and game.turn_manager._get_turn_count("peach_garden" if garden else "duel") == (2 if exhausted else 1)
 				and (steve.steve_review_round == -1 if exhausted else steve.steve_review_round == game.turn_manager.rounds.round_id),
 				"UB-Q24 Review uses the exact top Duel with Steve's normal quota or preserves the round if blocked")
 			game.end_play_phase()
