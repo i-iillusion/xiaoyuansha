@@ -12410,6 +12410,9 @@ func _try_benny_slander(record: DamageRecord) -> int:
 	var intercepted = await _check_christine_ei(source, "恶意中伤他人")
 	if intercepted == CHOICE_INVALID or not valid.call(): return CHOICE_INVALID
 	if intercepted == 1: return 0
+	# UB-Q38: the confirmed activation is learned before the target selects the penalty.
+	if await _learn_steve_skill(source, "恶意中伤他人") == CHOICE_INVALID or not valid.call():
+		return CHOICE_INVALID
 	var skills = _benny_supported_skill_losses(target)
 	var selected := 0
 	if _is_human(target) and not target.philipp_sealed:

@@ -68,6 +68,7 @@ func run():
 	await check_skill_loss(fixture)
 	await check_max_hp_choice(fixture)
 	await check_steve_slander_choices(fixture)
+	await check_steve_follower_study_loss(fixture)
 	await check_follower_placement(fixture)
 	await check_follower_dodge_order(fixture)
 	await check_follower_strike_order(fixture)
@@ -228,17 +229,19 @@ func check_steve_slander_choices(fixture):
 			and game._benny_supported_skill_losses(steve) == ["学习", "复习"]
 			and controls.token(bridge, 1, "暂失【信徒】").is_empty(),
 			"UB-Q34 Steve can select only Study or Review for temporary loss")
+		check(steve.has_steve_borrowed_skill("恶意中伤他人") and outcomes.is_empty(),
+			"UB-Q38 Steve learns Slander before the forced penalty choice")
 		check(bridge.submit(1, controls.token(bridge, 1, "暂失【%s】" % skill))
 			and outcomes.size() == 1 and game._benny_has_skill_loss(steve, skill)
-			and steve.steve_learned_skill == "信徒",
-			"UB-Q34 the real Slander selection records only the chosen loss")
-		check(game._benny_strike_orders(steve).is_empty() == (skill == "学习")
-			and game._benny_followers.get(follower) == steve,
-			"UB-Q35 only the loss of Study suspends commands and leaves the follower marked")
+			and steve.steve_learned_skill == "恶意中伤他人"
+			and steve.has_steve_borrowed_skill("恶意中伤他人") == (skill == "复习"),
+			"UB-Q38 loss of Study suspends the learned Slander without clearing its record")
+		check(game._benny_strike_orders(steve).is_empty() and game._benny_followers.get(follower) == steve,
+			"UB-Q35 learning Slander changes the command qualification and retains the mark")
 		await game._learn_steve_skill(benny, "科学演讲")
 		check(game._benny_strike_orders(steve).is_empty(),
 			"UB-Q35 no command when current learning is Speech or Study is suspended")
-		check(steve.steve_learned_skill == ("信徒" if skill == "学习" else "科学演讲"),
+		check(steve.steve_learned_skill == ("恶意中伤他人" if skill == "学习" else "科学演讲"),
 			"UB-Q34 losing Study pauses new learning; losing Review leaves learning active")
 		var dodge = CardBase.create(CardData.CardSubType.DODGE)
 		steve.determined_cards.append(dodge)
@@ -248,6 +251,9 @@ func check_steve_slander_choices(fixture):
 			"UB-Q34 only the Review loss blocks the second Dodge from discard")
 		game.turn_manager.turn_id += 1
 		game._expire_benny_skill_losses(benny)
+		if skill == "学习":
+			check(steve.has_steve_borrowed_skill("恶意中伤他人"),
+				"UB-Q38 the learned Slander automatically becomes available after expiry")
 		await game._learn_steve_skill(benny, "信徒")
 		check(not game._benny_has_skill_loss(steve, skill) and steve.steve_learned_skill == "信徒",
 			"UB-Q34 Benny's next normal turn clears the selected loss")
@@ -255,6 +261,27 @@ func check_steve_slander_choices(fixture):
 			"UB-Q35 active Study holding Follower can command the retained marker again")
 		bridge.game = null
 		bridge.queue_free()
+		await fixture.dispose(self, game)
+
+func check_steve_follower_study_loss(fixture):
+	for skill in ["学习", "复习"]:
+		var game: GameManager = fixture.fixture(self)
+		var current_actor: Player = game.players[0]
+		var steve: Player = game.players[1]
+		var follower: Player = game.players[2]
+		steve.general_name = "史蒂夫·UB"
+		steve.steve_learning_enabled = true
+		steve.steve_learned_skill = "信徒"
+		follower.hand.assign([null])
+		game._benny_followers[follower] = steve
+		check(game._apply_benny_skill_loss(steve, skill)
+			and game._benny_strike_orders(steve).is_empty() == (skill == "学习")
+			and game._benny_followers.get(follower) == steve,
+			"UB-Q35 only Study loss pauses commands for a recorded Follower skill")
+		game.turn_manager.turn_id += 1
+		game._expire_benny_skill_losses(current_actor)
+		check(not game._benny_strike_orders(steve).is_empty() and game._benny_followers.get(follower) == steve,
+			"UB-Q35 expiry restores command access to the retained marker")
 		await fixture.dispose(self, game)
 
 func check_follower_placement(fixture):
@@ -953,19 +980,23 @@ func check_steve_sao_skill_loss(fixture):
 	check(game._has_sao_skill(steve), "UB-Q36 a borrowed Sao is available before Slander")
 	start_slander_damage(game, benny, steve, outcomes)
 	check(bridge.submit(0, controls.token(bridge, 0, "发动"))
-		and bridge.submit(1, controls.token(bridge, 1, "暂失【学习】"))
-		and not game._has_sao_skill(steve) and outcomes.is_empty(),
-		"UB-Q36 losing Study suspends Sao and waits for the mandatory declaration")
+		and controls.token(bridge, 1, "暂失【学习】").is_empty() and outcomes.is_empty(),
+		"UB-Q38 replacing Sao waits for declaration before the penalty choices")
 	var picked = CardData.CardSubType.CALAMITY_SWORD
 	var token = controls.token(bridge, 1, CardData.get_type_name(picked))
 	check(not token.is_empty() and not bridge.submit(0, token) and bridge.submit(1, token)
 		and steve.equipment_cards.get("weapon") == weapon and weapon.sub_type == picked
-		and not steve.has_hidden_equip() and outcomes.size() == 1,
+		and not steve.has_hidden_equip() and outcomes.is_empty(),
 		"UB-Q36 the owner's declaration preserves the physical weapon before the effect resumes")
+	check(bridge.submit(1, controls.token(bridge, 1, "暂失【学习】"))
+		and not game._has_sao_skill(steve) and outcomes.size() == 1
+		and steve.steve_learned_skill == "恶意中伤他人",
+		"UB-Q38 the new learned skill is suspended only after the physical declaration")
 	game.turn_manager.turn_id += 1
 	game._expire_benny_skill_losses(benny)
+	await game._learn_steve_skill(game.players[2], "苕")
 	check(game._has_sao_skill(steve) and steve.equipment.get("weapon") == picked,
-		"UB-Q36 expiry restores Sao capability and keeps the declared weapon")
+		"UB-Q36 restoration and learning Sao again keep the declared weapon")
 	bridge.game = null
 	bridge.queue_free()
 	await fixture.dispose(self, game)
