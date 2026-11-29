@@ -67,6 +67,7 @@ func run():
 	await fixture.dispose(self, game)
 	await check_skill_loss(fixture)
 	await check_max_hp_choice(fixture)
+	await check_steve_slander_choices(fixture)
 	await check_follower_placement(fixture)
 	await check_follower_dodge_order(fixture)
 	await check_follower_strike_order(fixture)
@@ -195,6 +196,53 @@ func check_max_hp_choice(fixture):
 	bridge.game = null
 	bridge.queue_free()
 	await fixture.dispose(self, game)
+
+func check_steve_slander_choices(fixture):
+	for skill in ["学习", "复习"]:
+		var game: GameManager = fixture.fixture(self)
+		var benny: Player = game.players[0]
+		var steve: Player = game.players[1]
+		benny.general_name = "本尼·康绸尔"
+		benny.benny_slander_enabled = true
+		steve.general_name = "史蒂夫·UB"
+		steve.steve_learning_enabled = true
+		steve.steve_learned_skill = "信徒"
+		steve.awoken = true
+		steve.awake_choice = 1
+		steve.max_hp = 4
+		steve.hp = 4
+		await game._deal_damage_result(benny, steve, 1, PHYSICAL)
+		var bridge = LanGameBridge.new()
+		root.add_child(bridge)
+		bridge.game = game
+		var controls = load("res://Test/i05_sally_smoking_action_cases.gd").new()
+		var outcomes: Array = []
+		start_slander_damage(game, benny, steve, outcomes)
+		check(bridge.submit(0, controls.token(bridge, 0, "发动"))
+			and game._benny_supported_skill_losses(steve) == ["学习", "复习"]
+			and controls.token(bridge, 1, "暂失【信徒】").is_empty(),
+			"UB-Q34 Steve can select only Study or Review for temporary loss")
+		check(bridge.submit(1, controls.token(bridge, 1, "暂失【%s】" % skill))
+			and outcomes.size() == 1 and game._benny_has_skill_loss(steve, skill)
+			and steve.steve_learned_skill == "信徒",
+			"UB-Q34 the real Slander selection records only the chosen loss")
+		await game._learn_steve_skill(benny, "科学演讲")
+		check(steve.steve_learned_skill == ("信徒" if skill == "学习" else "科学演讲"),
+			"UB-Q34 losing Study pauses new learning; losing Review leaves learning active")
+		var dodge = CardBase.create(CardData.CardSubType.DODGE)
+		steve.determined_cards.append(dodge)
+		game._steve_review_override = func(_actor, _card, allowed): return 0 if allowed.call() else -1
+		var mode = await game._ask_basic_card_responses(steve, CardData.CardSubType.DODGE, Callable(), 2, func(): return true)
+		check(mode == (GameManager.BasicResponseOutcome.PAID if skill == "学习" else GameManager.BasicResponseOutcome.DECLINED),
+			"UB-Q34 only the Review loss blocks the second Dodge from discard")
+		game.turn_manager.turn_id += 1
+		game._expire_benny_skill_losses(benny)
+		await game._learn_steve_skill(benny, "信徒")
+		check(not game._benny_has_skill_loss(steve, skill) and steve.steve_learned_skill == "信徒",
+			"UB-Q34 Benny's next normal turn clears the selected loss")
+		bridge.game = null
+		bridge.queue_free()
+		await fixture.dispose(self, game)
 
 func check_follower_placement(fixture):
 	var game = fixture.fixture(self)

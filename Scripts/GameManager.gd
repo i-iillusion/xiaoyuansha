@@ -24,6 +24,7 @@ var _active_character_judgments: Array[Dictionary] = []
 const BENNY_SKILL_LOSS_TARGETS = {
 	"稻草人": [],
 	"史蒂芬·彼特先斯": ["装逼", "拍胸脯"],
+	"史蒂夫·UB": ["学习", "复习"],
 	"大卫·法米尔": ["种田", "我要跟你摔角"],
 	"克莉丝汀·艾": ["有容", "èi"],
 	"里奥·普利威尔": ["预习"],
@@ -12444,7 +12445,7 @@ func _benny_supported_skill_losses(target: Player) -> Array[String]:
 	if target.philipp_sealed:
 		return candidates
 	candidates.assign(BENNY_SKILL_LOSS_TARGETS.get(target.general_name, []))
-	if target.general_name in ["史蒂芬·彼特先斯", "史蒂夫·UB"] and target.awoken and STEPHEN_AWAKENED_IMMUNITIES.has(target.awake_choice):
+	if target.general_name == "史蒂芬·彼特先斯" and target.awoken and STEPHEN_AWAKENED_IMMUNITIES.has(target.awake_choice):
 		candidates.append(STEPHEN_AWAKENED_IMMUNITIES[target.awake_choice])
 	return candidates.filter(func(skill_id): return not _benny_has_skill_loss(target, skill_id))
 
@@ -13398,7 +13399,8 @@ func _learn_steve_skill(actor: Player, skill_id: String) -> int:
 	if _game_over or not is_instance_valid(actor) or skill_id.is_empty(): return 0
 	var anchor = _retained_effect_anchor(actor)
 	for learner in players:
-		if learner == actor or not learner.has_steve_learning() or not _mountain_effect_reaches(anchor, learner):
+		if learner == actor or not learner.has_steve_learning() or _benny_has_skill_loss(learner, "学习") \
+				or not _mountain_effect_reaches(anchor, learner):
 			continue
 		var previous = learner.steve_learned_skill
 		if previous == skill_id: continue
@@ -13408,8 +13410,8 @@ func _learn_steve_skill(actor: Player, skill_id: String) -> int:
 			var reset = learner.general_reset_revision
 			var valid = func(): return not _game_over and generation == _dying_lifecycle_generation \
 				and turn_manager.same_effect_context(revision) and _has_character_body(learner) \
-				and learner.has_steve_learning() and learner.general_reset_revision == reset \
-				and learner.steve_learned_skill == previous
+				and learner.has_steve_learning() and not _benny_has_skill_loss(learner, "学习") \
+				and learner.general_reset_revision == reset and learner.steve_learned_skill == previous
 			var input = _input_seat
 			var declaration = await _declare_hidden_slots_after_sao_loss(learner, valid)
 			if not _game_over and generation == _dying_lifecycle_generation:

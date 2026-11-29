@@ -274,8 +274,8 @@ func check_steve_learned_awakening():
 		game.turn_manager.play_actor_idx = sally.seat_index
 		await game._perform_sally_woman(sally, game.players[1])
 		check(steve.steve_learned_skill == "女人" and game._awake_blocks(steve, 1)
-			and game._benny_supported_skill_losses(steve).has(GameManager.STEPHEN_AWAKENED_IMMUNITIES[1]),
-			"UB-Q6 replacing Awakening preserves the obtained immune derivative")
+			and game._benny_supported_skill_losses(steve) == ["学习", "复习"],
+			"UB-Q6 and UB-Q34 preserve the chosen immunity while limiting Slander options")
 		steve.restore_game_start_state()
 		check(steve.max_hp == 4 and not game._awake_blocks(steve, 1) and not steve.awoken,
 			"UB-Q6 Sage removes Steve's personal Awakening effects with the original snapshot")
