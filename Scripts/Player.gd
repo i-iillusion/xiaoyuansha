@@ -57,13 +57,15 @@ func has_benny_speech_skill() -> bool:
 		and ((benny_follower_enabled and has_general_skill("本尼·康绸尔")) or has_steve_borrowed_skill("科学演讲"))
 
 func has_benny_slander() -> bool:
-	return benny_slander_enabled and has_general_skill("本尼·康绸尔") and not is_dead() and not unit_disappeared
+	return not is_dead() and not unit_disappeared \
+		and ((benny_slander_enabled and has_general_skill("本尼·康绸尔")) or has_steve_borrowed_skill("恶意中伤他人"))
 
 func benny_damage_count(target: Player) -> int:
 	return int(_benny_damage_counts.get(target.get_instance_id(), 0))
 
 func note_benny_damage_to(target: Player) -> void:
-	if not has_benny_slander(): return
+	var records_for_study = steve_learning_enabled and general_name == "史蒂夫·UB" and not is_dead() and not unit_disappeared
+	if not has_benny_slander() and not records_for_study: return
 	var count = benny_damage_count(target)
 	if count >= 2: return
 	# Keep the opening snapshot intact for Sage restoration.

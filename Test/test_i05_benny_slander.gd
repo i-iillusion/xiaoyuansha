@@ -68,6 +68,7 @@ func run():
 	await check_skill_loss(fixture)
 	await check_max_hp_choice(fixture)
 	await check_steve_slander_choices(fixture)
+	await check_steve_borrowed_slander(fixture)
 	await check_steve_follower_study_loss(fixture)
 	await check_follower_placement(fixture)
 	await check_follower_dodge_order(fixture)
@@ -259,6 +260,46 @@ func check_steve_slander_choices(fixture):
 			"UB-Q34 Benny's next normal turn clears the selected loss")
 		check(not game._benny_strike_orders(steve).is_empty() and game._benny_followers.get(follower) == steve,
 			"UB-Q35 active Study holding Follower can command the retained marker again")
+		bridge.game = null
+		bridge.queue_free()
+		await fixture.dispose(self, game)
+
+func check_steve_borrowed_slander(fixture):
+	for relearn in [false, true]:
+		var game: GameManager = fixture.fixture(self, 1)
+		var observer: Player = game.players[0]
+		var steve: Player = game.players[1]
+		var target: Player = game.players[2]
+		steve.general_name = "史蒂夫·UB"
+		steve.steve_learning_enabled = true
+		steve.steve_learned_skill = "恶意中伤他人" if relearn else "信徒"
+		target.max_hp = 8
+		target.hp = 8
+		await game._deal_damage_result(steve, target, 2, PHYSICAL)
+		check(steve.benny_damage_count(target) == 1,
+			"UB-Q39 one two-point damage event counts once even before learning Slander")
+		if relearn: await game._learn_steve_skill(observer, "信徒")
+		check(not steve.has_benny_slander() and steve.benny_damage_count(target) == 1,
+			"UB-Q39 switching away preserves the recorded hit")
+		var bridge = LanGameBridge.new()
+		root.add_child(bridge)
+		bridge.game = game
+		var controls = load("res://Test/i05_sally_smoking_action_cases.gd").new()
+		await game._learn_steve_skill(observer, "恶意中伤他人")
+		check(steve.has_benny_slander() and controls.token(bridge, steve.seat_index, "发动").is_empty(),
+			"UB-Q39 learning alone cannot open a Slander window")
+		var outcomes: Array = []
+		start_slander_damage(game, steve, target, outcomes)
+		var token = controls.token(bridge, steve.seat_index, "发动")
+		check(steve.benny_damage_count(target) == 2 and not token.is_empty()
+			and not bridge.submit(observer.seat_index, token) and bridge.submit(steve.seat_index, token),
+			"UB-Q39 two real hits open the actual confirmation for Steve's seat")
+		check(bridge.submit(target.seat_index, controls.token(bridge, target.seat_index, "失去1点体力上限"))
+			and outcomes.size() == 1 and steve.benny_damage_count(target) == 0 and target.max_hp == 7,
+			"UB-Q39 the borrowed activation applies the penalty and spends the count")
+		await game._deal_damage_result(steve, target, 1, PHYSICAL)
+		check(steve.benny_damage_count(target) == 1 and controls.token(bridge, steve.seat_index, "发动").is_empty(),
+			"UB-Q39 another real hit begins a fresh pair")
 		bridge.game = null
 		bridge.queue_free()
 		await fixture.dispose(self, game)
