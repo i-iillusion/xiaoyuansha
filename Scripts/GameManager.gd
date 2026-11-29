@@ -12660,9 +12660,7 @@ func observed_units(viewer: Player) -> Array:
 	return rows
 
 func _benny_dodge_order_target(source: Player) -> Player:
-	if _game_over or _benny_followers.is_empty() or _choice_prompt_stack.is_empty() \
-			or not _has_character_body(source) or not source.is_alive() or _is_kneeling(source) \
-			or not source.has_benny_follower_skill() or not _skill_active_for_turn(source, "信徒"):
+	if _benny_followers.is_empty() or _choice_prompt_stack.is_empty() or not _can_command_benny_strike(source):
 		return null
 	var pending = _choice_prompt_stack.back()
 	if pending.answer.settled or pending.answer.paused or not pending.answer.allowed.call(): return null
@@ -12708,7 +12706,7 @@ func _perform_benny_dodge_order(source: Player) -> void:
 	var reset = source.general_reset_revision
 	var intercepted = await _check_christine_ei(source, "信徒")
 	if intercepted != 0 or _game_over or generation != _dying_lifecycle_generation \
-			or not turn_manager.same_effect_context(revision) or not _has_character_body(source) or not source.is_alive() \
+			or not turn_manager.same_effect_context(revision) or not _can_command_benny_strike(source) \
 			or source.general_reset_revision != reset or _benny_followers.get(target) != source:
 		_resume_choice_after_jack_gang(pending)
 		return
@@ -12726,7 +12724,8 @@ func _perform_benny_dodge_order(source: Player) -> void:
 
 func _can_command_benny_strike(source: Player) -> bool:
 	return not _game_over and _has_character_body(source) and source.is_alive() and not _is_kneeling(source) \
-		and source.has_benny_follower_skill() and _skill_active_for_turn(source, "信徒")
+		and source.has_benny_follower_skill() and _skill_active_for_turn(source, "信徒") \
+		and not _benny_has_skill_loss(source, "学习")
 
 func _benny_strike_orders(source: Player) -> Array[Dictionary]:
 	var options: Array[Dictionary] = []

@@ -211,6 +211,11 @@ func check_steve_slander_choices(fixture):
 		steve.awake_choice = 1
 		steve.max_hp = 4
 		steve.hp = 4
+		var follower: Player = game.players[2]
+		follower.hand.assign([null])
+		game._benny_followers[follower] = steve
+		check(not game._benny_strike_orders(steve).is_empty(),
+			"UB-Q35 Steve can command his own follower while Study holds Follower")
 		await game._deal_damage_result(benny, steve, 1, PHYSICAL)
 		var bridge = LanGameBridge.new()
 		root.add_child(bridge)
@@ -226,7 +231,12 @@ func check_steve_slander_choices(fixture):
 			and outcomes.size() == 1 and game._benny_has_skill_loss(steve, skill)
 			and steve.steve_learned_skill == "信徒",
 			"UB-Q34 the real Slander selection records only the chosen loss")
+		check(game._benny_strike_orders(steve).is_empty() == (skill == "学习")
+			and game._benny_followers.get(follower) == steve,
+			"UB-Q35 only the loss of Study suspends commands and leaves the follower marked")
 		await game._learn_steve_skill(benny, "科学演讲")
+		check(game._benny_strike_orders(steve).is_empty(),
+			"UB-Q35 no command when current learning is Speech or Study is suspended")
 		check(steve.steve_learned_skill == ("信徒" if skill == "学习" else "科学演讲"),
 			"UB-Q34 losing Study pauses new learning; losing Review leaves learning active")
 		var dodge = CardBase.create(CardData.CardSubType.DODGE)
@@ -240,6 +250,8 @@ func check_steve_slander_choices(fixture):
 		await game._learn_steve_skill(benny, "信徒")
 		check(not game._benny_has_skill_loss(steve, skill) and steve.steve_learned_skill == "信徒",
 			"UB-Q34 Benny's next normal turn clears the selected loss")
+		check(not game._benny_strike_orders(steve).is_empty() and game._benny_followers.get(follower) == steve,
+			"UB-Q35 active Study holding Follower can command the retained marker again")
 		bridge.game = null
 		bridge.queue_free()
 		await fixture.dispose(self, game)
