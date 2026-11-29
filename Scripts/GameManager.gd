@@ -12582,9 +12582,8 @@ func _perform_benny_speech(source: Player, ai_target: Player = null) -> int:
 	if candidates.is_empty(): return 0
 	var revision = turn_manager.get_context_revision()
 	var reset = source.general_reset_revision
-	var valid = func():
-		return _paid_skill_rps_valid(source, null, revision) and source.general_reset_revision == reset \
-			and source.has_benny_speech_skill() and _skill_active_for_turn(source, "科学演讲")
+	var current = func(): return _paid_skill_rps_valid(source, null, revision) and source.general_reset_revision == reset
+	var valid = func(): return current.call() and source.has_benny_speech_skill() and _skill_active_for_turn(source, "科学演讲")
 	var target = ai_target
 	if _is_human(source):
 		_set_input_player(source)
@@ -12602,6 +12601,7 @@ func _perform_benny_speech(source: Player, ai_target: Player = null) -> int:
 	var target_reset = target.general_reset_revision
 	var round_valid = func():
 		return valid.call() and _paid_skill_target_allowed(source, target) and target.general_reset_revision == target_reset
+	var borrowed = source.has_steve_borrowed_skill("科学演讲")
 	turn_manager.set_phase_skill_used("benny_speech", true, source.seat_index)
 	var speech_targets: Array[Player] = [target]
 	_benny_followers.erase(target)
@@ -12612,7 +12612,13 @@ func _perform_benny_speech(source: Player, ai_target: Player = null) -> int:
 		if not speech_targets.has(t): speech_targets.append(t)
 		return 1
 	if await _learn_steve_skill(source, "科学演讲") == CHOICE_INVALID or not valid.call(): return CHOICE_INVALID
-	if await _check_tim_breath(source, "科学演讲", speech_targets, lose_sp) == CHOICE_INVALID or not valid.call(): return CHOICE_INVALID
+	if await _check_tim_breath(source, "科学演讲", speech_targets, lose_sp) == CHOICE_INVALID or not current.call():
+		return CHOICE_INVALID
+	if borrowed and source.steve_learned_skill != "科学演讲":
+		# UB-Q33: the paid activation ends without a Speech contest.
+		_sync_all_ui()
+		return 1
+	if not valid.call(): return CHOICE_INVALID
 	for sp_t in speech_targets:
 		if not is_instance_valid(sp_t) or not sp_t.is_alive() or not _paid_skill_target_allowed(source, sp_t): continue
 		var sp_reset = sp_t.general_reset_revision

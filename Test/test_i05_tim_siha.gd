@@ -1105,6 +1105,10 @@ func check_steve_follower_speech_scope():
 	await dispose_game(game)
 
 func check_steve_borrowed_speech():
+	await _check_steve_speech_case(false)
+	await _check_steve_speech_case(true)
+
+func _check_steve_speech_case(interrupted: bool):
 	var game: GameManager = tim_fixture(self, 7)
 	game.lan_enabled = false
 	var steve: Player = game.players[2]
@@ -1134,6 +1138,18 @@ func check_steve_borrowed_speech():
 	game.turn_manager.play_actor_idx = steve.seat_index
 	check(game._benny_speech_candidates(steve) == [first, second],
 		"I05o-2m after the deaths, Steve qualifies using his own retained markers")
+	var participants: Array[Player] = []
+	var peach = CardBase.create(CardData.CardSubType.PEACH)
+	if interrupted:
+		steve.hp -= 1
+		second.determined_cards.append(peach)
+		game._tim_breath_ask_override = func(tim, actor, skill, _valid):
+			return tim == second and actor == steve and skill == "科学演讲"
+		game._rps_override = func(body):
+			participants.append(body)
+			return GameManager.RPS_ROCK if body == second else GameManager.RPS_SCISSORS
+		game._tim_breath_win_override = func(_tim, _actor, _opts, _valid):
+			return {"mode": "card", "sub": CardData.CardSubType.PEACH}
 	game.lan_enabled = true
 	game._set_input_player(steve)
 	var bridge = LanGameBridge.new()
@@ -1145,8 +1161,18 @@ func check_steve_borrowed_speech():
 		"I05o-2m only Steve's remote seat can submit the borrowed Speech action")
 	var selection = controls.token(bridge, steve.seat_index, "对%s发动【科学演讲】" % first.player_name)
 	check(not selection.is_empty() and bridge.submit(steve.seat_index, selection)
-		and game._benny_followers == {steve: benny} and game.turn_manager.phase_skill_used("benny_speech", steve.seat_index)
-		and first.is_alive(), "I05o-2m Steve loses the borrowed Speech and clears only his own markers")
+		and game.turn_manager.phase_skill_used("benny_speech", steve.seat_index)
+		and first.is_alive() and not game._benny_followers.has(first),
+		"I05o-2m confirmation consumes the follower and phase allowance")
+	if interrupted:
+		check(participants.has(second) and not participants.has(first)
+			and game._benny_followers == {steve: benny, second: steve}
+			and steve.has_steve_borrowed_skill("呼吸") and steve.hp == steve.max_hp
+			and game.deck.discard_top() == peach,
+			"UB-Q33 Breath finishes and learning cancels the Speech contest without a refund")
+	else:
+		check(game._benny_followers == {steve: benny},
+			"I05o-2m Steve loses the borrowed Speech and clears only his own markers")
 	bridge.game = null
 	bridge.queue_free()
 	await dispose_game(game)
