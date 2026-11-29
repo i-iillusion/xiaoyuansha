@@ -76,6 +76,7 @@ func run():
 	await check_steve_review_breath_rewards()
 	await check_steve_review_dismantled_mount()
 	await check_steve_review_granted_play()
+	await check_steve_review_granted_target_retained()
 	await check_paid_follower_and_woman_breath()
 	await check_paid_skill_after_breath_dying()
 	await check_good_deed_breath_window()
@@ -684,6 +685,62 @@ func check_steve_review_granted_play():
 		run_play.call_deferred()
 		check(await game._maybe_meiyong(donor) == 1 and game.turn_manager.current_phase == TurnManager.Phase.START,
 			"UB-Q5 real Max-granted PLAY resumes the donor's normal START")
+		await dispose_game(game)
+
+func check_steve_review_granted_target_retained():
+	for exhausted in [false, true]:
+		var game: GameManager = tim_fixture(self)
+		var donor: Player = game.players[0]
+		var tim: Player = game.players[1]
+		var alternative: Player = game.players[2]
+		var original_target: Player = game.players[3]
+		var steve: Player = game.players[4]
+		donor.general_name = "麦克斯·欧尼斯特"
+		steve.general_name = "史蒂夫·UB"
+		steve.steve_learning_enabled = true
+		steve.equip_card_to_slot("weapon", CardBase.create(CardData.CardSubType.ZHUGE_LIANNU))
+		game.turn_manager.current_phase = TurnManager.Phase.START
+		game._meiyong_override = func(): return true
+		game._meiyong_option_override = func(): return 2
+		game._meiyong_target_override = func(): return steve
+		game._duel_respond_override = func(): return false
+		game._tim_breath_ask_override = func(_t, actor, skill, _valid): return actor == steve and skill == "复习"
+		game._rps_override = func(p):
+			return GameManager.RPS_ROCK if p == tim else GameManager.RPS_SCISSORS
+		game._tim_breath_win_override = func(_t, _a, _opts, _v): return {"mode":"card", "sub":CardData.CardSubType.DUEL}
+		var first = CardBase.create(CardData.CardSubType.STRIKE)
+		var duel = CardBase.create(CardData.CardSubType.DUEL)
+		tim.determined_cards.append(duel)
+		steve.determined_cards.append(first)
+		var picks: Array[CardBase] = []
+		game._steve_review_play_target_override = func(_p, card, candidates, allowed):
+			if not allowed.call(): return -1
+			picks.append(card)
+			return candidates.find(donor)
+		var receipts: Array[CardActionEvent] = []
+		game.card_action_completed.connect(func(event: CardActionEvent):
+			if event.card == duel: receipts.append(event))
+		var run_play = func():
+			if exhausted:
+				for i in 2: game.turn_manager.use_card("duel")
+			var donor_hp = donor.hp
+			var alternate_hp = alternative.hp
+			var steve_hp = steve.hp
+			check(game.get_trick_targets(steve, CardData.CardSubType.DUEL).has(alternative),
+				"UB-Q24 a second legal Duel target exists in the normal granted phase")
+			await game.execute_card_on_target(original_target, first.sub_type)
+			check(picks == [first] and steve.hp == steve_hp - 1 and alternative.hp == alternate_hp
+				and donor.hp == donor_hp - (0 if exhausted else 1),
+				"UB-Q24 Review keeps the selected legal target after Breath's Duel")
+			check(receipts.size() == (1 if exhausted else 2) and receipts[0].actor_body == tim
+				and (exhausted or (receipts[1].actor_body == steve and not receipts[1].from_hand))
+				and game.deck._discard.count(duel) == 1 and game.turn_manager._get_turn_count("duel") == (2 if exhausted else 1)
+				and (steve.steve_review_round == -1 if exhausted else steve.steve_review_round == game.turn_manager.rounds.round_id),
+				"UB-Q24 Review uses the exact top Duel with Steve's normal quota or preserves the round if blocked")
+			game.end_play_phase()
+		run_play.call_deferred()
+		check(await game._maybe_meiyong(donor) == 1 and game.turn_manager.current_phase == TurnManager.Phase.START,
+			"UB-Q24 reviewed Duel returns to donor START after the gifted phase")
 		await dispose_game(game)
 
 func check_remote_breath_reward_owner():

@@ -4297,14 +4297,15 @@ func _maybe_steve_review_play_strike(p: Player, prior: CardActionEvent) -> void:
 	var generation = _dying_lifecycle_generation
 	var reset = p.general_reset_revision
 	var card = prior.card
-	var valid = func():
+	var current = func():
 		return not _game_over and generation == _dying_lifecycle_generation \
 			and revision == turn_manager.get_context_revision() and ledger == turn_manager.rounds \
 			and round_id == ledger.round_id and p.general_reset_revision == reset \
 			and p.has_steve_learning() and _skill_active_for_turn(p, "复习") \
-			and turn_manager.get_turn_actor_key() != p.seat_index and _can_use_play_skill(p) \
-			and turn_manager.can_play_strike(p.strike_limit()) and p.steve_review_round != round_id \
-			and deck.discard_top() == card
+			and turn_manager.get_turn_actor_key() != p.seat_index and _can_use_play_skill(p)
+	var available = func(): return current.call() and p.steve_review_round != round_id
+	var valid = func():
+		return available.call() and turn_manager.can_play_strike(p.strike_limit()) and deck.discard_top() == card
 	if not valid.call(): return
 	var candidates = _get_strike_targets(p)
 	if candidates.is_empty(): return
@@ -4322,12 +4323,31 @@ func _maybe_steve_review_play_strike(p: Player, prior: CardActionEvent) -> void:
 	var target = candidates[picked]
 	if not _get_strike_targets(p).has(target): return
 	if await _check_christine_ei(p, "复习") != 0 or not valid.call(): return
-	if await _check_tim_breath(p, "复习") == CHOICE_INVALID or not valid.call() or not _get_strike_targets(p).has(target):
+	var reviewable: Array[CardBase] = []
+	if await _check_tim_breath(p, "复习", [], Callable(), reviewable) == CHOICE_INVALID or not available.call():
 		return
-	if deck.take_discard_top(card) == null: return
+	var top = deck.discard_top()
+	if top == card:
+		if not valid.call() or not _get_strike_targets(p).has(target): return
+	elif top == null or not reviewable.has(top) or top.sub_type != CardData.CardSubType.DUEL \
+			or not _prep_single_duel_legal(p, target):
+		return
+	if deck.take_discard_top(top) == null: return
 	p.steve_review_round = round_id
 	_history_event("skill", "%s 发动【复习】" % p.player_name, p, [target])
-	await _resolve_single_play_strike(p, target, card, false, revision, generation)
+	if top == card:
+		await _resolve_single_play_strike(p, target, card, false, revision, generation)
+		return
+	# UB-Q24: the new Duel uses the already selected legal target.
+	deck.discard(top)
+	var action = _record_card_action(p, top, CardActionEvent.Kind.USE, false, false, [target])
+	var actions: Array[CardActionEvent] = [action]
+	var replacements: Array = []
+	var roster: Array[Player] = []
+	var allowed = func():
+		return current.call() and _has_character_body(target) and target.is_alive() and not _is_kneeling(target)
+	var effective = await _maybe_prep_fixed_effect(p, target, top.sub_type, allowed, replacements, false, roster)
+	await _resolve_prep_effect(p, [target], effective, actions, replacements, allowed, revision, "", roster)
 
 # 单个目标的杀结算（防具 → 雌雄 → 响应 → 伤害）：单目标杀与【方天画戟】多目标杀共用
 # 杀次数/手牌/酒 buff 已在调用方消耗
@@ -5311,7 +5331,8 @@ func _try_steve_basic_review(p: Player, expected: CardData.CardSubType, prior: C
 	if await _check_tim_breath(p, "复习", [], Callable(), reviewable_breath_discards) == CHOICE_INVALID or not current.call():
 		return BasicResponseOutcome.INVALIDATED
 	var top = deck.discard_top()
-	var replay_reward = top != null and reviewable_breath_discards.has(top)
+	var replay_reward = top != null and reviewable_breath_discards.has(top) \
+		and top.sub_type in [CardData.CardSubType.PEACH, CardData.CardSubType.WINE, CardData.CardSubType.MOUNT_PLUS, CardData.CardSubType.MOUNT_MINUS]
 	var replay_mount = replay_reward and top.sub_type in [CardData.CardSubType.MOUNT_PLUS, CardData.CardSubType.MOUNT_MINUS]
 	if not p.has_steve_learning() or not _skill_active_for_turn(p, "复习") or p.steve_review_round == round_id \
 			or (top != card and not replay_reward) or (replay_mount and not p.has_free_mount_slot()):
@@ -13589,6 +13610,8 @@ func _resolve_tim_breath_win(tim: Player, actor: Player, reviewable_breath_disca
 					_abandon_card_actions(t_actions)
 					return CHOICE_INVALID
 			_complete_card_actions(t_actions)
+			if t_action.settlement_completed and deck.discard_top() == used_card:
+				reviewable_breath_discards.append(used_card)
 		CardData.CardSubType.SNATCH, CardData.CardSubType.DISMANTLE:
 			if not action_valid.call() or (actor.hand_size() == 0 and actor.get_equip_slots().is_empty() and actor.judgment_cards.is_empty()):
 				turn_manager.use_card("steal", TurnManager.INDEPENDENT_CARD_USE)
