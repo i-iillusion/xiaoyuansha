@@ -83,6 +83,7 @@ func run():
 	await check_steve_review_double_basic_response()
 	await check_steve_review_dodge_breath_peach()
 	await check_steve_borrowed_follower()
+	await check_steve_follower_speech_scope()
 	await check_paid_follower_and_woman_breath()
 	await check_paid_skill_after_breath_dying()
 	await check_good_deed_breath_window()
@@ -1067,6 +1068,39 @@ func check_steve_borrowed_follower():
 		and not steve.has_benny_follower_skill() and game._benny_strike_orders(steve).is_empty()
 		and game._benny_followers.get(borrowed_follower) == steve,
 		"BN-Q10 changing skills disables commands and retains the mark")
+	await dispose_game(game)
+
+func check_steve_follower_speech_scope():
+	var game: GameManager = tim_fixture(self, 6)
+	game.lan_enabled = false
+	var benny: Player = game.players[3]
+	var steve: Player = game.players[2]
+	var foreign: Player = game.players[1]
+	var first: Player = game.players[0]
+	var second: Player = game.players[4]
+	var third: Player = game.players[5]
+	benny.general_name = "本尼·康绸尔"
+	benny.benny_follower_enabled = true
+	steve.general_name = "史蒂夫·UB"
+	steve.steve_learning_enabled = true
+	steve.steve_learned_skill = "信徒"
+	game.turn_manager.current_player_idx = benny.seat_index
+	game.turn_manager.play_actor_idx = benny.seat_index
+	game._benny_followers = {first: benny, second: benny, foreign: steve}
+	check(game._benny_speech_candidates(benny).is_empty(),
+		"UB-Q32 a foreign mark cannot bring Benny to the majority")
+	game._benny_followers[third] = benny
+	var candidates = game._benny_speech_candidates(benny)
+	check(candidates.size() == 3 and candidates.has(first) and candidates.has(second)
+		and candidates.has(third) and not candidates.has(foreign),
+		"UB-Q32 once qualified Benny can target only his own followers")
+	game._tim_breath_ask_override = func(_tim, _actor, _skill, _valid): return false
+	game._rps_override = func(body): return GameManager.RPS_SCISSORS if body == benny else GameManager.RPS_ROCK
+	var initial_hp = first.hp
+	check(await game._perform_benny_speech(benny, first) == 1 and first.hp == initial_hp
+		and game._benny_followers == {foreign: steve}
+		and game.turn_manager.phase_skill_used("benny_speech", benny.seat_index),
+		"UB-Q32 losing a speech clears Benny's own marks and retains Steve's mark")
 	await dispose_game(game)
 
 func check_remote_breath_reward_owner():

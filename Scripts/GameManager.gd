@@ -12571,7 +12571,7 @@ func _benny_speech_candidates(source: Player) -> Array[Player]:
 			or turn_manager.phase_skill_used("benny_speech", source.seat_index):
 		return []
 	var others = players.filter(func(body): return body != source and body.is_alive())
-	var followers = others.filter(func(body): return _benny_followers.has(body))
+	var followers = others.filter(func(body): return _benny_followers.get(body) == source)
 	if 2 * followers.size() <= others.size(): return []
 	# BN-Q13: only living player followers can be selected for Speech.
 	return followers.filter(func(body): return _paid_skill_target_allowed(source, body))
@@ -12619,7 +12619,7 @@ func _perform_benny_speech(source: Player, ai_target: Player = null) -> int:
 		var result = await _do_ping_dian(source, sp_t, sp_valid)
 		if result == RPS_INVALID or not sp_valid.call(): return CHOICE_INVALID
 		if result == RPS_LOSE:
-			_benny_followers.clear()
+			_clear_benny_followers_owned_by(source)
 			break
 		else:
 			sp_t.hp = 0
@@ -12630,8 +12630,11 @@ func _perform_benny_speech(source: Player, ai_target: Player = null) -> int:
 
 func _clear_benny_followers_for_death(body: Player) -> void:
 	_benny_followers.erase(body)
+	_clear_benny_followers_owned_by(body)
+
+func _clear_benny_followers_owned_by(owner: Player) -> void:
 	for follower in _benny_followers.keys():
-		if _benny_followers[follower] == body: _benny_followers.erase(follower)
+		if _benny_followers[follower] == owner: _benny_followers.erase(follower)
 
 func benny_follower_owner_seat(body: Player) -> int:
 	var owner = _benny_followers.get(body)
