@@ -1378,7 +1378,7 @@ func _do_start_pending(pid: int, generation: int):
 	if not current.call(): return
 	# 【烂忠厚】（麦克斯·欧尼斯特）：回合开始阶段可摸一张牌并选择跳过自己的一个阶段
 	# （武将牌反面跳过整回合时不询问）
-	if p.has_general_skill("麦克斯·欧尼斯特") and p.is_alive() and not turn_manager.skip_full_turn:
+	if _has_meiyong_gift(p) and p.is_alive() and not turn_manager.skip_full_turn:
 		var granted = await _maybe_meiyong(p)
 		if granted == CHOICE_INVALID: return
 		# 仅正常完成的赠送允许接受暂停START后的新上下文；失效不刷新授权。
@@ -16287,8 +16287,11 @@ func _swap_equip_slot(pA: Player, slot_a: String, pB: Player, slot_b: String) ->
 # ============================
 
 # 回合开始阶段询问：是否发动 + 三选一 + 选择目标（由 _do_start 调用）
+func _has_meiyong_gift(p: Player) -> bool:
+	return p.has_general_skill("麦克斯·欧尼斯特") or p.has_steve_borrowed_skill("烂忠厚")
+
 func _maybe_meiyong(p: Player) -> int:
-	if _benny_has_skill_loss(p, "烂忠厚"): return 0
+	if not _has_meiyong_gift(p) or _benny_has_skill_loss(p, "烂忠厚"): return 0
 	if _meiyong_execution_owner != -1: return CHOICE_INVALID
 	_meiyong_execution_generation += 1
 	var owner = _meiyong_execution_generation
@@ -16299,12 +16302,15 @@ func _maybe_meiyong(p: Player) -> int:
 
 func _maybe_meiyong_pending(p: Player, owner: int) -> int:
 	var revision = turn_manager.get_context_revision()
+	var source_general = p.general_name
+	var borrowed = p.has_steve_borrowed_skill("烂忠厚")
 	var valid = func():
-		return not _game_over and _has_character_body(p) and p.is_alive() and p.has_general_skill("麦克斯·欧尼斯特") \
+		return not _game_over and _has_character_body(p) and p.is_alive() and not p.philipp_sealed \
+			and p.general_name == source_general \
 			and _meiyong_execution_owner == owner and _meiyong_execution_generation == owner \
 			and turn_manager.same_effect_context(revision) and turn_manager.current_player_idx == p.seat_index \
 			and turn_manager.current_phase == TurnManager.Phase.START and not turn_manager.skip_full_turn
-	var available = func(): return valid.call() and not _benny_has_skill_loss(p, "烂忠厚")
+	var available = func(): return valid.call() and _has_meiyong_gift(p) and not _benny_has_skill_loss(p, "烂忠厚")
 	if not available.call(): return CHOICE_INVALID
 	# AI策略暂不主动发动此技能；获得的出牌阶段仍正常决策。
 	if not _is_human(p) and not _meiyong_override.is_valid():
@@ -16331,10 +16337,14 @@ func _maybe_meiyong_pending(p: Player, owner: int) -> int:
 	var ei_lzh = await _check_christine_ei(p, "烂忠厚")
 	if ei_lzh != 0: return CHOICE_INVALID if ei_lzh == CHOICE_INVALID else 0
 	if not available.call(): return CHOICE_INVALID
+	if await _learn_steve_skill(p, "烂忠厚") == CHOICE_INVALID or not available.call() \
+			or not _meiyong_target_valid(p, chosen_target, chosen_option):
+		return CHOICE_INVALID
 	var batch = _draw_blank_cards(p, 1)
 	if await _resolve_corruption_batch(batch) == CHOICE_INVALID or not valid.call(): return CHOICE_INVALID
 	var granted_targets: Array[Player] = [chosen_target]
 	var lose_lzh = func(t: Player) -> int:
+		if borrowed and chosen_option == 1 and not p.has_steve_borrowed_skill("烂忠厚"): return 0
 		if chosen_option == 0 and t.judgment_cards.is_empty(): return 0
 		if not _meiyong_target_valid(p, t, chosen_option): return 0
 		if not granted_targets.has(t): granted_targets.append(t)
@@ -16369,9 +16379,11 @@ func _run_meiyong_granted_nonplay(source: Player, target: Player, owner: int, ph
 	var frame = turn_manager.begin_standalone_phase(TargetIdentity.key_for(players, unit_registry, target), phase)
 	if frame.is_empty(): return CHOICE_INVALID
 	var revision: int = frame.revision
+	var source_general = source.general_name
 	frame.allowed = func():
 		return not _game_over and _meiyong_execution_owner == owner and _meiyong_execution_generation == owner \
-			and _has_character_body(source) and _has_character_body(target) and source.general_name == "麦克斯·欧尼斯特" \
+			and _has_character_body(source) and _has_character_body(target) \
+			and source.general_name == source_general \
 			and turn_manager.get_context_revision() == revision
 	var completed := true
 	if phase == TurnManager.Phase.JUDGE:
@@ -16388,9 +16400,11 @@ func _run_meiyong_granted_play(source: Player, target: Player, owner: int) -> in
 	var frame = turn_manager.begin_standalone_play(TargetIdentity.key_for(players, unit_registry, target))
 	if frame.is_empty(): return CHOICE_INVALID
 	var play_revision: int = frame.revision
+	var source_general = source.general_name
 	frame.allowed = func():
 		return not _game_over and _meiyong_execution_owner == owner and _meiyong_execution_generation == owner \
-			and _has_character_body(source) and _has_character_body(target) and source.general_name == "麦克斯·欧尼斯特" \
+			and _has_character_body(source) and _has_character_body(target) \
+			and source.general_name == source_general \
 			and turn_manager.get_context_revision() == play_revision
 	var answer = ChoicePromptAnswer.new()
 	var result: Array = [CHOICE_INVALID]
@@ -16401,7 +16415,8 @@ func _run_meiyong_granted_play(source: Player, target: Player, owner: int) -> in
 	var watch = func():
 		if frame.completed: return
 		if _game_over or _meiyong_execution_owner != owner or _meiyong_execution_generation != owner \
-			or not _has_character_body(source) or not _has_character_body(target) or source.general_name != "麦克斯·欧尼斯特" \
+			or not _has_character_body(source) or not _has_character_body(target) \
+			or source.general_name != source_general \
 			or not is_same(turn_manager._standalone_play_frame, frame) \
 			or turn_manager.get_context_revision() != frame.revision:
 			answer.submit(CHOICE_INVALID)

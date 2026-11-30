@@ -69,6 +69,8 @@ func run():
 	await check_steve_woman_before_payment()
 	await check_steve_sao_loss_during_equipment_swap()
 	await check_steve_borrowed_swap()
+	await check_steve_borrowed_gift(true)
+	await check_steve_borrowed_gift(false)
 	await check_steve_learned_awakening()
 	await check_steve_dual_overlord_duel()
 	await check_steve_suspended_overlord()
@@ -444,6 +446,65 @@ func check_steve_borrowed_swap():
 		bridge.game = null
 		bridge.queue_free()
 		await dispose_game(game)
+
+func check_steve_borrowed_gift(tim_wins: bool):
+	var game: GameManager = tim_fixture(self)
+	game.lan_enabled = false
+	var tim: Player = game.players[1]
+	var max_player: Player = game.players[2]
+	var steve: Player = game.players[3]
+	var recipient: Player = game.players[4]
+	var turns = game.turn_manager
+	turns.phase_changed.disconnect(game._on_phase_changed)
+	max_player.general_name = "麦克斯·欧尼斯特"
+	steve.general_name = "史蒂夫·UB"
+	steve.steve_learning_enabled = true
+	steve.hp = steve.max_hp - 1
+	var peach = CardBase.create(CardData.CardSubType.PEACH)
+	tim.determined_cards.append(peach)
+	game._meiyong_override = func(): return true
+	game._meiyong_option_override = func(): return 1
+	game._meiyong_target_override = func(): return recipient
+	var offers: Array = []
+	game._tim_breath_ask_override = func(responder, source, skill, _valid):
+		if responder != tim or source != steve or skill != "烂忠厚": return false
+		offers.append([steve.hand_size(), recipient.hand_size(), steve.steve_learned_skill])
+		return true
+	game._rps_override = func(body):
+		var winner = tim if tim_wins else steve
+		return GameManager.RPS_ROCK if body == winner else GameManager.RPS_SCISSORS
+	game._tim_breath_win_override = func(_tim, _actor, _options, _valid):
+		return {"mode": "card", "sub": CardData.CardSubType.PEACH}
+	turns.current_player_idx = max_player.seat_index
+	turns.current_phase = TurnManager.Phase.START
+	check(await game._maybe_meiyong(max_player) == 1 and max_player.hand_size() == 1
+		and recipient.hand_size() == 2 and steve.has_steve_borrowed_skill("烂忠厚"),
+		"UB-Q49 Max's native committed gift teaches Steve through the real gift resolution")
+	turns.current_phase = TurnManager.Phase.DRAW
+	await game._do_draw(max_player.seat_index)
+	var recipient_hand = recipient.hand_size()
+	turns.turn_id += 1
+	turns.current_player_idx = steve.seat_index
+	turns.current_phase = TurnManager.Phase.START
+	await game._do_start(steve.seat_index)
+	check(offers == [[1, recipient_hand, "烂忠厚"]] and steve.has_steve_borrowed_skill("呼吸"),
+		"UB-Q49/Q50 Steve borrows the START skill and learns Breath after the bonus draw")
+	if tim_wins:
+		check(steve.hp == steve.max_hp and game.deck.discard_top() == peach,
+			"UB-Q49 Tim's Peach completes before the granted draw")
+	else:
+		check(tim.hp == tim.max_hp - 1 and tim.determined_cards == [peach] and tim.hand.is_empty()
+			and steve.hp == steve.max_hp - 1,
+			"UB-Q50 Tim loses one HP and does not receive an added draw phase")
+	check(turns.granted_draw_completed and turns.granted_draw_target_idx == recipient.seat_index
+		and recipient.hand_size() == recipient_hand + 2 and steve.hand_size() == 1,
+		"UB-Q49 the granted draw finishes despite Study replacing the skill")
+	turns.current_phase = TurnManager.Phase.DRAW
+	await game._do_draw(steve.seat_index)
+	check(steve.hand_size() == 1 and recipient.hand_size() == recipient_hand + 2
+		and turns.current_phase == TurnManager.Phase.PLAY and not turns.granted_draw_completed,
+		"UB-Q49 Steve skips his own draw and never repeats the granted draw")
+	await dispose_game(game)
 
 func check_steve_learned_awakening():
 	for starts_empty in [false, true]:
