@@ -12550,18 +12550,21 @@ func _perform_benny_follower(source: Player, ai_target: Player = null) -> int:
 	var target_reset = target.general_reset_revision
 	var current = func():
 		return valid.call() and _paid_skill_target_allowed(source, target) and target.general_reset_revision == target_reset
-	var intercepted = await _check_christine_ei(source, "信徒")
-	if intercepted == 1: return 0
-	if intercepted == CHOICE_INVALID or not current.call(): return CHOICE_INVALID
-	var paid = await _select_hand_discard_result(source, 1, false, current)
+	var intercepted := [false]
+	var before_payment = func() -> bool:
+		if await _learn_steve_skill(source, "信徒") == CHOICE_INVALID or not current.call():
+			return false
+		var result = await _check_christine_ei(source, "信徒")
+		intercepted[0] = result == 1
+		return result == 0
+	var paid = await _select_hand_discard_result(source, 1, false, current, null, "chixiong", STEP_SECONDS, before_payment)
 	if paid != HandDiscardOutcome.PAID:
-		return 0 if paid == HandDiscardOutcome.DECLINED else CHOICE_INVALID
+		return 0 if intercepted[0] or paid == HandDiscardOutcome.DECLINED else CHOICE_INVALID
 	var targets: Array[Player] = [target]
 	var lose_bf = func(t: Player) -> int:
 		if not _paid_skill_target_allowed(source, t): return 0
 		targets.append(t)
 		return 1
-	if await _learn_steve_skill(source, "信徒") == CHOICE_INVALID or not active_play.call(): return CHOICE_INVALID
 	if await _check_tim_breath(source, "信徒", targets, lose_bf) == CHOICE_INVALID or not active_play.call(): return CHOICE_INVALID
 	for body in targets:
 		if not _paid_skill_target_allowed(source, body): continue

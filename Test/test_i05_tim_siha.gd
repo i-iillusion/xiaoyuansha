@@ -84,6 +84,7 @@ func run():
 	await check_steve_review_double_basic_response()
 	await check_steve_review_dodge_breath_peach()
 	await check_steve_borrowed_follower()
+	await check_steve_follower_interception()
 	await check_steve_follower_speech_scope()
 	await check_steve_borrowed_speech()
 	await check_paid_follower_and_woman_breath()
@@ -1135,6 +1136,50 @@ func check_steve_borrowed_follower():
 		and not steve.has_benny_follower_skill() and game._benny_strike_orders(steve).is_empty()
 		and game._benny_followers.get(borrowed_follower) == steve,
 		"BN-Q10 changing skills disables commands and retains the mark")
+	await dispose_game(game)
+
+func check_steve_follower_interception():
+	var game: GameManager = tim_fixture(self)
+	game.lan_enabled = false
+	var benny: Player = game.players[3]
+	var steve: Player = game.players[4]
+	var christine: Player = game.players[2]
+	var target: Player = game.players[1]
+	benny.general_name = "本尼·康绸尔"
+	benny.benny_follower_enabled = true
+	steve.general_name = "史蒂夫·UB"
+	steve.steve_learning_enabled = true
+	steve.steve_learned_skill = "苕"
+	christine.general_name = "克莉丝汀·艾"
+	christine.christine_ei_enabled = true
+	var hidden = CardBase.create(CardData.CardSubType.HIDDEN_EQUIPMENT)
+	hidden.hidden_category = "weapon"
+	steve.equip_hidden_card_to_slot("weapon", hidden)
+	var fee = CardBase.create(CardData.CardSubType.STRIKE)
+	var interception_fee = CardBase.create(CardData.CardSubType.DODGE)
+	benny.determined_cards.append(fee)
+	christine.determined_cards.append(interception_fee)
+	game.turn_manager.current_player_idx = benny.seat_index
+	game.turn_manager.play_actor_idx = benny.seat_index
+	game._tim_breath_ask_override = func(_tim, _actor, _skill, _valid): return false
+	var offered: Array = []
+	game._christine_ei_override = func(c, actor, skill, _valid):
+		offered.append([c, actor, skill, steve.steve_learned_skill, steve.get_equipment_card("weapon"), hidden.sub_type,
+			benny.determined_cards.has(fee)])
+		return "discard"
+	game._hand_discard_override = func(_snapshot, _count, _mandatory): return []
+	var declined = await game._perform_benny_follower(benny, target)
+	check(declined == 0 and offered.is_empty() and steve.has_steve_borrowed_skill("苕")
+		and steve.get_hidden_equipment_card("weapon") == hidden and benny.determined_cards.has(fee),
+		"UB-Q43 cancelling fee selection does not teach Follower or offer Ei")
+	game._hand_discard_override = func(snapshot, count, _mandatory): return snapshot.defaults(count)
+	var intercepted = await game._perform_benny_follower(benny, target)
+	check(offered == [[christine, benny, "信徒", "信徒", hidden, CardData.CardSubType.CALAMITY_SWORD, true]],
+		"UB-Q43 Steve has learned Follower and declared the original weapon when Ei is offered")
+	check(intercepted == 0 and benny.determined_cards.has(fee) and not game._benny_followers.has(target)
+		and benny.is_skill_disabled_by_ei("信徒", game.turn_manager.turn_id)
+		and not christine.determined_cards.has(interception_fee) and steve.has_steve_borrowed_skill("èi"),
+		"UB-Q43 successful Ei teaches Ei, keeps Benny's fee and prevents the mark")
 	await dispose_game(game)
 
 func check_steve_follower_speech_scope():
