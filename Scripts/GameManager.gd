@@ -11300,7 +11300,7 @@ func _sally_woman_target_allowed(owner: Player, target: Player) -> bool:
 func _perform_sally_woman(owner: Player, ai_target: Player = null) -> int:
 	if not is_instance_valid(owner) or not owner.has_sally_woman() or not _can_use_play_skill(owner) \
 		or owner.hand_size() == 0 or _play_skill_execution_busy(): return 0
-	if owner.has_steve_learning() and not _skill_active_for_turn(owner, "女人"): return 0
+	if not _skill_active_for_turn(owner, "女人"): return 0
 	var candidates: Array[Player] = []
 	for target in players:
 		if _sally_woman_target_allowed(owner, target): candidates.append(target)
@@ -11337,7 +11337,9 @@ func _perform_sally_woman(owner: Player, ai_target: Player = null) -> int:
 	elif candidates.has(ai_target):
 		choice = candidates.find(ai_target) * snapshot.cards.size() + snapshot.defaults(1)[0]
 	if choice >= 0 and valid.call():
-		var intercepted = await _check_christine_ei(owner, "女人")
+		var intercepted = await _learn_steve_skill(owner, "女人")
+		if intercepted == 0 and valid.call():
+			intercepted = await _check_christine_ei(owner, "女人")
 		if intercepted == CHOICE_INVALID:
 			choice = CHOICE_INVALID
 		elif intercepted == 1:
@@ -11371,7 +11373,7 @@ func _perform_sally_woman(owner: Player, ai_target: Player = null) -> int:
 				if paid.size() != 1: result = CHOICE_INVALID
 				else:
 					if paid[0] != null: deck.discard(paid[0])
-					if await _learn_steve_skill(owner, "女人") == CHOICE_INVALID or not current.call():
+					if not current.call():
 						result = CHOICE_INVALID
 					elif not borrowed and await _check_tim_breath(owner, "女人", targets, lose_woman) == CHOICE_INVALID:
 						result = CHOICE_INVALID
@@ -13026,7 +13028,7 @@ func _check_christine_ei(actor: Player, skill_id: String, skill_owner: Player = 
 		return 0
 	var has_christine := false
 	for cp in players:
-		if is_instance_valid(cp) and cp.christine_ei_enabled:
+		if is_instance_valid(cp) and cp.has_christine_ei():
 			has_christine = true
 			break
 	if not has_christine:
@@ -13421,6 +13423,8 @@ func _learn_steve_skill(actor: Player, skill_id: String) -> int:
 			continue
 		var previous = learner.steve_learned_skill
 		if previous == skill_id: continue
+		learner.steve_learned_skill = skill_id
+		_history_event("skill", "%s 的【学习】取得【%s】" % [learner.player_name, skill_id], learner)
 		if previous == "苕" and learner.has_hidden_equip():
 			var revision = turn_manager.get_context_revision()
 			var generation = _dying_lifecycle_generation
@@ -13428,14 +13432,12 @@ func _learn_steve_skill(actor: Player, skill_id: String) -> int:
 			var valid = func(): return not _game_over and generation == _dying_lifecycle_generation \
 				and turn_manager.same_effect_context(revision) and _has_character_body(learner) \
 				and learner.has_steve_learning() and not _benny_has_skill_loss(learner, "学习") \
-				and learner.general_reset_revision == reset and learner.steve_learned_skill == previous
+				and learner.general_reset_revision == reset and learner.steve_learned_skill == skill_id
 			var input = _input_seat
 			var declaration = await _declare_hidden_slots_after_sao_loss(learner, valid)
 			if not _game_over and generation == _dying_lifecycle_generation:
 				_input_seat = input
 			if declaration == CHOICE_INVALID or not valid.call(): return CHOICE_INVALID
-		learner.steve_learned_skill = skill_id
-		_history_event("skill", "%s 的【学习】取得【%s】" % [learner.player_name, skill_id], learner)
 		if skill_id == "觉醒" and await _await_hand_awakening(learner) == CHOICE_INVALID:
 			return CHOICE_INVALID
 	return 0
@@ -15867,10 +15869,6 @@ func _commit_lanzhonghou_swap(p: Player, a: Player, b: Player, pending: Array, a
 	if x <= 0:
 		_update_debug("没有选择任何区域，取消【没用】")
 		return
-	var ei_meiyong = await _check_christine_ei(p, "没用")
-	if ei_meiyong != 0 or not action_valid.call():
-		pending.clear()
-		return
 	for entry in pending:
 		if entry.has("card_a") and (_equipment_resource_for_pick(entry.a, entry.slot_a) != entry.card_a \
 				or _equipment_resource_for_pick(entry.b, entry.slot_b) != entry.card_b):
@@ -15886,12 +15884,16 @@ func _commit_lanzhonghou_swap(p: Player, a: Player, b: Player, pending: Array, a
 			return
 	# 多次选择期间牌可能离手，必须一次完整支付才开始交换。
 	var valid = func():
-		if not action_valid.call() or _lanzhonghou_used: return false
+		if not action_valid.call() or _lanzhonghou_used or not _skill_active_for_turn(p, "没用"): return false
 		for entry in pending:
 			if _equipment_resource_for_pick(entry.a, entry.slot_a) != entry.card_a or _equipment_resource_for_pick(entry.b, entry.slot_b) != entry.card_b: return false
 		return true
+	var before_payment = func() -> bool:
+		if await _learn_steve_skill(p, "没用") == CHOICE_INVALID or not valid.call():
+			return false
+		return await _check_christine_ei(p, "没用") == 0
 	if await _select_hand_discard_result(p, x, command_payment_step >= 0, valid, null, "chixiong",
-			command_payment_step if command_payment_step >= 0 else STEP_SECONDS) != HandDiscardOutcome.PAID:
+			command_payment_step if command_payment_step >= 0 else STEP_SECONDS, before_payment) != HandDiscardOutcome.PAID:
 		pending.clear()
 		return
 	if not valid.call():
@@ -15905,10 +15907,6 @@ func _commit_lanzhonghou_swap(p: Player, a: Player, b: Player, pending: Array, a
 		return action_valid.call() and pending.all(func(entry):
 			return _equipment_resource_for_pick(entry.a,entry.slot_a)==entry.card_a \
 				and _equipment_resource_for_pick(entry.b,entry.slot_b)==entry.card_b)
-	if await _learn_steve_skill(p, "没用") == CHOICE_INVALID or not swap_valid.call():
-		pending.clear()
-		_sync_all_ui()
-		return
 	for recipient in audience:
 		var immune = await _peter_ignore_effect(recipient,audience,"equipment_swap",swap_valid)
 		if immune == CHOICE_INVALID or immune == 1:
@@ -17958,7 +17956,7 @@ func _select_hand_discard(p: Player, count: int, mandatory: bool, allowed: Calla
 	return outcome == HandDiscardOutcome.PAID
 
 func _select_hand_discard_result(p: Player, count: int, mandatory: bool, allowed: Callable = Callable(), external_source: Player = null, external_reason: String = "chixiong",
-		initial_step: float = STEP_SECONDS) -> HandDiscardOutcome:
+		initial_step: float = STEP_SECONDS, before_payment: Callable = Callable()) -> HandDiscardOutcome:
 	if p == null or count <= 0:
 		return HandDiscardOutcome.ACTION_INVALIDATED
 	var revision = turn_manager.get_context_revision()
@@ -18010,6 +18008,15 @@ func _select_hand_discard_result(p: Player, count: int, mandatory: bool, allowed
 			return HandDiscardOutcome.INSUFFICIENT_CARDS
 		if not mandatory and indices.is_empty():
 			return HandDiscardOutcome.DECLINED
+		if before_payment.is_valid():
+			if not snapshot.can_take(indices, count):
+				return HandDiscardOutcome.STALE_SELECTION
+			if not await before_payment.call() or _game_over or not _has_character_body(p) or not p.is_alive() \
+					or revision != turn_manager.get_context_revision() or generation != _dying_lifecycle_generation \
+					or (allowed.is_valid() and not allowed.call()):
+				return HandDiscardOutcome.REACTION_INVALIDATED
+			if not snapshot.can_take(indices, count):
+				return HandDiscardOutcome.STALE_SELECTION
 		# Only an explicit external-effect caller can offer a reaction. Costs,
 		# discards and cleanup never provide this source parameter.
 		if external_source != null and p.hand == snapshot.hand and p.determined_cards == snapshot.determined and indices.size() == count:

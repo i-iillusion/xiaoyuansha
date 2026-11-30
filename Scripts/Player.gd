@@ -166,7 +166,8 @@ func has_christine_yourong() -> bool:
 	return christine_yourong_enabled and has_general_skill("克莉丝汀·艾") and not is_dead() and not unit_disappeared
 
 func has_christine_ei() -> bool:
-	return christine_ei_enabled and has_general_skill("克莉丝汀·艾") and not is_dead() and not unit_disappeared
+	return not is_dead() and not unit_disappeared \
+		and ((christine_ei_enabled and has_general_skill("克莉丝汀·艾")) or has_steve_borrowed_skill("èi"))
 
 func is_skill_disabled_by_ei(skill_id: String, current_turn_id: int) -> bool:
 	return current_turn_id >= 0 and int(ei_disabled_skills.get(skill_id, -1)) == current_turn_id

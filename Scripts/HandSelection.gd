@@ -22,20 +22,27 @@ func defaults(count: int) -> Array[int]:
 	indices.resize(mini(maxi(count, 0), indices.size()))
 	return indices
 
-func take(indices: Array[int], count: int) -> Array[CardBase]:
-	var result: Array[CardBase] = []
+func can_take(indices: Array[int], count: int) -> bool:
 	if count <= 0 or indices.size() != count or owner.hand != hand or owner.determined_cards != determined:
-		return result
+		return false
 	var seen: Array[int] = []
 	for i in indices:
 		if i < 0 or i >= cards.size() or seen.has(i):
-			return []
+			return false
 		seen.append(i)
+	return true
+
+func take(indices: Array[int], count: int) -> Array[CardBase]:
+	var result: Array[CardBase] = []
+	if not can_take(indices, count):
+		return result
+	for i in indices:
 		result.append(cards[i])
 	# 全部校验后才按倒序删除索引，任意牌占位也有自己的索引。
-	seen.sort()
-	seen.reverse()
-	for i in seen:
+	var removal_order = indices.duplicate()
+	removal_order.sort()
+	removal_order.reverse()
+	for i in removal_order:
 		if i < hand.size():
 			owner.take_hand_card_at(i)
 		else:

@@ -146,10 +146,12 @@ func check_steve_learning_at_skill_commit():
 			christine.general_name = "吉姆·芒顿"
 			game._spawn_mountain_at(christine, 0, 1)
 			game._spawn_mountain_at(christine, 3, 4)
+		var at_interception: Array = []
 		if scenario == "cancelled":
 			christine.general_name = "克莉丝汀·艾"
 			christine.christine_ei_enabled = true
 			game._christine_ei_override = func(_c, _actor, skill, _valid):
+				at_interception.append([steve.steve_learned_skill, hidden.sub_type, sally.determined_cards.has(fee)])
 				return "hp" if skill == "女人" else "decline"
 		var offers: Array = []
 		game._tim_breath_ask_override = func(_tim, _actor, skill, _valid):
@@ -160,6 +162,9 @@ func check_steve_learning_at_skill_commit():
 			at_rps.append(steve.steve_learned_skill)
 			return GameManager.RPS_ROCK if p == tim else GameManager.RPS_SCISSORS
 		var result = await game._perform_sally_woman(sally, target)
+		if scenario == "cancelled":
+			check(at_interception == [["女人", CardData.CardSubType.CALAMITY_SWORD, true]],
+				"UB-Q42 Steve learns Woman and declares the same hidden weapon before Christine can intercept")
 		var learned = "èi" if scenario == "cancelled" else ("苕" if scenario == "different_region" else "女人")
 		var observed_skill = "èi" if scenario == "cancelled" else "女人"
 		check(offers == [[observed_skill, learned, scenario == "different_region", "male"]],
@@ -213,6 +218,7 @@ func check_steve_sao_loss_during_equipment_swap():
 	var max_player: Player = game.players[3]
 	var steve: Player = game.players[4]
 	var target: Player = game.players[2]
+	var christine: Player = game.players[0]
 	max_player.general_name = "麦克斯·欧尼斯特"
 	steve.general_name = "史蒂夫·UB"
 	steve.steve_learning_enabled = true
@@ -226,19 +232,42 @@ func check_steve_sao_loss_during_equipment_swap():
 	target.equip_card_to_slot("weapon",visible)
 	var fee = CardBase.create(CardData.CardSubType.STRIKE)
 	max_player.determined_cards.append(fee)
+	christine.general_name = "克莉丝汀·艾"
+	christine.christine_ei_enabled = true
 	var pre_swap: Array = []
 	game._tim_breath_ask_override = func(_tim, _actor, skill, _valid):
 		pre_swap.append([skill, steve.get_equipment_card("weapon"), target.get_equipment_card("weapon"), steve.steve_learned_skill])
 		return false
 	var pending = [{"zone": "weapon", "slot_a": "weapon", "slot_b": "weapon", "a": steve, "b": target,
 		"card_a": hidden, "card_b": visible, "ok": true}]
+	var intercepted: Array = []
+	game._christine_ei_override = func(c, _actor, _skill, _valid):
+		intercepted.append([c, steve.steve_learned_skill, hidden.sub_type, max_player.determined_cards.has(fee)])
+		return "decline"
+	game._hand_discard_override = func(_snapshot, _count, _mandatory): return []
+	await game._commit_lanzhonghou_swap(max_player, steve, target, pending.duplicate(), func(): return true)
+	check(intercepted.is_empty() and steve.steve_learned_skill == "苕" and max_player.determined_cards.has(fee),
+		"UB-Q42 cancelling the fee selection leaves Study, the fee and the interception window untouched")
+	game._hand_discard_override = Callable()
 	await game._commit_lanzhonghou_swap(max_player, steve, target, pending, func(): return true)
+	check(intercepted == [[christine, "没用", CardData.CardSubType.CALAMITY_SWORD, true]],
+		"UB-Q42 Max's confirmed swap triggers Study and declares the hidden weapon before an unpaid interception")
 	check(pre_swap == [["没用", hidden, visible, "没用"]]
 		and hidden.sub_type == CardData.CardSubType.CALAMITY_SWORD,
 		"C-S4c Steve declares in his original weapon slot before Max swaps")
 	check(steve.get_equipment_card("weapon") == visible and target.get_equipment_card("weapon") == hidden
 		and not max_player.determined_cards.has(fee) and pending.is_empty(),
 		"C-S4c paid swap moves the same two equipment cards after declaration")
+	game._lanzhonghou_used = false
+	steve.steve_learned_skill = "èi"
+	max_player.determined_cards.append(CardBase.create(CardData.CardSubType.STRIKE))
+	var second_swap = [{"zone": "weapon", "slot_a": "weapon", "slot_b": "weapon", "a": steve, "b": target,
+		"card_a": visible, "card_b": hidden, "ok": true}]
+	intercepted.clear()
+	await game._commit_lanzhonghou_swap(max_player, steve, target, second_swap, func(): return true)
+	check(intercepted.size() == 1 and intercepted[0][0] == christine and intercepted[0][1] == "没用"
+		and steve.get_equipment_card("weapon") == hidden,
+		"UB-Q42 the next-seat Steve already holds Meiyong and receives no Ei offer")
 	await dispose_game(game)
 
 func check_steve_learned_awakening():
