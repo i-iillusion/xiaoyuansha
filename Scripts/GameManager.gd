@@ -11728,8 +11728,6 @@ func _on_tony_final_death(victim: Player) -> void:
 		if u != victim:
 			u.playing_basketball = false
 			u.basketball_marks = 0
-	if not players.any(func(body): return body.steve_learning_enabled and body.steve_learned_skill == "篮球"):
-		_clear_steve_basketball_marks()
 
 func _tony_give_targets(owner: Player) -> Array[Player]:
 	var targets: Array[Player] = []

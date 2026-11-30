@@ -79,6 +79,7 @@ func run():
 	await check_steve_learns_from_basketball_strike()
 	await check_steve_basketball_survives_tony()
 	await check_basketball_source_choice()
+	await check_inactive_steve_basketball_source()
 	await check_steve_learned_awakening()
 	await check_steve_dual_overlord_duel()
 	await check_steve_suspended_overlord()
@@ -830,6 +831,57 @@ func check_basketball_source_choice():
 			"UB-Q58 replacing Steve's held skill removes just his source while Tony lives")
 		bridge.game = null
 		bridge.queue_free()
+		await dispose_game(game)
+
+func check_inactive_steve_basketball_source():
+	for transition in ["death", "sage", "seal"]:
+		var game: GameManager = tim_fixture(self)
+		game.lan_enabled = false
+		var tony: Player = game.players[0]
+		var holder: Player = game.players[2]
+		var steve: Player = game.players[4]
+		tony.general_name = "托尼·巴斯基得博"
+		tony.tony_basketball_enabled = true
+		steve.general_name = "史蒂夫·UB"
+		steve.steve_learning_enabled = true
+		steve.capture_game_start_state()
+		steve.steve_learned_skill = "篮球"
+		holder.gain_basketball_marks(1, true)
+		holder.gain_steve_basketball_marks(1)
+		game.turn_manager.current_player_idx = holder.seat_index
+		game.turn_manager.play_actor_idx = holder.seat_index
+		game._rescue_choice_override = func(_rescuer, _dying, _opts): return -1
+		game._tim_breath_ask_override = func(_tim, _actor, _skill, _valid): return false
+		check(game._basketball_strike_sources(holder) == [tony, steve], "both sources are initially usable")
+		match transition:
+			"death":
+				steve.hp = 1
+				await game._deal_damage_result(null, steve, 1, PHYSICAL)
+				check(steve.is_dead(), "UB-Q61 Steve reaches final death")
+			"sage":
+				await game._do_sage_save(steve)
+				check(steve.steve_learned_skill.is_empty(), "UB-Q61 Sage resets Steve's learned skill")
+			"seal":
+				steve.philipp_sealed = true
+				game._on_tony_sealed(steve)
+		check(holder.basketball_marks == 1 and holder.steve_basketball_marks == 1
+			and holder.playing_basketball and holder.playing_steve_basketball
+			and game._basketball_strike_sources(holder) == [tony],
+			"UB-Q61/Q62 %s preserves issued markers but makes Steve's source unusable" % transition)
+		if transition == "death":
+			await dispose_game(game)
+			continue
+		if transition == "sage":
+			tony.hp = 1
+			await game._deal_damage_result(null, tony, 1, PHYSICAL)
+			check(tony.is_dead() and holder.basketball_marks == 0 and holder.steve_basketball_marks == 1
+				and game._basketball_strike_sources(holder).is_empty(),
+				"UB-Q61 Tony later dies without deleting Steve's inactive marker")
+			await game._learn_steve_skill(holder, "篮球")
+		else:
+			steve.philipp_sealed = false
+		check(game._basketball_strike_sources(holder).has(steve) and holder.steve_basketball_marks == 1,
+			"UB-Q61/Q62 Steve's existing marker becomes usable again with the active skill")
 		await dispose_game(game)
 
 func check_steve_learned_awakening():
