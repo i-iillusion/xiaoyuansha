@@ -82,6 +82,7 @@ func run():
 	await check_inactive_steve_basketball_source()
 	await check_phase_dive_teaches_steve_before_interception()
 	await check_steve_phase_dive_after_breath()
+	await check_steve_phase_dive_into_overlord()
 	await check_steve_learned_awakening()
 	await check_steve_dual_overlord_duel()
 	await check_steve_suspended_overlord()
@@ -956,6 +957,40 @@ func check_steve_phase_dive_after_breath():
 		check(target.hp == hp - (1 if breath else 2),
 			"UB-Q63 the later Duel deals one after losing Dive and two while keeping it")
 		await dispose_game(game)
+
+func check_steve_phase_dive_into_overlord():
+	var game: GameManager = tim_fixture(self)
+	game.lan_enabled = false
+	var steve: Player = game.players[0]
+	var sunny: Player = game.players[4]
+	var jackie: Player = game.players[2]
+	var next_target: Player = game.players[3]
+	steve.general_name = "史蒂夫·UB"
+	steve.steve_learning_enabled = true
+	sunny.general_name = "桑尼·泰姆"
+	sunny.sunny_time_phase_dive_enabled = true
+	jackie.general_name = "杰基·斯特朗"
+	game._tim_breath_ask_override = func(_responder, _actor, _skill, _valid): return false
+	game._sunny_time_phase_dive_override = func(_actor, _valid): return 2
+	game.turn_manager.current_phase = TurnManager.Phase.START
+	var current = func(): return true
+	game.turn_manager.current_player_idx = sunny.seat_index
+	await game._run_sunny_time_phase_dive(sunny, current)
+	game.turn_manager.current_player_idx = steve.seat_index
+	game.turn_manager.turn_id += 1
+	await game._run_sunny_time_phase_dive(steve, current)
+	game.turn_manager.current_phase = TurnManager.Phase.PLAY
+	var jackie_hp = jackie.hp
+	var steve_hp = steve.hp
+	await game._play_duel(steve, jackie)
+	check(steve.has_steve_borrowed_skill("霸王") and steve.active_phase_dive_mode(game.turn_manager.turn_id) == 0,
+		"UB-Q64 Jackie's Overlord changes Steve's skill during the Duel")
+	check(jackie.hp == jackie_hp - 2 and steve.hp == steve_hp,
+		"UB-Q64 the committed Duel retains its bonus while an empty-handed Jackie responds first")
+	var hp = next_target.hp
+	await game._play_duel(steve, next_target)
+	check(next_target.hp == hp - 1, "UB-Q64 a later Duel does not inherit the previous Duel's bonus")
+	await dispose_game(game)
 
 func check_steve_learned_awakening():
 	for starts_empty in [false, true]:

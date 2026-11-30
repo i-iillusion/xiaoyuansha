@@ -7837,6 +7837,7 @@ func _resolve_chain_propagation(source: Player, damaged: Player, amount: int, el
 func _play_duel(attacker: Player, target: Player, ignore_distance: bool = false, disable_response: bool = false, ignore_target_restrictions: bool = false):
 	var response_revision = turn_manager.get_context_revision()
 	var boosted_duel = _sally_response_count(attacker) == 2
+	# UB-Q64: this Duel keeps its committed bonus if responding to it changes Steve's learned skill.
 	var phase_dive = attacker.active_phase_dive_mode(turn_manager.turn_id) if _skill_active_for_turn(attacker, "相位俯冲") else 0
 	var unrespondable = disable_response or phase_dive == 1
 	var duel_bonus = 1 if phase_dive == 2 else 0
