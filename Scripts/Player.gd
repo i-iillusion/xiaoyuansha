@@ -164,7 +164,8 @@ var christine_ei_used_turn := -1
 var ei_disabled_skills: Dictionary = {}
 
 func has_christine_yourong() -> bool:
-	return christine_yourong_enabled and has_general_skill("克莉丝汀·艾") and not is_dead() and not unit_disappeared
+	return not is_dead() and not unit_disappeared \
+		and ((christine_yourong_enabled and has_general_skill("克莉丝汀·艾")) or has_steve_borrowed_skill("有容"))
 
 func has_christine_ei() -> bool:
 	return not is_dead() and not unit_disappeared \

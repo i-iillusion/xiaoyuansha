@@ -1656,6 +1656,8 @@ func _draw_phase_cards(p: Player, apply_supply: bool = true) -> bool:
 			var ei_yr = await _check_christine_ei(p, "有容")
 			if ei_yr == CHOICE_INVALID: return false
 			if ei_yr == 0:
+				if await _learn_steve_skill(p, "有容") == CHOICE_INVALID:
+					return false
 				draw_count += 1
 				if apply_supply and turn_manager._standalone_play_frame.is_empty():
 					p.christine_yourong_turn = turn_manager.turn_id
@@ -2755,8 +2757,9 @@ func _do_end(pid: int):
 	# Q7/Q11: dead turn holders and flipped whole-turn skips still settle.
 	# The real counter-response continuation must finish before next_turn.
 	if not turn_manager.skip_full_turn and is_instance_valid(ending_body) and ending_body.is_alive() \
-			and ending_body.has_christine_yourong() and ending_body.christine_yourong_turn == turn \
-			and ending_body.christine_ei_used_turn != turn and _skill_active_for_turn(ending_body, "有容"):
+			and ending_body.christine_yourong_turn == turn and ending_body.christine_ei_used_turn != turn \
+			and (ending_body.has_steve_learning() \
+				or (ending_body.has_christine_yourong() and _skill_active_for_turn(ending_body, "有容"))):
 		ending_body.christine_yourong_turn = -1
 		ending_body.lose_hp(1)
 		_public_result("%s 的【有容】结算：本回合未使用【èi】，失去1点体力" % ending_body.player_name)

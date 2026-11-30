@@ -72,6 +72,8 @@ func run():
 	await check_steve_borrowed_gift(true)
 	await check_steve_borrowed_gift(false)
 	await check_steve_borrowed_judge_and_play_gifts()
+	await check_steve_yourong_debt(false)
+	await check_steve_yourong_debt(true)
 	await check_steve_learned_awakening()
 	await check_steve_dual_overlord_duel()
 	await check_steve_suspended_overlord()
@@ -560,6 +562,64 @@ func check_steve_borrowed_judge_and_play_gifts():
 				and turns.current_phase == TurnManager.Phase.DISCARD,
 				"UB-Q51 Steve skips his own play phase after the original gift")
 		await dispose_game(game)
+
+func check_steve_yourong_debt(interrupted: bool):
+	var game: GameManager = tim_fixture(self)
+	game.lan_enabled = false
+	var christine: Player = game.players[0]
+	var tim: Player = game.players[1]
+	var steve: Player = game.players[3]
+	var jackie: Player = game.players[4]
+	var turns = game.turn_manager
+	turns.phase_changed.disconnect(game._on_phase_changed)
+	christine.general_name = "克莉丝汀·艾"
+	christine.christine_yourong_enabled = true
+	steve.general_name = "史蒂夫·UB"
+	steve.steve_learning_enabled = true
+	steve.hp -= 1
+	jackie.general_name = "杰基·斯特朗"
+	var peach = CardBase.create(CardData.CardSubType.PEACH)
+	tim.determined_cards.append(peach)
+	var response_hand_sizes: Array[int] = []
+	game._christine_yourong_override = func(_who, _granted, _valid): return true
+	game._tim_breath_ask_override = func(responder, actor, skill, _valid):
+		if not interrupted or responder != tim or actor != steve or skill != "有容": return false
+		response_hand_sizes.append(steve.hand_size())
+		return true
+	game._rps_override = func(body):
+		return GameManager.RPS_ROCK if body == tim else GameManager.RPS_SCISSORS
+	game._tim_breath_win_override = func(_tim, _actor, _options, _valid):
+		return {"mode": "card", "sub": CardData.CardSubType.PEACH}
+	turns.current_player_idx = christine.seat_index
+	turns.current_phase = TurnManager.Phase.DRAW
+	check(await game._draw_phase_cards(christine) and christine.hand_size() == 3
+		and steve.has_steve_borrowed_skill("有容") and steve.christine_yourong_turn == -1,
+		"UB-Q52 a real native Yourong teaches Steve without copying the owner's debt")
+	turns.turn_id += 1
+	turns.current_player_idx = steve.seat_index
+	await game._do_draw(steve.seat_index)
+	check(steve.hand_size() == 3 and steve.christine_yourong_turn == turns.turn_id,
+		"UB-Q52 Steve receives the real extra draw and records his own debt")
+	var expected_skill = "呼吸" if interrupted else "霸王"
+	if interrupted:
+		check(response_hand_sizes == [0] and steve.hp == steve.max_hp and game.deck.discard_top() == peach
+			and steve.has_steve_borrowed_skill(expected_skill) and not steve.has_christine_yourong(),
+			"UB-Q53 Tim's Peach replaces Yourong before any of the three cards is drawn")
+	else:
+		turns.play_actor_idx = steve.seat_index
+		game._set_input_player(steve)
+		game._ai_response_override = func(_view, _kind, _options): return -1
+		await game.execute_card_on_target(jackie, CardData.CardSubType.DUEL)
+		check(steve.has_steve_borrowed_skill(expected_skill) and not steve.has_christine_yourong()
+			and steve.christine_yourong_turn == turns.turn_id and steve.hand_size() == 2,
+			"UB-Q52 the paid Duel replaces Yourong with Overlord and retains the already-incurred debt")
+	var hp_before_end = steve.hp
+	turns.current_phase = TurnManager.Phase.END
+	await game._do_end(steve.seat_index)
+	check(steve.hp == hp_before_end - 1 and steve.christine_yourong_turn == -1
+		and steve.has_steve_borrowed_skill(expected_skill),
+		"UB-Q52 the original draw cost is paid once at the end despite the replacement")
+	await dispose_game(game)
 
 func check_steve_learned_awakening():
 	for starts_empty in [false, true]:
