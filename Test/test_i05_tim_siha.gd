@@ -273,7 +273,7 @@ func check_steve_sao_loss_during_equipment_swap():
 	await dispose_game(game)
 
 func check_steve_borrowed_swap():
-	for interrupt in [false, true]:
+	for outcome in ["decline", "win", "lose"]:
 		var game: GameManager = tim_fixture(self)
 		var tim: Player = game.players[1]
 		var steve: Player = game.players[2]
@@ -287,18 +287,30 @@ func check_steve_borrowed_swap():
 		var peach = CardBase.create(CardData.CardSubType.PEACH)
 		var crossbow = CardBase.create(CardData.CardSubType.LIANNU)
 		var sword = CardBase.create(CardData.CardSubType.QINGGANG_SWORD)
+		var tim_weapon = CardBase.create(CardData.CardSubType.GUDING_BLADE)
 		steve.determined_cards.append(fee)
 		tim.determined_cards.append(peach)
 		left.equip_card_to_slot("weapon", crossbow)
 		right.equip_card_to_slot("weapon", sword)
+		tim.equip_card_to_slot("weapon", tim_weapon)
+		var at_learning: Array = []
+		var note_learning = func():
+			if game.action_history.entries.is_empty():
+				return
+			var event = game.action_history.entries.back()
+			if event.actor == steve.seat_index and "【学习】取得【呼吸】" in event.text:
+				at_learning.append([left.get_equipment_card("weapon"), right.get_equipment_card("weapon"),
+					tim.get_equipment_card("weapon")])
+		game.action_history.changed.connect(note_learning)
 		game.turn_manager.current_player_idx = steve.seat_index
 		game.turn_manager.play_actor_idx = steve.seat_index
 		game._set_input_player(steve)
 		game._hand_discard_override = Callable()
 		game._tim_breath_ask_override = func(_tim, actor, skill, _valid):
-			return interrupt and actor == steve and skill == "没用" and game._lanzhonghou_used
+			return outcome != "decline" and actor == steve and skill == "没用" and game._lanzhonghou_used
 		game._rps_override = func(body):
-			return GameManager.RPS_ROCK if body == tim else GameManager.RPS_SCISSORS
+			var winner = tim if outcome == "win" else steve
+			return GameManager.RPS_ROCK if body == winner else GameManager.RPS_SCISSORS
 		game._tim_breath_win_override = func(_tim, _actor, _options, _valid):
 			return {"mode": "card", "sub": CardData.CardSubType.PEACH}
 		var bridge = LanGameBridge.new()
@@ -324,15 +336,25 @@ func check_steve_borrowed_swap():
 		check(game._lanzhonghou_used and not steve.determined_cards.has(fee)
 			and game._lanzhonghou_execution_owner == -1 and bridge.input_owner() == seat,
 			"UB-Q44 the confirmed payment and phase allowance persist after returning input")
-		check(left.get_equipment_card("weapon") == (crossbow if interrupt else sword)
-			and right.get_equipment_card("weapon") == (sword if interrupt else crossbow)
-			and steve.hp == (steve.max_hp if interrupt else steve.max_hp - 1)
-			and steve.has_steve_borrowed_skill("呼吸" if interrupt else "没用"),
-			"UB-Q44 only learning Breath cancels the original weapon exchange after the Peach")
+		var final_weapons = [left.get_equipment_card("weapon"), right.get_equipment_card("weapon"),
+			tim.get_equipment_card("weapon")]
+		var expected_weapons = {
+			"decline": [sword, crossbow, tim_weapon],
+			"win": [crossbow, sword, tim_weapon],
+			"lose": [tim_weapon, crossbow, sword],
+		}
+		check(final_weapons == expected_weapons[outcome] and tim.hp == tim.max_hp
+			and steve.hp == (steve.max_hp if outcome == "win" else steve.max_hp - 1)
+			and steve.has_steve_borrowed_skill("没用" if outcome == "decline" else "呼吸"),
+			"UB-Q44/Q45 borrowed swap settles the %s branch with the exact original weapons" % outcome)
+		if outcome == "lose":
+			check(at_learning == [expected_weapons.lose],
+				"UB-Q45 the three-card rotation has already completed at the instant Steve learns Breath")
 		await game._learn_steve_skill(tim, "没用")
 		await game._on_lanzhonghou_skill_clicked(steve)
 		check(not game._is_lanzhonghou_targeting and game._lanzhonghou_used,
 			"UB-Q44 relearning the skill does not restore its phase allowance")
+		game.action_history.changed.disconnect(note_learning)
 		bridge.game = null
 		bridge.queue_free()
 		await dispose_game(game)

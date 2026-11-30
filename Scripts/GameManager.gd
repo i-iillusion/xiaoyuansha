@@ -13517,12 +13517,18 @@ func _check_tim_breath(actor: Player, skill_id: String, current_targets: Array =
 			continue
 		if ei_b == CHOICE_INVALID or not breath_valid.call():
 			return CHOICE_INVALID
-		if await _learn_steve_skill(tim, "呼吸") == CHOICE_INVALID or not breath_valid.call():
-			return CHOICE_INVALID
+		# UB-Q45: the borrowed equipment exchange completes its loss branch before Study replaces it.
+		var defer_swap_learning = skill_id == "没用" and actor.has_steve_borrowed_skill("没用")
+		if not defer_swap_learning:
+			if await _learn_steve_skill(tim, "呼吸") == CHOICE_INVALID or not breath_valid.call():
+				return CHOICE_INVALID
 		var rps_res = await _do_ping_dian(tim, actor, breath_valid)
 		if rps_res == RPS_INVALID or not breath_valid.call():
 			return CHOICE_INVALID
 		if rps_res == RPS_WIN:
+			if defer_swap_learning:
+				if await _learn_steve_skill(tim, "呼吸") == CHOICE_INVALID or not breath_valid.call():
+					return CHOICE_INVALID
 			_history_event("skill", "%s 发动【呼吸】拼点获胜（对 %s 的【%s】）" % [tim.player_name, actor.player_name, skill_id], tim, [actor])
 			# The reward may trigger another Pat Chest by the same actor.
 			if skill_id == "拍胸脯":
@@ -13539,6 +13545,9 @@ func _check_tim_breath(actor: Player, skill_id: String, current_targets: Array =
 				lr = await lose_handler.call(tim)
 			if typeof(lr) == TYPE_INT and lr == CHOICE_INVALID:
 				return CHOICE_INVALID
+			if defer_swap_learning:
+				if await _learn_steve_skill(tim, "呼吸") == CHOICE_INVALID or not breath_valid.call():
+					return CHOICE_INVALID
 			if int(lr) == 0 and not _game_over and is_instance_valid(tim) and not tim.is_dead():
 				var hp_res = await _tim_breath_lose_hp(tim)
 				if typeof(hp_res) == TYPE_INT and hp_res == CHOICE_INVALID:
