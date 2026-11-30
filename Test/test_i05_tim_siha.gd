@@ -83,6 +83,8 @@ func run():
 	await check_phase_dive_teaches_steve_before_interception()
 	await check_steve_phase_dive_after_breath()
 	await check_steve_phase_dive_into_overlord()
+	await check_steve_learns_from_english()
+	await check_steve_learns_from_shensu()
 	await check_steve_learned_awakening()
 	await check_steve_dual_overlord_duel()
 	await check_steve_suspended_overlord()
@@ -991,6 +993,105 @@ func check_steve_phase_dive_into_overlord():
 	await game._play_duel(steve, next_target)
 	check(next_target.hp == hp - 1, "UB-Q64 a later Duel does not inherit the previous Duel's bonus")
 	await dispose_game(game)
+
+func check_steve_learns_from_english():
+	var game: GameManager = tim_fixture(self)
+	game.lan_enabled = false
+	var philipp: Player = game.players[3]
+	var steve: Player = game.players[4]
+	var target: Player = game.players[2]
+	philipp.general_name = "菲利普·霓虹"
+	philipp.philipp_english_enabled = true
+	steve.general_name = "史蒂夫·UB"
+	steve.steve_learning_enabled = true
+	steve.steve_learned_skill = "èi"
+	steve.hand.append(null)
+	game.turn_manager.current_player_idx = philipp.seat_index
+	game.turn_manager.play_actor_idx = philipp.seat_index
+	game._tim_breath_ask_override = func(_responder, _actor, _skill, _valid): return false
+	var strike = CardBase.create(CardData.CardSubType.STRIKE)
+	var action = game._record_card_action(philipp, strike)
+	game._ai_response_override = func(_view, _kind, _options): return -1
+	check(await game._before_philipp_english(action, strike.sub_type, [target]) == 0
+		and steve.steve_learned_skill == "èi" and not action.philipp_unrespondable,
+		"UB-Q54 declining Japanese English keeps the old Study skill and the card response window")
+	game._ai_response_override = func(_view, _kind, options): return options[0]
+	check(await game._before_philipp_english(action, strike.sub_type, [target]) == 0
+		and steve.has_steve_borrowed_skill("日式英语") and steve.hand_size() == 1
+		and action.philipp_unrespondable and philipp.philipp_english_round == game.turn_manager.rounds.round_id,
+		"UB-Q54 Japanese English teaches Steve before the interception window and then applies once")
+	await game._complete_card_actions([action])
+	game.turn_manager.current_player_idx = steve.seat_index
+	game.turn_manager.play_actor_idx = steve.seat_index
+	var steve_strike = CardBase.create(CardData.CardSubType.STRIKE)
+	var steve_action = game._record_card_action(steve, steve_strike)
+	check(await game._before_philipp_english(steve_action, steve_strike.sub_type, [target]) == 0
+		and steve_action.philipp_unrespondable and steve.philipp_english_round == philipp.philipp_english_round,
+		"UB-Q54 Steve can use borrowed Japanese English in the same round as Philipp")
+	await game._complete_card_actions([steve_action])
+	var duel = CardBase.create(CardData.CardSubType.DUEL)
+	var second = game._record_card_action(steve, duel)
+	check(await game._before_philipp_english(second, duel.sub_type, [target]) == 0 and not second.philipp_unrespondable,
+		"UB-Q54 Steve's own once-per-round Japanese English limit still applies")
+	await game._complete_card_actions([second])
+	await dispose_game(game)
+
+func check_steve_learns_from_shensu():
+	for option in [1, 2]:
+		var game: GameManager = tim_fixture(self)
+		game.lan_enabled = false
+		var bill: Player = game.players[0]
+		var target: Player = game.players[2]
+		var steve: Player = game.players[4]
+		bill.general_name = "比尔·盖伊"
+		bill.judgment_cards.append(CardBase.create(CardData.CardSubType.LIGHTNING))
+		steve.general_name = "史蒂夫·UB"
+		steve.steve_learning_enabled = true
+		steve.steve_learned_skill = "èi"
+		steve.hand.append(null)
+		game.turn_manager.current_phase = TurnManager.Phase.START
+		game._tim_breath_ask_override = func(_responder, _actor, _skill, _valid): return false
+		game._shensu_override = func(): return false
+		check(await game._maybe_shensu(bill) == 0 and steve.steve_learned_skill == "èi",
+			"UB-Q54 declining Shensu does not change Study")
+		game._shensu_override = func(): return true
+		game._shensu_option_override = func(): return option
+		game._shensu_target_override = func(): return target
+		var hp = target.hp
+		check(await game._maybe_shensu(bill) == 1 and steve.has_steve_borrowed_skill("神速") and steve.hand_size() == 1
+			and game.turn_manager.skip_judge_phase == (option == 1) and target.hp == hp - (1 if option == 1 else 0)
+			and game.turn_manager.skip_play_discard_phase == (option == 2) and bill.shensu_penalty == (1 if option == 2 else 0),
+			"UB-Q54 each confirmed Shensu branch teaches Steve before interception and applies only its own result")
+		game.turn_manager.current_player_idx = steve.seat_index
+		game.turn_manager.play_actor_idx = steve.seat_index
+		game.turn_manager.turn_id += 1
+		game.turn_manager.skip_judge_phase = false
+		game.turn_manager.skip_play_discard_phase = false
+		steve.judgment_cards.append(CardBase.create(CardData.CardSubType.LIGHTNING))
+		hp = target.hp
+		check(await game._maybe_shensu(steve) == 1 and target.hp == hp - (1 if option == 1 else 0)
+			and game.turn_manager.skip_judge_phase == (option == 1)
+			and game.turn_manager.skip_play_discard_phase == (option == 2) and steve.shensu_penalty == (1 if option == 2 else 0),
+			"UB-Q65 Steve can use either Shensu branch on his own START")
+		if option == 2:
+			game.turn_manager.current_phase = TurnManager.Phase.DRAW
+			var hand_before = steve.hand_size()
+			check(await game._draw_phase_cards(steve) and steve.hand_size() == hand_before + 2 and steve.shensu_penalty == 1,
+				"UB-Q65 the activation turn draws two and keeps the debt")
+			game.turn_manager.current_player_idx = bill.seat_index
+			await game._learn_steve_skill(bill, "女人")
+			game.turn_manager.current_player_idx = steve.seat_index
+			game.turn_manager.turn_id += 1
+			game._reset_turn_flags()
+			hand_before = steve.hand_size()
+			check(steve.steve_learned_skill == "女人" and await game._draw_phase_cards(steve)
+				and steve.hand_size() == hand_before + 1 and steve.shensu_penalty == 0,
+				"UB-Q65 Steve repays the entire debt at the next draw despite changing skills")
+			game.turn_manager.turn_id += 1
+			hand_before = steve.hand_size()
+			check(await game._draw_phase_cards(steve) and steve.hand_size() == hand_before + 2,
+				"UB-Q65 normal draws resume after repayment")
+		await dispose_game(game)
 
 func check_steve_learned_awakening():
 	for starts_empty in [false, true]:

@@ -126,7 +126,7 @@ var philipp_english_enabled := false
 var philipp_english_round := -1
 
 func has_philipp_english() -> bool:
-	return philipp_english_enabled and has_general_skill("菲利普·霓虹")
+	return (philipp_english_enabled and has_general_skill("菲利普·霓虹")) or has_steve_borrowed_skill("日式英语")
 
 var philipp_han_enabled := false
 var philipp_han_marks := 0

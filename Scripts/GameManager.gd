@@ -1373,7 +1373,7 @@ func _do_start_pending(pid: int, generation: int):
 	if not current.call(): return
 	# 【神速】（比尔·盖伊）：回合开始阶段二选一（跳过判定+视为出杀 / 跳出牌弃牌+摸牌减益）
 	# （武将牌反面跳过整回合时不询问）
-	if p.has_general_skill("比尔·盖伊") and p.is_alive() and not turn_manager.skip_full_turn:
+	if _has_shensu(p) and p.is_alive() and not turn_manager.skip_full_turn:
 		if await _maybe_shensu(p) == CHOICE_INVALID: return
 	if not current.call(): return
 	# 【烂忠厚】（麦克斯·欧尼斯特）：回合开始阶段可摸一张牌并选择跳过自己的一个阶段
@@ -1678,7 +1678,7 @@ func _draw_phase_cards(p: Player, apply_supply: bool = true) -> bool:
 		_update_debug("【兵粮寸断】生效，摸牌阶段少摸一张")
 	# 【神速】（比尔·盖伊）选项2 的减益结算：非发动回合的摸牌阶段按累计欠账扣减后清零
 	# （选2 的当回合摸牌不受影响，减益顺延到之后第一个未发动的回合，一次扣清；下限 0 张）
-	if p.general_name == "比尔·盖伊" and p.shensu_penalty > 0:
+	if p.shensu_penalty > 0:
 		if _benny_has_skill_loss(p, "神速"):
 			p.shensu_postponed_penalty = p.shensu_penalty
 		else:
@@ -3992,7 +3992,7 @@ func _before_philipp_english(action: CardActionEvent, effective: int, targets: A
 	if not current.call(): return CHOICE_INVALID
 	_input_seat = previous
 	if answer == 0 and allowed.call():
-		var ei_eng = await _check_christine_ei(p, "日式英语")
+		var ei_eng = await _check_confirmed_skill_ei(p, "日式英语", allowed)
 		if ei_eng == CHOICE_INVALID: return CHOICE_INVALID
 		if ei_eng == 0 and allowed.call():
 			p.philipp_english_round = played_round
@@ -14999,6 +14999,9 @@ func _execute_campus_pending(p: Player, target: Player, owner: int) -> void:
 # ============================
 
 # 回合开始询问：是否发动（玩家0弹窗 / 测试钩子；AI 暂不主动发动）
+func _has_shensu(p: Player) -> bool:
+	return p.has_general_skill("比尔·盖伊") or p.has_steve_borrowed_skill("神速")
+
 func _maybe_shensu(p: Player) -> int:
 	if _benny_has_skill_loss(p, "神速"): return 0
 	if _shensu_execution_owner != -1: return CHOICE_INVALID
@@ -15012,7 +15015,7 @@ func _maybe_shensu(p: Player) -> int:
 func _maybe_shensu_pending(p: Player, owner: int) -> int:
 	var revision = turn_manager.get_context_revision()
 	var valid = func():
-		return not _game_over and _has_character_body(p) and p.is_alive() and p.has_general_skill("比尔·盖伊") \
+		return not _game_over and _has_character_body(p) and p.is_alive() and _has_shensu(p) \
 			and not _benny_has_skill_loss(p, "神速") \
 			and _shensu_execution_owner == owner and _shensu_execution_generation == owner \
 			and turn_manager.same_effect_context(revision) and turn_manager.current_player_idx == p.seat_index \
@@ -15053,8 +15056,11 @@ func _maybe_shensu_pending(p: Player, owner: int) -> int:
 			_sync_all_ui()
 			return 0
 		if not _shensu_strike_target_valid(p, target) or p.judgment_cards.is_empty(): return CHOICE_INVALID
-		var ei_ss1 = await _check_christine_ei(p, "神速")
+		var confirmed = func(): return valid.call() and not p.judgment_cards.is_empty() \
+			and _shensu_strike_target_valid(p, target)
+		var ei_ss1 = await _check_confirmed_skill_ei(p, "神速", confirmed)
 		if ei_ss1 != 0: return CHOICE_INVALID if ei_ss1 == CHOICE_INVALID else 0
+		if not confirmed.call(): return CHOICE_INVALID
 		turn_manager.skip_judge_phase = true
 		var shensu_targets: Array[Player] = [target]
 		var lose_ss1 = func(t: Player) -> int:
@@ -15068,8 +15074,9 @@ func _maybe_shensu_pending(p: Player, owner: int) -> int:
 			_public_result("%s 发动【神速】选项1：跳过判定阶段，对 %s 视为打出一张无距离限制的【杀】！" % [p.player_name, st.player_name])
 			await _execute_shensu_strike(p, st)
 	elif option == 2:
-		var ei_ss2 = await _check_christine_ei(p, "神速")
+		var ei_ss2 = await _check_confirmed_skill_ei(p, "神速", valid)
 		if ei_ss2 != 0: return CHOICE_INVALID if ei_ss2 == CHOICE_INVALID else 0
+		if not valid.call(): return CHOICE_INVALID
 		p.shensu_penalty += 1
 		p.shensu_used_this_turn = true
 		turn_manager.skip_play_discard_phase = true
@@ -15167,7 +15174,7 @@ func _on_shensu_target_click(target: Player):
 
 # 神速杀：视为使用普通【杀】（无距离限制）；不耗手牌、不占杀次数；酒/武器/防具正常结算
 func _execute_shensu_strike(p: Player, target: Player) -> void:
-	if not p.has_general_skill("比尔·盖伊") or not p.is_alive() or not target.is_alive() or _benny_has_skill_loss(p, "Gay"):
+	if not _has_shensu(p) or not p.is_alive() or not target.is_alive() or _benny_has_skill_loss(p, "神速"):
 		return
 	if _awake_blocks(target, 1): return
 	var declared: Array[Player] = [target]
