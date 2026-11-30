@@ -74,6 +74,8 @@ func run():
 	await check_steve_borrowed_judge_and_play_gifts()
 	await check_steve_yourong_debt(false)
 	await check_steve_yourong_debt(true)
+	await check_steve_yourong_before_interception()
+	await check_steve_summon_confirmation_before_interception()
 	await check_steve_learned_awakening()
 	await check_steve_dual_overlord_duel()
 	await check_steve_suspended_overlord()
@@ -619,6 +621,63 @@ func check_steve_yourong_debt(interrupted: bool):
 	check(steve.hp == hp_before_end - 1 and steve.christine_yourong_turn == -1
 		and steve.has_steve_borrowed_skill(expected_skill),
 		"UB-Q52 the original draw cost is paid once at the end despite the replacement")
+	await dispose_game(game)
+
+func check_steve_yourong_before_interception():
+	for accept in [false, true]:
+		var game: GameManager = tim_fixture(self)
+		game.lan_enabled = false
+		var christine: Player = game.players[0]
+		var steve: Player = game.players[3]
+		christine.general_name = "克莉丝汀·艾"
+		christine.christine_yourong_enabled = true
+		christine.christine_ei_enabled = true
+		steve.general_name = "史蒂夫·UB"
+		steve.steve_learning_enabled = true
+		steve.steve_learned_skill = "èi"
+		var fee = CardBase.create(CardData.CardSubType.PEACH)
+		steve.determined_cards.append(fee)
+		var offers: Array[Player] = []
+		game._christine_yourong_override = func(_who, _granted, _valid): return accept
+		game._tim_breath_ask_override = func(_tim, _actor, _skill, _valid): return false
+		game._christine_ei_override = func(responder, _actor, _skill, _valid):
+			offers.append(responder)
+			return "discard"
+		game.turn_manager.current_phase = TurnManager.Phase.DRAW
+		check(await game._draw_phase_cards(christine) and christine.hand_size() == (3 if accept else 2)
+			and steve.has_steve_borrowed_skill("有容" if accept else "èi")
+			and steve.determined_cards == [fee] and offers.is_empty(),
+			"UB-Q54 only confirmed Yourong teaches Steve before he could use the old Ei")
+		await dispose_game(game)
+
+func check_steve_summon_confirmation_before_interception():
+	var game: GameManager = tim_fixture(self)
+	game.lan_enabled = false
+	var chris: Player = game.players[3]
+	var steve: Player = game.players[4]
+	chris.general_name = "克里斯·西弗"
+	chris.fire_dragon_eggs = 1
+	chris.hand.assign([null, null, null])
+	steve.general_name = "史蒂夫·UB"
+	steve.steve_learning_enabled = true
+	steve.steve_learned_skill = "èi"
+	steve.hand.append(null)
+	game.turn_manager.current_player_idx = chris.seat_index
+	game.turn_manager.play_actor_idx = chris.seat_index
+	game._tim_breath_ask_override = func(_tim, _actor, _skill, _valid): return false
+	var offers: Array[Player] = []
+	game._christine_ei_override = func(responder, _actor, _skill, _valid):
+		offers.append(responder)
+		return "discard"
+	game._hand_discard_override = func(_snapshot, _count, _mandatory): return []
+	check(await game._perform_summon_dragon(chris) == 0 and offers.is_empty()
+		and steve.has_steve_borrowed_skill("èi") and chris.fire_dragon_eggs == 1 and chris.hand_size() == 3,
+		"UB-Q54 unconfirmed hatching does not teach Fire Dragon or ask for Ei")
+	game._hand_discard_override = func(snapshot, count, _mandatory): return snapshot.defaults(count)
+	check(await game._perform_summon_dragon(chris) == 1 and offers.is_empty()
+		and steve.has_steve_borrowed_skill("火龙") and steve.hand_size() == 1 and chris.hand_size() == 0
+		and chris.fire_dragon_eggs == 0 and game.fire_dragon_state.has_dragon(chris),
+		"UB-Q54 confirmed hatching teaches before Ei, then pays and summons")
 	await dispose_game(game)
 
 func check_steve_learned_awakening():

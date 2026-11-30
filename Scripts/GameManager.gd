@@ -1653,11 +1653,9 @@ func _draw_phase_cards(p: Player, apply_supply: bool = true) -> bool:
 		var yourong = await _ask_christine_yourong(p, not apply_supply)
 		if yourong == CHOICE_INVALID: return false
 		if yourong == 1:
-			var ei_yr = await _check_christine_ei(p, "有容")
+			var ei_yr = await _check_confirmed_skill_ei(p, "有容")
 			if ei_yr == CHOICE_INVALID: return false
 			if ei_yr == 0:
-				if await _learn_steve_skill(p, "有容") == CHOICE_INVALID:
-					return false
 				draw_count += 1
 				if apply_supply and turn_manager._standalone_play_frame.is_empty():
 					p.christine_yourong_turn = turn_manager.turn_id
@@ -1755,7 +1753,7 @@ func _steal_medicine_pending(p: Player, lease: int) -> int:
 	for target in selected:
 		if not target is Player or not candidates.has(target) or checked.has(target): return CHOICE_INVALID
 		checked.append(target)
-	var ei_med = await _check_christine_ei(p, "偷药品")
+	var ei_med = await _check_confirmed_skill_ei(p, "偷药品", unchanged)
 	if ei_med == CHOICE_INVALID: return CHOICE_INVALID
 	if ei_med == 1 or _benny_has_skill_loss(p, "偷药品"): return 0
 	var lose_med = func(t: Player) -> int:
@@ -1875,11 +1873,10 @@ func _spend_egg_to_heal(p: Player, allowed: Callable) -> bool:
 	var generation = _dying_lifecycle_generation
 	var revision = turn_manager.get_context_revision()
 	var reset = p.general_reset_revision
-	if await _check_christine_ei(p, "火龙") != 0 or not allowed.call() or p.general_reset_revision != reset \
+	if await _check_confirmed_skill_ei(p, "火龙", allowed) != 0 or not allowed.call() or p.general_reset_revision != reset \
 			or not fire_dragon_state.spend_egg(p):
 		return false
-	if await _learn_steve_skill(p, "火龙") == CHOICE_INVALID \
-			or await _check_tim_breath(p, "火龙", [p]) == CHOICE_INVALID or _game_over \
+	if await _check_tim_breath(p, "火龙", [p]) == CHOICE_INVALID or _game_over \
 			or generation != _dying_lifecycle_generation or not turn_manager.same_effect_context(revision) \
 			or not _has_character_body(p) or p.is_dead() or p.general_reset_revision != reset:
 		return false
@@ -1918,8 +1915,6 @@ func _on_summon_dragon_clicked(p: Player) -> int:
 # Shared transaction, not a bypass of skill eligibility or original-card costs.
 func _perform_summon_dragon(p: Player) -> int:
 	if not _can_summon_dragon(p) or not _skill_active_for_turn(p, "火龙") or _play_skill_execution_busy(): return CHOICE_INVALID
-	var ei_sd = await _check_christine_ei(p, "火龙")
-	if ei_sd != 0: return CHOICE_INVALID if ei_sd == CHOICE_INVALID else 0
 	_summon_dragon_serial += 1
 	var lease = _summon_dragon_serial
 	_summon_dragon_pending[p] = lease
@@ -1941,9 +1936,14 @@ func _summon_dragon_pending_choice(p: Player, lease: int) -> int:
 			and not _benny_has_skill_loss(p, "火龙") and turn_manager.same_effect_context(revision) and registry_generation == unit_registry.generation() \
 			and p.fire_dragon_eggs == eggs and fire_dragon_state.can_heal(p, p, TurnManager.Phase.PLAY) \
 			and not fire_dragon_state.has_dragon(p)
-	var payment = await _select_hand_discard_result(p, 3, false, valid)
+	var intercepted := [false]
+	var before_payment = func() -> bool:
+		var result = await _check_confirmed_skill_ei(p, "火龙", valid)
+		intercepted[0] = result == 1
+		return result == 0
+	var payment = await _select_hand_discard_result(p, 3, false, valid, null, "chixiong", STEP_SECONDS, before_payment)
 	if payment != HandDiscardOutcome.PAID:
-		return 0 if payment == HandDiscardOutcome.DECLINED else CHOICE_INVALID
+		return 0 if intercepted[0] or payment == HandDiscardOutcome.DECLINED else CHOICE_INVALID
 	if not valid.call():
 		push_error("Summon context changed during synchronous fee commit")
 		return CHOICE_INVALID
@@ -1953,8 +1953,7 @@ func _summon_dragon_pending_choice(p: Player, lease: int) -> int:
 	assert(paid_egg, "Validated summon must pay its egg")
 	if not paid_egg: return CHOICE_INVALID
 	# UB-Q18: replacing the skill after this payment does not cancel the summon.
-	if await _learn_steve_skill(p, "火龙") == CHOICE_INVALID \
-			or await _check_tim_breath(p, "火龙") == CHOICE_INVALID or _game_over \
+	if await _check_tim_breath(p, "火龙") == CHOICE_INVALID or _game_over \
 			or generation != _dying_lifecycle_generation or not turn_manager.same_effect_context(revision) \
 			or registry_generation != unit_registry.generation() or _summon_dragon_pending.get(p) != lease:
 		return CHOICE_INVALID
@@ -2941,7 +2940,7 @@ func _run_corruption_batch(actor: Player, batch: ExtraDrawBatch, valid: Callable
 	var choice=await _corruption_choice(actor,batch,"activate",valid)
 	if not valid.call() or choice not in [-1,0]: return CHOICE_INVALID
 	if choice==-1: return 0 # Q8: no activation on ordinary cancel/timeout.
-	var ei_cor = await _check_christine_ei(actor, "贪污")
+	var ei_cor = await _check_confirmed_skill_ei(actor, "贪污", valid)
 	if ei_cor == CHOICE_INVALID: return CHOICE_INVALID
 	if ei_cor == 1: return 0
 	_history_event("skill","%s 发动【贪污】"%actor.player_name,actor,[batch.owner])
@@ -11340,9 +11339,7 @@ func _perform_sally_woman(owner: Player, ai_target: Player = null) -> int:
 	elif candidates.has(ai_target):
 		choice = candidates.find(ai_target) * snapshot.cards.size() + snapshot.defaults(1)[0]
 	if choice >= 0 and valid.call():
-		var intercepted = await _learn_steve_skill(owner, "女人")
-		if intercepted == 0 and valid.call():
-			intercepted = await _check_christine_ei(owner, "女人")
+		var intercepted = await _check_confirmed_skill_ei(owner, "女人", valid)
 		if intercepted == CHOICE_INVALID:
 			choice = CHOICE_INVALID
 		elif intercepted == 1:
@@ -12412,12 +12409,9 @@ func _try_benny_slander(record: DamageRecord) -> int:
 		confirm = await _choose_ai_response(source, "benny_slander", [0], {"targets": [target.seat_index]})
 	if confirm == CHOICE_INVALID or not valid.call(): return CHOICE_INVALID
 	if confirm < 0: return 0
-	var intercepted = await _check_christine_ei(source, "恶意中伤他人")
-	if intercepted == CHOICE_INVALID or not valid.call(): return CHOICE_INVALID
+	var intercepted = await _check_confirmed_skill_ei(source, "恶意中伤他人", valid)
 	if intercepted == 1: return 0
-	# UB-Q38: the confirmed activation is learned before the target selects the penalty.
-	if await _learn_steve_skill(source, "恶意中伤他人") == CHOICE_INVALID or not valid.call():
-		return CHOICE_INVALID
+	if intercepted == CHOICE_INVALID or not valid.call(): return CHOICE_INVALID
 	var skills = _benny_supported_skill_losses(target)
 	var selected := 0
 	if _is_human(target) and not target.philipp_sealed:
@@ -12555,9 +12549,7 @@ func _perform_benny_follower(source: Player, ai_target: Player = null) -> int:
 		return valid.call() and _paid_skill_target_allowed(source, target) and target.general_reset_revision == target_reset
 	var intercepted := [false]
 	var before_payment = func() -> bool:
-		if await _learn_steve_skill(source, "信徒") == CHOICE_INVALID or not current.call():
-			return false
-		var result = await _check_christine_ei(source, "信徒")
+		var result = await _check_confirmed_skill_ei(source, "信徒", current)
 		intercepted[0] = result == 1
 		return result == 0
 	var paid = await _select_hand_discard_result(source, 1, false, current, null, "chixiong", STEP_SECONDS, before_payment)
@@ -12609,9 +12601,9 @@ func _perform_benny_speech(source: Player, ai_target: Player = null) -> int:
 		target = candidates[chosen]
 	elif not candidates.has(target):
 		return 0
-	var intercepted = await _check_christine_ei(source, "科学演讲")
-	if intercepted == CHOICE_INVALID or not valid.call(): return CHOICE_INVALID
+	var intercepted = await _check_confirmed_skill_ei(source, "科学演讲", valid)
 	if intercepted == 1: return 0
+	if intercepted == CHOICE_INVALID or not valid.call(): return CHOICE_INVALID
 	if not _benny_speech_candidates(source).has(target): return CHOICE_INVALID
 	var target_reset = target.general_reset_revision
 	var round_valid = func():
@@ -12626,7 +12618,6 @@ func _perform_benny_speech(source: Player, ai_target: Player = null) -> int:
 		_benny_followers.erase(t)
 		if not speech_targets.has(t): speech_targets.append(t)
 		return 1
-	if await _learn_steve_skill(source, "科学演讲") == CHOICE_INVALID or not valid.call(): return CHOICE_INVALID
 	if await _check_tim_breath(source, "科学演讲", speech_targets, lose_sp) == CHOICE_INVALID or not current.call():
 		return CHOICE_INVALID
 	if borrowed and source.steve_learned_skill != "科学演讲":
@@ -13019,6 +13010,24 @@ func _ask_christine_yourong(p: Player, is_granted_draw: bool) -> int:
 	_input_seat = prev_input
 	return 1 if choice == 0 else 0
 
+# UB-Q54: only call after an eligible actor has confirmed the skill and any required selections.
+func _check_confirmed_skill_ei(actor: Player, skill_id: String, allowed: Callable = Callable()) -> int:
+	if _game_over or not _has_character_body(actor) or actor.is_dead():
+		return CHOICE_INVALID
+	if actor.is_skill_disabled_by_ei(skill_id, turn_manager.turn_id):
+		return 1
+	if allowed.is_valid() and not allowed.call():
+		return CHOICE_INVALID
+	var revision = turn_manager.get_context_revision()
+	var generation = _dying_lifecycle_generation
+	var reset = actor.general_reset_revision
+	if await _learn_steve_skill(actor, skill_id) == CHOICE_INVALID or _game_over \
+			or generation != _dying_lifecycle_generation or not turn_manager.same_effect_context(revision) \
+			or not _has_character_body(actor) or actor.is_dead() or actor.general_reset_revision != reset \
+			or (allowed.is_valid() and not allowed.call()):
+		return CHOICE_INVALID
+	return await _check_christine_ei(actor, skill_id)
+
 # I05k / I05j-Q2..Q5: Unified non-locked, non-awakening, non-limited skill interception BEFORE cost payment.
 # Returns: 0 = not blocked (proceed to pay original skill cost), 1 = blocked & disabled for current turn, CHOICE_INVALID = invalidated.
 func _check_christine_ei(actor: Player, skill_id: String, skill_owner: Player = null) -> int:
@@ -13338,11 +13347,11 @@ func _perform_tim_penalty(actor: Player, preset_targets: Array = []) -> int:
 		if is_same(_tim_penalty_pending, lease): _tim_penalty_pending = {}
 		_restore_input_owner()
 		return ret
-	var ei_pen = await _check_christine_ei(actor, "惩罚游戏")
+	var ei_pen = await _check_confirmed_skill_ei(actor, "惩罚游戏", current)
 	if ei_pen != 0 or not current.call():
 		if is_same(_tim_penalty_pending, lease): _tim_penalty_pending = {}
 		_restore_input_owner()
-		return CHOICE_INVALID if (ei_pen == CHOICE_INVALID or not current.call()) else 0
+		return 0 if ei_pen == 1 else CHOICE_INVALID
 	var borrowed = actor.has_steve_borrowed_skill("惩罚游戏")
 	turn_manager.set_phase_skill_used("tim_penalty", true, actor.seat_index)
 	var participants: Array[Player] = [actor]
@@ -13354,9 +13363,7 @@ func _perform_tim_penalty(actor: Player, preset_targets: Array = []) -> int:
 		if not participants.has(losing_tim):
 			participants.append(losing_tim)
 		return 1
-	var reaction := CHOICE_INVALID
-	if await _learn_steve_skill(actor, "惩罚游戏") != CHOICE_INVALID and current.call():
-		reaction = await _check_tim_breath(actor, "惩罚游戏", participants, lose_append)
+	var reaction = await _check_tim_breath(actor, "惩罚游戏", participants, lose_append)
 	if reaction == CHOICE_INVALID or not current.call():
 		# UB-Q41: a learned replacement ends the paid activation without starting RPS.
 		var replaced = reaction != CHOICE_INVALID and context_valid.call() \
@@ -15915,9 +15922,7 @@ func _commit_lanzhonghou_swap(p: Player, a: Player, b: Player, pending: Array, a
 			if _equipment_resource_for_pick(entry.a, entry.slot_a) != entry.card_a or _equipment_resource_for_pick(entry.b, entry.slot_b) != entry.card_b: return false
 		return true
 	var before_payment = func() -> bool:
-		if await _learn_steve_skill(p, "没用") == CHOICE_INVALID or not valid.call():
-			return false
-		return await _check_christine_ei(p, "没用") == 0
+		return await _check_confirmed_skill_ei(p, "没用", valid) == 0
 	if await _select_hand_discard_result(p, x, command_payment_step >= 0, valid, null, "chixiong",
 			command_payment_step if command_payment_step >= 0 else STEP_SECONDS, before_payment) != HandDiscardOutcome.PAID:
 		pending.clear()
@@ -16337,11 +16342,10 @@ func _maybe_meiyong_pending(p: Player, owner: int) -> int:
 	var chosen_target: Player = chosen.target
 	var chosen_option: int = chosen.option
 	if not _meiyong_target_valid(p, chosen_target, chosen_option): return CHOICE_INVALID
-	var ei_lzh = await _check_christine_ei(p, "烂忠厚")
+	var ei_lzh = await _check_confirmed_skill_ei(p, "烂忠厚", available)
 	if ei_lzh != 0: return CHOICE_INVALID if ei_lzh == CHOICE_INVALID else 0
 	if not available.call(): return CHOICE_INVALID
-	if await _learn_steve_skill(p, "烂忠厚") == CHOICE_INVALID or not available.call() \
-			or not _meiyong_target_valid(p, chosen_target, chosen_option):
+	if not _meiyong_target_valid(p, chosen_target, chosen_option):
 		return CHOICE_INVALID
 	var batch = _draw_blank_cards(p, 1)
 	if await _resolve_corruption_batch(batch) == CHOICE_INVALID or not valid.call(): return CHOICE_INVALID
