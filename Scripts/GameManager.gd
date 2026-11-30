@@ -16344,7 +16344,7 @@ func _maybe_meiyong_pending(p: Player, owner: int) -> int:
 	if await _resolve_corruption_batch(batch) == CHOICE_INVALID or not valid.call(): return CHOICE_INVALID
 	var granted_targets: Array[Player] = [chosen_target]
 	var lose_lzh = func(t: Player) -> int:
-		if borrowed and chosen_option == 1 and not p.has_steve_borrowed_skill("烂忠厚"): return 0
+		if borrowed and not p.has_steve_borrowed_skill("烂忠厚"): return 0
 		if chosen_option == 0 and t.judgment_cards.is_empty(): return 0
 		if not _meiyong_target_valid(p, t, chosen_option): return 0
 		if not granted_targets.has(t): granted_targets.append(t)

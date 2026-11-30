@@ -71,6 +71,7 @@ func run():
 	await check_steve_borrowed_swap()
 	await check_steve_borrowed_gift(true)
 	await check_steve_borrowed_gift(false)
+	await check_steve_borrowed_judge_and_play_gifts()
 	await check_steve_learned_awakening()
 	await check_steve_dual_overlord_duel()
 	await check_steve_suspended_overlord()
@@ -505,6 +506,60 @@ func check_steve_borrowed_gift(tim_wins: bool):
 		and turns.current_phase == TurnManager.Phase.PLAY and not turns.granted_draw_completed,
 		"UB-Q49 Steve skips his own draw and never repeats the granted draw")
 	await dispose_game(game)
+
+func check_steve_borrowed_judge_and_play_gifts():
+	for option in [0, 2]:
+		var game: GameManager = tim_fixture(self)
+		game.lan_enabled = false
+		var tim: Player = game.players[1]
+		var steve: Player = game.players[3]
+		var recipient: Player = game.players[4]
+		var turns = game.turn_manager
+		turns.phase_changed.disconnect(game._on_phase_changed)
+		steve.general_name = "史蒂夫·UB"
+		steve.steve_learning_enabled = true
+		steve.steve_learned_skill = "烂忠厚"
+		var tim_lightning = CardBase.create(CardData.CardSubType.LIGHTNING)
+		var steve_lightning = CardBase.create(CardData.CardSubType.LIGHTNING)
+		var recipient_lightning = CardBase.create(CardData.CardSubType.LIGHTNING)
+		if option == 0:
+			tim.judgment_cards.append(tim_lightning)
+			steve.judgment_cards.append(steve_lightning)
+			recipient.judgment_cards.append(recipient_lightning)
+		var play_actors: Array = []
+		turns.standalone_play_finished.connect(func(frame): play_actors.append(frame.actor))
+		game._meiyong_override = func(): return true
+		game._meiyong_option_override = func(): return option
+		game._meiyong_target_override = func(): return recipient
+		game._tim_breath_ask_override = func(responder, source, skill, _valid):
+			return responder == tim and source == steve and skill == "烂忠厚"
+		game._rps_override = func(body):
+			return GameManager.RPS_ROCK if body == steve else GameManager.RPS_SCISSORS
+		turns.current_player_idx = steve.seat_index
+		turns.current_phase = TurnManager.Phase.START
+		await game._do_start(steve.seat_index)
+		check(tim.hp == tim.max_hp - 1 and steve.hand_size() == 1 and steve.has_tim_breath(),
+			"UB-Q51 Tim loses exactly one HP while Steve keeps the gift bonus and learns Breath")
+		if option == 0:
+			check(turns.granted_judge_completed and turns.granted_judge_target_idx == recipient.seat_index
+				and tim.judgment_cards == [tim_lightning] and recipient.judgment_cards.is_empty()
+				and recipient.hp == recipient.max_hp - 3 and game.deck._discard.count(recipient_lightning) == 1,
+				"UB-Q51 only the original recipient judges the original Lightning")
+			turns.current_phase = TurnManager.Phase.JUDGE
+			await game._do_judge(steve.seat_index)
+			check(steve.judgment_cards == [steve_lightning] and steve.hp == steve.max_hp
+				and not turns.granted_judge_completed and turns.current_phase == TurnManager.Phase.DRAW,
+				"UB-Q51 Steve skips his own judgment after the original gift")
+		else:
+			check(turns.granted_play_completed and turns.granted_play_target_idx == recipient.seat_index
+				and play_actors == [recipient.seat_index],
+				"UB-Q51 only the original recipient completes an extra play phase")
+			turns.current_phase = TurnManager.Phase.PLAY
+			await game._do_play(steve.seat_index)
+			check(play_actors == [recipient.seat_index] and not turns.granted_play_completed
+				and turns.current_phase == TurnManager.Phase.DISCARD,
+				"UB-Q51 Steve skips his own play phase after the original gift")
+		await dispose_game(game)
 
 func check_steve_learned_awakening():
 	for starts_empty in [false, true]:
