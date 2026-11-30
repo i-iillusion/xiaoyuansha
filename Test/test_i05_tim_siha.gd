@@ -66,6 +66,7 @@ func run():
 	await check_steve_learning_at_skill_commit()
 	await check_steve_woman_before_payment()
 	await check_steve_sao_loss_during_equipment_swap()
+	await check_steve_borrowed_swap()
 	await check_steve_learned_awakening()
 	await check_steve_dual_overlord_duel()
 	await check_steve_suspended_overlord()
@@ -270,6 +271,71 @@ func check_steve_sao_loss_during_equipment_swap():
 		and steve.get_equipment_card("weapon") == hidden,
 		"UB-Q42 the next-seat Steve already holds Meiyong and receives no Ei offer")
 	await dispose_game(game)
+
+func check_steve_borrowed_swap():
+	for interrupt in [false, true]:
+		var game: GameManager = tim_fixture(self)
+		var tim: Player = game.players[1]
+		var steve: Player = game.players[2]
+		var left: Player = game.players[3]
+		var right: Player = game.players[4]
+		steve.general_name = "史蒂夫·UB"
+		steve.steve_learning_enabled = true
+		steve.steve_learned_skill = "没用"
+		steve.hp = steve.max_hp - 1
+		var fee = CardBase.create(CardData.CardSubType.STRIKE)
+		var peach = CardBase.create(CardData.CardSubType.PEACH)
+		var crossbow = CardBase.create(CardData.CardSubType.LIANNU)
+		var sword = CardBase.create(CardData.CardSubType.QINGGANG_SWORD)
+		steve.determined_cards.append(fee)
+		tim.determined_cards.append(peach)
+		left.equip_card_to_slot("weapon", crossbow)
+		right.equip_card_to_slot("weapon", sword)
+		game.turn_manager.current_player_idx = steve.seat_index
+		game.turn_manager.play_actor_idx = steve.seat_index
+		game._set_input_player(steve)
+		game._hand_discard_override = Callable()
+		game._tim_breath_ask_override = func(_tim, actor, skill, _valid):
+			return interrupt and actor == steve and skill == "没用" and game._lanzhonghou_used
+		game._rps_override = func(body):
+			return GameManager.RPS_ROCK if body == tim else GameManager.RPS_SCISSORS
+		game._tim_breath_win_override = func(_tim, _actor, _options, _valid):
+			return {"mode": "card", "sub": CardData.CardSubType.PEACH}
+		var bridge = LanGameBridge.new()
+		root.add_child(bridge)
+		bridge.game = game
+		var helper = load("res://Test/i04_paid_skill_lan_cases.gd").new()
+		var controls = load("res://Test/i04_movement_cases.gd").new()
+		var seat = steve.seat_index
+		check(bridge.submit(seat, bridge.snapshot(seat).targets.get(str(seat), "")),
+			"UB-Q44 Steve opens his own detail in the host bridge")
+		await helper.frames(self)
+		var token = controls.find(bridge.snapshot(seat), "【没用】")
+		check(not token.is_empty() and not bridge.submit(tim.seat_index, token) and bridge.submit(seat, token),
+			"UB-Q44 the borrowed swap menu uses a seat-owned command")
+		await helper.frames(self)
+		for target in [left, right]:
+			check(bridge.submit(seat, bridge.snapshot(seat).targets.get(str(target.seat_index), "")),
+				"UB-Q44 selected the original remote swap target")
+			await helper.frames(self)
+		await helper.click(self, bridge, seat, "武器")
+		await helper.click(self, bridge, seat, "完成交换")
+		await helper.pay(self, bridge, seat)
+		check(game._lanzhonghou_used and not steve.determined_cards.has(fee)
+			and game._lanzhonghou_execution_owner == -1 and bridge.input_owner() == seat,
+			"UB-Q44 the confirmed payment and phase allowance persist after returning input")
+		check(left.get_equipment_card("weapon") == (crossbow if interrupt else sword)
+			and right.get_equipment_card("weapon") == (sword if interrupt else crossbow)
+			and steve.hp == (steve.max_hp if interrupt else steve.max_hp - 1)
+			and steve.has_steve_borrowed_skill("呼吸" if interrupt else "没用"),
+			"UB-Q44 only learning Breath cancels the original weapon exchange after the Peach")
+		await game._learn_steve_skill(tim, "没用")
+		await game._on_lanzhonghou_skill_clicked(steve)
+		check(not game._is_lanzhonghou_targeting and game._lanzhonghou_used,
+			"UB-Q44 relearning the skill does not restore its phase allowance")
+		bridge.game = null
+		bridge.queue_free()
+		await dispose_game(game)
 
 func check_steve_learned_awakening():
 	for starts_empty in [false, true]:

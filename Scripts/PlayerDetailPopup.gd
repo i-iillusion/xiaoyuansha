@@ -90,7 +90,7 @@ func _populate():
 	_clear_container(_skills_container)
 	var sep = HSeparator.new()
 	_skills_container.add_child(sep)
-	var skills = GeneralData.get_skills(_player.general_name)
+	var skills = GeneralData.get_skills(_player.general_name).duplicate()
 	if skills.is_empty():
 		if _player.has_philipp_han():
 			skills.append("【下番】弃一张手牌，下次回合开始获得番。出牌阶段可弃番回复体力。")
@@ -116,6 +116,11 @@ func _populate():
 			skills.append("【呼吸】同区其他角色发动有明确结算的武将技能（含锁定/觉醒/限定技）后，可与之拼点：赢则对其用1张牌或造成1点伤害；输则成为目标之一或失去1点体力。")
 		if _player.has_tim_penalty():
 			skills.append("【惩罚游戏】出牌阶段限一次，选择含你在内的X名同区非下跪/未封锁存活角色（含显形火龙，X≥2）猜拳至唯一输家，其下一轮装备失效。")
+	if _viewer == _player and _player.has_steve_borrowed_skill("没用"):
+		for skill in GeneralData.get_skills("麦克斯·欧尼斯特"):
+			if skill.begins_with("【没用】"):
+				skills.append(skill)
+				break
 	if skills.is_empty():
 		var skill_label = Label.new()
 		var status = GeneralData.get_implementation_status(_player.general_name)

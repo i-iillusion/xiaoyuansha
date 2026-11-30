@@ -15692,6 +15692,9 @@ func _show_gay_x_picker(max_x: int, allowed: Callable = Callable()) -> int:
 #  E05：空槽与暗置均可交换；暗置声明由原持有者完成。
 # ============================
 
+func _has_meiyong_swap(p: Player) -> bool:
+	return p.has_general_skill("麦克斯·欧尼斯特") or p.has_steve_borrowed_skill("没用")
+
 # 详情弹窗技能点击：进入两名角色选择模式（与【装逼】等主动技能一致）
 func _on_lanzhonghou_skill_clicked(p: Player) -> void:
 	if not _can_use_play_skill(p):
@@ -15699,7 +15702,7 @@ func _on_lanzhonghou_skill_clicked(p: Player) -> void:
 	if p != _local_player() or not _is_human(p):
 		_update_debug("只能对自己使用【没用】")
 		return
-	if p.general_name != "麦克斯·欧尼斯特" or _benny_has_skill_loss(p, "没用"):
+	if not _has_meiyong_swap(p) or not _skill_active_for_turn(p, "没用"):
 		return
 	if turn_manager.current_phase != TurnManager.Phase.PLAY:
 		_show_toast("【没用】只能在你的出牌阶段发动")
@@ -15780,15 +15783,16 @@ func _run_lanzhonghou_pending(a: Player, b: Player, owner: int) -> void:
 	if not _can_use_play_skill(_local_player()):
 		return
 	var p = _local_player()
-	if p.general_name != "麦克斯·欧尼斯特" or not p.is_alive():
+	if not _has_meiyong_swap(p) or not p.is_alive():
 		return
 	var revision = turn_manager.get_context_revision()
 	var selection = _play_skill_selection_generation
+	var reset = p.general_reset_revision
 	var action_valid = func():
 		return _lanzhonghou_execution_owner == owner and _lanzhonghou_execution_generation == owner \
 			and selection == _play_skill_selection_generation and turn_manager.same_effect_context(revision) \
-			and _can_use_play_skill(p) and p.general_name == "麦克斯·欧尼斯特" \
-			and (_lanzhonghou_used or not _benny_has_skill_loss(p, "没用")) \
+			and _can_use_play_skill(p) and p.general_reset_revision == reset \
+			and (_lanzhonghou_used or (_has_meiyong_swap(p) and _skill_active_for_turn(p, "没用"))) \
 			and _has_character_body(a) and _has_character_body(b) and a != b and a.is_alive() and b.is_alive() \
 			and _equipment_swap_target_valid(p, a) and _equipment_swap_target_valid(p, b) \
 			and not _is_kneeling(a) and not _is_kneeling(b)
@@ -15868,6 +15872,7 @@ func _run_lanzhonghou_pending(a: Player, b: Player, owner: int) -> void:
 
 func _commit_lanzhonghou_swap(p: Player, a: Player, b: Player, pending: Array, action_valid: Callable,
 		command_payment_step: float = -1.0) -> void:
+	var borrowed = p.has_steve_borrowed_skill("没用")
 	var x = pending.size()
 	if x <= 0:
 		_update_debug("没有选择任何区域，取消【没用】")
@@ -15933,6 +15938,10 @@ func _commit_lanzhonghou_swap(p: Player, a: Player, b: Player, pending: Array, a
 		return
 	if tim_rotated[0]:
 		_public_result("%s 发动【没用】并因【呼吸】三方轮换装备" % p.player_name)
+		pending.clear()
+		_sync_all_ui()
+		return
+	if borrowed and not p.has_steve_borrowed_skill("没用"):
 		pending.clear()
 		_sync_all_ui()
 		return
