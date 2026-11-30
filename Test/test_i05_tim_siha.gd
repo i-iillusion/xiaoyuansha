@@ -76,6 +76,7 @@ func run():
 	await check_steve_yourong_debt(true)
 	await check_steve_yourong_before_interception()
 	await check_steve_summon_confirmation_before_interception()
+	await check_steve_learns_from_basketball_strike()
 	await check_steve_learned_awakening()
 	await check_steve_dual_overlord_duel()
 	await check_steve_suspended_overlord()
@@ -366,9 +367,10 @@ func check_steve_sao_loss_during_equipment_swap():
 	await dispose_game(game)
 
 func check_steve_borrowed_swap():
-	for outcome in ["decline", "win", "lose"]:
+	for outcome in ["decline", "win", "lose", "blocked"]:
 		var game: GameManager = tim_fixture(self)
 		var tim: Player = game.players[1]
+		var christine: Player = game.players[0]
 		var steve: Player = game.players[2]
 		var left: Player = game.players[3]
 		var right: Player = game.players[4]
@@ -401,7 +403,16 @@ func check_steve_borrowed_swap():
 		game._hand_discard_override = Callable()
 		game._tim_breath_ask_override = func(_tim, actor, skill, _valid):
 			return outcome != "decline" and actor == steve and skill == "没用" and game._lanzhonghou_used
+		christine.general_name = "克莉丝汀·艾"
+		christine.christine_ei_enabled = outcome == "blocked"
+		var blocked_at: Array[String] = []
+		game._christine_ei_override = func(_responder, actor, skill, _valid):
+			if outcome != "blocked" or actor != tim or skill != "呼吸": return "decline"
+			blocked_at.append(steve.steve_learned_skill)
+			return "hp"
+		var rps_players: Array[Player] = []
 		game._rps_override = func(body):
+			rps_players.append(body)
 			var winner = tim if outcome == "win" else steve
 			return GameManager.RPS_ROCK if body == winner else GameManager.RPS_SCISSORS
 		game._tim_breath_win_override = func(_tim, _actor, _options, _valid):
@@ -435,14 +446,20 @@ func check_steve_borrowed_swap():
 			"decline": [sword, crossbow, tim_weapon],
 			"win": [crossbow, sword, tim_weapon],
 			"lose": [tim_weapon, crossbow, sword],
+			"blocked": [sword, crossbow, tim_weapon],
 		}
+		var expected_skill = {"decline": "没用", "win": "呼吸", "lose": "呼吸", "blocked": "èi"}
 		check(final_weapons == expected_weapons[outcome] and tim.hp == tim.max_hp
 			and steve.hp == (steve.max_hp if outcome == "win" else steve.max_hp - 1)
-			and steve.has_steve_borrowed_skill("没用" if outcome == "decline" else "呼吸"),
-			"UB-Q44/Q45 borrowed swap settles the %s branch with the exact original weapons" % outcome)
+			and steve.has_steve_borrowed_skill(expected_skill[outcome]),
+			"UB-Q44/Q45/Q55 borrowed swap settles the %s branch with the exact original weapons" % outcome)
 		if outcome == "lose":
 			check(at_learning == [expected_weapons.lose],
 				"UB-Q45 the three-card rotation has already completed at the instant Steve learns Breath")
+		if outcome == "blocked":
+			check(blocked_at == ["没用"] and rps_players.is_empty() and at_learning.is_empty()
+				and christine.hp == christine.max_hp - 1 and tim.is_skill_disabled_by_ei("呼吸", game.turn_manager.turn_id),
+				"UB-Q55 native Ei stops the RPS and teaches only Ei, preserving the two-way swap")
 		await game._learn_steve_skill(tim, "没用")
 		await game._on_lanzhonghou_skill_clicked(steve)
 		check(not game._is_lanzhonghou_targeting and game._lanzhonghou_used,
@@ -678,6 +695,46 @@ func check_steve_summon_confirmation_before_interception():
 		and steve.has_steve_borrowed_skill("火龙") and steve.hand_size() == 1 and chris.hand_size() == 0
 		and chris.fire_dragon_eggs == 0 and game.fire_dragon_state.has_dragon(chris),
 		"UB-Q54 confirmed hatching teaches before Ei, then pays and summons")
+	await dispose_game(game)
+
+func check_steve_learns_from_basketball_strike():
+	var game: GameManager = tim_fixture(self)
+	game.lan_enabled = false
+	var tony: Player = game.players[0]
+	var striker: Player = game.players[2]
+	var target: Player = game.players[3]
+	var steve: Player = game.players[4]
+	tony.general_name = "托尼·巴斯基得博"
+	tony.tony_basketball_enabled = true
+	striker.gain_basketball_marks(1, true)
+	steve.general_name = "史蒂夫·UB"
+	steve.steve_learning_enabled = true
+	steve.steve_learned_skill = "èi"
+	var fee = CardBase.create(CardData.CardSubType.PEACH)
+	steve.determined_cards.append(fee)
+	game.turn_manager.current_player_idx = striker.seat_index
+	game.turn_manager.play_actor_idx = striker.seat_index
+	var offers: Array = []
+	game._christine_ei_override = func(responder, actor, skill, _valid):
+		offers.append([responder, actor, skill])
+		return "discard"
+	game._tim_breath_ask_override = func(_tim, _actor, _skill, _valid): return false
+	var before_payment_marks: Array[int] = []
+	var note_learning = func():
+		if game.action_history.entries.is_empty(): return
+		var event = game.action_history.entries.back()
+		if event.actor == steve.seat_index and "【学习】取得【篮球】" in event.text:
+			before_payment_marks.append(striker.basketball_marks)
+	game.action_history.changed.connect(note_learning)
+	var hp_before = target.hp
+	check(await game._perform_basketball_strike(striker, [target]) == 1
+		and steve.has_steve_borrowed_skill("篮球") and not steve.has_christine_ei(),
+		"UB-Q56 the non-owner's confirmed basketball Strike teaches Steve")
+	check(before_payment_marks == [1] and offers.is_empty() and steve.determined_cards == [fee]
+		and striker.basketball_marks == 0 and target.hp == hp_before - 1
+		and not tony.is_skill_disabled_by_ei("篮球", game.turn_manager.turn_id),
+		"UB-Q56 Steve learns before payment and cannot block the original strike with his old Ei")
+	game.action_history.changed.disconnect(note_learning)
 	await dispose_game(game)
 
 func check_steve_learned_awakening():

@@ -11999,12 +11999,13 @@ func _perform_basketball_strike(actor: Player, preset_targets: Array = []) -> in
 	var revision = turn_manager.get_context_revision()
 	var general = actor.general_reset_revision
 	var marks_before = actor.basketball_marks
-	var current = func():
+	var play_valid = func():
 		return not _game_over and generation == _dying_lifecycle_generation \
 			and registry_generation == unit_registry.generation() \
-			and revision == turn_manager.get_context_revision() \
-			and is_same(_tony_skill_pending, lease) and _can_use_basketball_strike(actor) \
+			and turn_manager.same_effect_context(revision) and _can_use_basketball_strike(actor) \
 			and actor.general_reset_revision == general and actor.basketball_marks == marks_before
+	var current = func():
+		return is_same(_tony_skill_pending, lease) and revision == turn_manager.get_context_revision() and play_valid.call()
 	var chosen_targets: Array[Player] = []
 	var result = 0
 	if not preset_targets.is_empty():
@@ -12047,10 +12048,15 @@ func _perform_basketball_strike(actor: Player, preset_targets: Array = []) -> in
 	# Release play-skill lease before strike resolution so nested rescue/response skills run normally.
 	if is_same(_tony_skill_pending, lease): _tony_skill_pending = {}
 	var tony_owner = _active_tony_owner()
-	var ei_bs = await _check_christine_ei(actor, "篮球", tony_owner)
-	if ei_bs != 0 or _game_over or generation != _dying_lifecycle_generation or not turn_manager.same_effect_context(revision):
+	var confirmed = func():
+		if not play_valid.call() or _active_tony_owner() != tony_owner:
+			return false
+		var legal_targets = _get_basketball_strike_targets(actor)
+		return chosen_targets.all(func(target): return legal_targets.has(target))
+	var ei_bs = await _check_confirmed_skill_ei(actor, "篮球", confirmed, tony_owner)
+	if ei_bs != 0 or not confirmed.call():
 		_restore_input_owner()
-		return CHOICE_INVALID if (ei_bs == CHOICE_INVALID or _game_over or generation != _dying_lifecycle_generation or not turn_manager.same_effect_context(revision)) else 0
+		return 0 if ei_bs == 1 else CHOICE_INVALID
 	actor.basketball_marks -= 1
 	var lose_bstrike = func(t: Player) -> int:
 		if _get_basketball_strike_targets(actor).has(t) and not chosen_targets.has(t):
@@ -13011,10 +13017,13 @@ func _ask_christine_yourong(p: Player, is_granted_draw: bool) -> int:
 	return 1 if choice == 0 else 0
 
 # UB-Q54: only call after an eligible actor has confirmed the skill and any required selections.
-func _check_confirmed_skill_ei(actor: Player, skill_id: String, allowed: Callable = Callable()) -> int:
+func _check_confirmed_skill_ei(actor: Player, skill_id: String, allowed: Callable = Callable(), skill_owner: Player = null) -> int:
 	if _game_over or not _has_character_body(actor) or actor.is_dead():
 		return CHOICE_INVALID
-	if actor.is_skill_disabled_by_ei(skill_id, turn_manager.turn_id):
+	var owner = skill_owner if skill_owner != null else actor
+	if not is_instance_valid(owner):
+		return CHOICE_INVALID
+	if owner.is_skill_disabled_by_ei(skill_id, turn_manager.turn_id):
 		return 1
 	if allowed.is_valid() and not allowed.call():
 		return CHOICE_INVALID
@@ -13026,7 +13035,7 @@ func _check_confirmed_skill_ei(actor: Player, skill_id: String, allowed: Callabl
 			or not _has_character_body(actor) or actor.is_dead() or actor.general_reset_revision != reset \
 			or (allowed.is_valid() and not allowed.call()):
 		return CHOICE_INVALID
-	return await _check_christine_ei(actor, skill_id)
+	return await _check_christine_ei(actor, skill_id, skill_owner)
 
 # I05k / I05j-Q2..Q5: Unified non-locked, non-awakening, non-limited skill interception BEFORE cost payment.
 # Returns: 0 = not blocked (proceed to pay original skill cost), 1 = blocked & disabled for current turn, CHOICE_INVALID = invalidated.
@@ -13456,7 +13465,7 @@ func _learn_steve_skill(actor: Player, skill_id: String) -> int:
 	return 0
 
 func _check_tim_breath(actor: Player, skill_id: String, current_targets: Array = [], lose_handler: Callable = Callable(),
-		reviewable_breath_discards: Array[CardBase] = []) -> int:
+		reviewable_breath_discards: Array[CardBase] = [], on_intercepted: Callable = Callable()) -> int:
 	if _game_over or not is_instance_valid(actor) or not _has_character_body(actor) or actor.is_dead() or skill_id.is_empty():
 		return 0
 	if skill_id == "呼吸": return 0 # UB-Q48: only the original trigger may receive another response.
@@ -13522,16 +13531,15 @@ func _check_tim_breath(actor: Player, skill_id: String, current_targets: Array =
 			want = 1 if idx == 0 else 0
 		if want != 1:
 			continue
-		var ei_b = await _check_christine_ei(tim, "呼吸")
+		# UB-Q45/Q55: the borrowed exchange keeps its special learning sequence.
+		var defer_swap_learning = skill_id == "没用" and actor.has_steve_borrowed_skill("没用")
+		var ei_b = await _check_christine_ei(tim, "呼吸") if defer_swap_learning \
+			else await _check_confirmed_skill_ei(tim, "呼吸", breath_valid)
 		if ei_b == 1:
+			if on_intercepted.is_valid(): on_intercepted.call()
 			continue
 		if ei_b == CHOICE_INVALID or not breath_valid.call():
 			return CHOICE_INVALID
-		# UB-Q45: the borrowed equipment exchange completes its loss branch before Study replaces it.
-		var defer_swap_learning = skill_id == "没用" and actor.has_steve_borrowed_skill("没用")
-		if not defer_swap_learning:
-			if await _learn_steve_skill(tim, "呼吸") == CHOICE_INVALID or not breath_valid.call():
-				return CHOICE_INVALID
 		var rps_res = await _do_ping_dian(tim, actor, breath_valid)
 		if rps_res == RPS_INVALID or not breath_valid.call():
 			return CHOICE_INVALID
@@ -15952,11 +15960,13 @@ func _commit_lanzhonghou_swap(p: Player, a: Player, b: Player, pending: Array, a
 		losses.append_array(_equipment_loss_atoms(entry.a, loss_slots_a))
 		losses.append_array(_equipment_loss_atoms(entry.b, loss_slots_b))
 	var tim_rotated := [false]
+	var breath_intercepted := [false]
 	var lose_lzh = func(t: Player) -> int:
 		var rr = await _tim_rotate_meiyong_entries(p, a, b, pending, t, action_valid)
 		if rr == 1: tim_rotated[0] = true
 		return rr
-	if await _check_tim_breath(p, "没用", [a, b], lose_lzh) == CHOICE_INVALID:
+	var on_breath_intercepted = func(): breath_intercepted[0] = true
+	if await _check_tim_breath(p, "没用", [a, b], lose_lzh, [], on_breath_intercepted) == CHOICE_INVALID:
 		pending.clear()
 		return
 	if tim_rotated[0]:
@@ -15964,7 +15974,7 @@ func _commit_lanzhonghou_swap(p: Player, a: Player, b: Player, pending: Array, a
 		pending.clear()
 		_sync_all_ui()
 		return
-	if borrowed and not p.has_steve_borrowed_skill("没用"):
+	if borrowed and not p.has_steve_borrowed_skill("没用") and not breath_intercepted[0]:
 		pending.clear()
 		_sync_all_ui()
 		return
