@@ -347,6 +347,8 @@ func has_sunny_time_timeweave() -> bool:
 	return sunny_time_timeweave_enabled and has_general_skill("桑尼·泰姆") and not is_dead() and not unit_disappeared
 
 func has_sunny_time_phase_dive() -> bool:
+	if has_steve_borrowed_skill("相位俯冲"):
+		return true
 	return sunny_time_phase_dive_enabled and has_general_skill("桑尼·泰姆") and not is_dead() and not unit_disappeared
 
 func has_sunny_time_fracture() -> bool:

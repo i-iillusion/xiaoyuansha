@@ -13501,6 +13501,9 @@ func _learn_steve_skill(actor: Player, skill_id: String) -> int:
 		learner.steve_learned_skill = skill_id
 		if previous == "篮球":
 			_clear_steve_basketball_marks()
+		elif previous == "相位俯冲":
+			learner.sunny_time_phase_dive_mode = 0
+			learner.sunny_time_phase_dive_turn = -1
 		_history_event("skill", "%s 的【学习】取得【%s】" % [learner.player_name, skill_id], learner)
 		if previous == "苕" and learner.has_hidden_equip():
 			var revision = turn_manager.get_context_revision()

@@ -81,6 +81,7 @@ func run():
 	await check_basketball_source_choice()
 	await check_inactive_steve_basketball_source()
 	await check_phase_dive_teaches_steve_before_interception()
+	await check_steve_phase_dive_after_breath()
 	await check_steve_learned_awakening()
 	await check_steve_dual_overlord_duel()
 	await check_steve_suspended_overlord()
@@ -916,6 +917,45 @@ func check_phase_dive_teaches_steve_before_interception():
 		and sunny.sunny_time_phase_dive_mode == 0,
 		"UB-Q54 Phase Dive teaches Steve first and Christine intercepts before the bonus applies")
 	await dispose_game(game)
+
+func check_steve_phase_dive_after_breath():
+	for breath in [false, true]:
+		var game: GameManager = tim_fixture(self)
+		game.lan_enabled = false
+		var sunny: Player = game.players[0]
+		var tim: Player = game.players[1]
+		var target: Player = game.players[3]
+		var steve: Player = game.players[4]
+		sunny.general_name = "桑尼·泰姆"
+		sunny.sunny_time_phase_dive_enabled = true
+		steve.general_name = "史蒂夫·UB"
+		steve.steve_learning_enabled = true
+		steve.hp = 3
+		tim.hand.append(null)
+		game._sunny_time_phase_dive_override = func(_actor, _valid): return 2
+		game._tim_breath_ask_override = func(_responder, actor, skill, _valid):
+			return breath and actor == steve and skill == "相位俯冲"
+		game._rps_override = func(p): return GameManager.RPS_ROCK if p == tim else GameManager.RPS_SCISSORS
+		game._tim_breath_win_override = func(_tim, _actor, _options, _valid):
+			return {"mode": "card", "sub": CardData.CardSubType.PEACH}
+		var current = func(): return true
+		await game._run_sunny_time_phase_dive(sunny, current)
+		check(steve.has_steve_borrowed_skill("相位俯冲"), "UB-Q63 Steve learns through Sunny's confirmed Dive")
+		game.turn_manager.current_player_idx = steve.seat_index
+		game.turn_manager.play_actor_idx = steve.seat_index
+		game.turn_manager.current_phase = TurnManager.Phase.START
+		game.turn_manager.turn_id += 1
+		check(await game._run_sunny_time_phase_dive(steve, current) == 0
+			and steve.active_phase_dive_mode(game.turn_manager.turn_id) == (0 if breath else 2)
+			and steve.steve_learned_skill == ("呼吸" if breath else "相位俯冲")
+			and steve.hp == (4 if breath else 3),
+			"UB-Q63 the borrowed START skill grants a bonus unless Breath changes Steve's learned skill")
+		game.turn_manager.current_phase = TurnManager.Phase.PLAY
+		var hp = target.hp
+		await game._play_duel(steve, target)
+		check(target.hp == hp - (1 if breath else 2),
+			"UB-Q63 the later Duel deals one after losing Dive and two while keeping it")
+		await dispose_game(game)
 
 func check_steve_learned_awakening():
 	for starts_empty in [false, true]:
