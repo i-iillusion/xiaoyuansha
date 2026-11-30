@@ -13296,11 +13296,11 @@ func _perform_tim_penalty(actor: Player, preset_targets: Array = []) -> int:
 	var generation = _dying_lifecycle_generation
 	var revision = turn_manager.get_context_revision()
 	var reset = actor.general_reset_revision
-	var current = func():
+	var context_valid = func():
 		return not _game_over and generation == _dying_lifecycle_generation and turn_manager.same_effect_context(revision) \
 			and is_same(_tim_penalty_pending, lease) and _has_character_body(actor) and actor.is_alive() \
-			and actor.has_tim_penalty() and _skill_active_for_turn(actor, "惩罚游戏") \
 			and actor.general_reset_revision == reset and not _is_kneeling(actor) and not actor.philipp_sealed
+	var current = func(): return context_valid.call() and actor.has_tim_penalty() and _skill_active_for_turn(actor, "惩罚游戏")
 	var chosen: Array[Player] = []
 	if not preset_targets.is_empty():
 		for t in preset_targets:
@@ -13335,6 +13335,7 @@ func _perform_tim_penalty(actor: Player, preset_targets: Array = []) -> int:
 		if is_same(_tim_penalty_pending, lease): _tim_penalty_pending = {}
 		_restore_input_owner()
 		return CHOICE_INVALID if (ei_pen == CHOICE_INVALID or not current.call()) else 0
+	var borrowed = actor.has_steve_borrowed_skill("惩罚游戏")
 	turn_manager.set_phase_skill_used("tim_penalty", true, actor.seat_index)
 	var participants: Array[Player] = [actor]
 	participants.append_array(chosen)
@@ -13345,10 +13346,18 @@ func _perform_tim_penalty(actor: Player, preset_targets: Array = []) -> int:
 		if not participants.has(losing_tim):
 			participants.append(losing_tim)
 		return 1
-	if await _learn_steve_skill(actor, "惩罚游戏") == CHOICE_INVALID or not current.call() \
-			or await _check_tim_breath(actor, "惩罚游戏", participants, lose_append) == CHOICE_INVALID or not current.call():
+	var reaction := CHOICE_INVALID
+	if await _learn_steve_skill(actor, "惩罚游戏") != CHOICE_INVALID and current.call():
+		reaction = await _check_tim_breath(actor, "惩罚游戏", participants, lose_append)
+	if reaction == CHOICE_INVALID or not current.call():
+		# UB-Q41: a learned replacement ends the paid activation without starting RPS.
+		var replaced = reaction != CHOICE_INVALID and context_valid.call() \
+			and borrowed and actor.steve_learned_skill != "惩罚游戏"
 		if is_same(_tim_penalty_pending, lease): _tim_penalty_pending = {}
 		_restore_input_owner()
+		if replaced:
+			_sync_all_ui()
+			return 1
 		return CHOICE_INVALID
 	var active_pool: Array[Player] = []
 	for body in participants:

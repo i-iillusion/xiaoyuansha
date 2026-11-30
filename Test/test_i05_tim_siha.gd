@@ -116,6 +116,7 @@ func run():
 	await check_breath_lose_targets()
 	await check_penalty_game_and_expiry()
 	await check_steve_overlapping_penalties()
+	await check_steve_penalty_replaced_by_breath()
 	print("RESULT: %d asserts, %d failures" % [checks, failures])
 	quit(1 if failures > 0 else 0)
 
@@ -2787,6 +2788,43 @@ func check_steve_overlapping_penalties():
 	game._expire_tim_penalties(tim)
 	check(target.get_equipment_card("weapon") == weapon and target.effective_weapon() == weapon.sub_type
 		and not game._tim_penalties.has(target), "UB-Q40 Tim's next START restores the same weapon after the final expiry")
+	await dispose_game(game)
+
+func check_steve_penalty_replaced_by_breath():
+	var game: GameManager = tim_fixture(self)
+	var tim: Player = game.players[1]
+	var steve: Player = game.players[2]
+	var target: Player = game.players[3]
+	steve.general_name = "史蒂夫·UB"
+	steve.steve_learning_enabled = true
+	steve.steve_learned_skill = "惩罚游戏"
+	steve.hp = steve.max_hp - 1
+	var peach = CardBase.create(CardData.CardSubType.PEACH)
+	tim.determined_cards.append(peach)
+	game.turn_manager.current_player_idx = steve.seat_index
+	game.turn_manager.play_actor_idx = steve.seat_index
+	game._set_input_player(steve)
+	game._tim_breath_ask_override = func(owner, actor, skill, _valid):
+		return owner == tim and actor == steve and skill == "惩罚游戏" \
+			and game.turn_manager.phase_skill_used("tim_penalty", steve.seat_index)
+	var rps_players: Array[Player] = []
+	game._rps_override = func(body):
+		rps_players.append(body)
+		return GameManager.RPS_ROCK if body == tim else GameManager.RPS_SCISSORS
+	game._tim_breath_win_override = func(_tim, _actor, _options, _valid):
+		return {"mode": "card", "sub": CardData.CardSubType.PEACH}
+	check(await game._perform_tim_penalty(steve, [target]) == 1
+		and steve.hp == steve.max_hp and game.deck.discard_top() == peach
+		and steve.has_steve_borrowed_skill("呼吸"),
+		"UB-Q41 Breath finishes and replaces the borrowed Penalty Game")
+	check(rps_players.has(tim) and rps_players.has(steve) and not rps_players.has(target)
+		and game._tim_penalties.is_empty() and not target.tim_equip_nullified,
+		"UB-Q41 no original RPS or equipment penalty follows the replacement")
+	await game._learn_steve_skill(tim, "惩罚游戏")
+	check(game.turn_manager.phase_skill_used("tim_penalty", steve.seat_index)
+		and not game._can_use_tim_penalty(steve) and game._tim_penalty_pending.is_empty()
+		and game._input_seat == steve.seat_index,
+		"UB-Q41 the used allowance survives relearning and the original input owner is restored")
 	await dispose_game(game)
 
 func check_penalty_game_and_expiry():
