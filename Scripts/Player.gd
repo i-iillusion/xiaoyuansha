@@ -106,7 +106,8 @@ var tim_equip_nullified := false
 var tim_borrowed_yourong_turn := -1
 
 func has_tim_breath() -> bool:
-	return tim_breath_enabled and has_general_skill("蒂姆·斯哈") and not is_dead() and not unit_disappeared
+	return not is_dead() and not unit_disappeared \
+		and ((tim_breath_enabled and has_general_skill("蒂姆·斯哈")) or has_steve_borrowed_skill("呼吸"))
 
 func has_tim_penalty() -> bool:
 	return not is_dead() and not unit_disappeared \

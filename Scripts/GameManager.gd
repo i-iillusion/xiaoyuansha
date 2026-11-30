@@ -13449,15 +13449,12 @@ func _check_tim_breath(actor: Player, skill_id: String, current_targets: Array =
 		reviewable_breath_discards: Array[CardBase] = []) -> int:
 	if _game_over or not is_instance_valid(actor) or not _has_character_body(actor) or actor.is_dead() or skill_id.is_empty():
 		return 0
-	var has_tim := false
-	for tp in players:
-		if is_instance_valid(tp) and tp.tim_breath_enabled:
-			has_tim = true
-			break
-	if not has_tim:
+	if skill_id == "呼吸": return 0 # UB-Q48: only the original trigger may receive another response.
+	if not players.any(func(body): return is_instance_valid(body) and body.has_tim_breath()):
 		return 0
 	var eligible: Array[Player] = []
-	for body in _character_order_from(actor):
+	var seat_order = _character_order_from(actor)
+	for body in seat_order:
 		if body == actor or not players.has(body):
 			continue
 		if not body.is_alive() or not body.has_tim_breath() or not _skill_active_for_turn(body, "呼吸"):
@@ -13472,7 +13469,10 @@ func _check_tim_breath(actor: Player, skill_id: String, current_targets: Array =
 	var generation = _dying_lifecycle_generation
 	var revision = turn_manager.get_context_revision()
 	var prev_input = _input_seat
-	for tim in eligible:
+	var next_responder := 0
+	while next_responder < eligible.size():
+		var tim = eligible[next_responder]
+		next_responder += 1
 		if _game_over or generation != _dying_lifecycle_generation or not turn_manager.same_effect_context(revision):
 			return CHOICE_INVALID
 		if not is_instance_valid(actor) or actor.is_dead():
@@ -13552,6 +13552,12 @@ func _check_tim_breath(actor: Player, skill_id: String, current_targets: Array =
 				var hp_res = await _tim_breath_lose_hp(tim)
 				if typeof(hp_res) == TYPE_INT and hp_res == CHOICE_INVALID:
 					return CHOICE_INVALID
+		# UB-Q46/Q47: a newly learned Breath may respond once within the still-open original trigger.
+		if tim.tim_breath_enabled:
+			for learner in seat_order:
+				if is_instance_valid(learner) and learner != actor and not eligible.has(learner) \
+						and learner.has_steve_borrowed_skill("呼吸"):
+					eligible.append(learner)
 	if not _game_over:
 		_input_seat = prev_input
 	return 0

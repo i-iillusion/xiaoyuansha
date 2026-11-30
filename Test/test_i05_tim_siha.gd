@@ -64,6 +64,8 @@ func run():
 	await load("res://Test/i05_tim_public_opening_cases.gd").new().run(self)
 	await check_breath_scope_and_ei_order()
 	await check_steve_learning_at_skill_commit()
+	await check_steve_breath_after_tim()
+	await check_steve_breath_before_native_swap()
 	await check_steve_woman_before_payment()
 	await check_steve_sao_loss_during_equipment_swap()
 	await check_steve_borrowed_swap()
@@ -156,7 +158,8 @@ func check_steve_learning_at_skill_commit():
 				at_interception.append([steve.steve_learned_skill, hidden.sub_type, sally.determined_cards.has(fee)])
 				return "hp" if skill == "女人" else "decline"
 		var offers: Array = []
-		game._tim_breath_ask_override = func(_tim, _actor, skill, _valid):
+		game._tim_breath_ask_override = func(responder, _actor, skill, _valid):
+			if responder != tim: return false
 			offers.append([skill, steve.steve_learned_skill, steve.has_hidden_equip(), target.gender])
 			return scenario == "breath"
 		var at_rps: Array[String] = []
@@ -213,6 +216,89 @@ func check_steve_woman_before_payment():
 			and target.gender == ("male" if accept else "female"),
 			"UB-Q12 accepted Breath replaces Woman without payment, declined Breath proceeds normally")
 		await dispose_game(game)
+
+func check_steve_breath_after_tim():
+	var game: GameManager = tim_fixture(self)
+	game.lan_enabled = false
+	var tim: Player = game.players[1]
+	var target: Player = game.players[2]
+	var sally: Player = game.players[3]
+	var steve: Player = game.players[4]
+	sally.general_name = "萨利·赛克斯"
+	sally.sally_woman_enabled = true
+	sally.hp = sally.max_hp - 2
+	steve.general_name = "史蒂夫·UB"
+	steve.steve_learning_enabled = true
+	var fee = CardBase.create(CardData.CardSubType.STRIKE)
+	var first_peach = CardBase.create(CardData.CardSubType.PEACH)
+	var second_peach = CardBase.create(CardData.CardSubType.PEACH)
+	sally.determined_cards.append(fee)
+	tim.determined_cards.append(first_peach)
+	steve.determined_cards.append(second_peach)
+	game.turn_manager.current_player_idx = sally.seat_index
+	game.turn_manager.play_actor_idx = sally.seat_index
+	var offers: Array = []
+	game._tim_breath_ask_override = func(responder, actor, skill, _valid):
+		offers.append([responder, actor, skill, sally.hp, target.gender, game.deck.discard_top()])
+		return true
+	game._rps_override = func(body):
+		return GameManager.RPS_SCISSORS if body == sally else GameManager.RPS_ROCK
+	game._tim_breath_win_override = func(_responder, _actor, _options, _valid):
+		return {"mode": "card", "sub": CardData.CardSubType.PEACH}
+	check(await game._perform_sally_woman(sally, target) == 1
+		and sally.hp == sally.max_hp and target.gender == "female" and game.deck.discard_top() == second_peach,
+		"UB-Q46 two Breath rewards resolve before the original Woman effect")
+	check(offers == [[tim, sally, "女人", sally.max_hp - 2, "male", fee],
+		[steve, sally, "女人", sally.max_hp - 1, "male", first_peach]]
+		and tim.hand_size() == 0 and steve.hand_size() == 0 and steve.has_tim_breath(),
+		"UB-Q46 Steve is offered the same original Woman once after Tim's Peach has finished")
+	check(await game._check_tim_breath(tim, "呼吸") == 0 and offers.size() == 2,
+		"UB-Q48 a borrowed Breath cannot respond to Breath itself")
+	await dispose_game(game)
+
+func check_steve_breath_before_native_swap():
+	var game: GameManager = tim_fixture(self)
+	game.lan_enabled = false
+	var tim: Player = game.players[1]
+	var left: Player = game.players[2]
+	var max_player: Player = game.players[3]
+	var steve: Player = game.players[4]
+	var right: Player = game.players[0]
+	max_player.general_name = "麦克斯·欧尼斯特"
+	max_player.hp = max_player.max_hp - 2
+	steve.general_name = "史蒂夫·UB"
+	steve.steve_learning_enabled = true
+	var fee = CardBase.create(CardData.CardSubType.STRIKE)
+	var first_peach = CardBase.create(CardData.CardSubType.PEACH)
+	var second_peach = CardBase.create(CardData.CardSubType.PEACH)
+	max_player.determined_cards.append(fee)
+	tim.determined_cards.append(first_peach)
+	steve.determined_cards.append(second_peach)
+	var crossbow = CardBase.create(CardData.CardSubType.LIANNU)
+	var sword = CardBase.create(CardData.CardSubType.QINGGANG_SWORD)
+	left.equip_card_to_slot("weapon", crossbow)
+	right.equip_card_to_slot("weapon", sword)
+	game.turn_manager.current_player_idx = max_player.seat_index
+	game.turn_manager.play_actor_idx = max_player.seat_index
+	var offers: Array = []
+	game._tim_breath_ask_override = func(responder, actor, skill, _valid):
+		offers.append([responder, actor, skill, game.deck.discard_top(), left.get_equipment_card("weapon"),
+			right.get_equipment_card("weapon")])
+		return true
+	game._rps_override = func(body):
+		return GameManager.RPS_SCISSORS if body == max_player else GameManager.RPS_ROCK
+	game._tim_breath_win_override = func(_responder, _actor, _options, _valid):
+		return {"mode": "card", "sub": CardData.CardSubType.PEACH}
+	var pending = [{"zone": "weapon", "slot_a": "weapon", "slot_b": "weapon", "a": left, "b": right,
+		"card_a": crossbow, "card_b": sword, "ok": true}]
+	await game._commit_lanzhonghou_swap(max_player, left, right, pending, func(): return true)
+	check(offers == [[tim, max_player, "没用", fee, crossbow, sword],
+		[steve, max_player, "没用", first_peach, crossbow, sword]],
+		"UB-Q47 Steve can respond to the original native Meiyong after Tim, before either weapon moves")
+	check(left.get_equipment_card("weapon") == sword and right.get_equipment_card("weapon") == crossbow
+		and max_player.hp == max_player.max_hp and steve.has_tim_breath() and game.deck.discard_top() == second_peach,
+		"UB-Q47 the original weapon instances swap after both Breath rewards")
+	await dispose_game(game)
 
 func check_steve_sao_loss_during_equipment_swap():
 	var game: GameManager = tim_fixture(self)
