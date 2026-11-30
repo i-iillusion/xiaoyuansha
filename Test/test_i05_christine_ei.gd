@@ -355,6 +355,12 @@ func check_ei_remote_lan_multiple_and_ai_privacy(fixture):
 	var out: Array = []
 	_launch_tony_gain(game, tony, out)
 	await process_frame
+	check(bridge.submit(1, controls.token(bridge, 1, "1 · 任意牌（未具体化）")),
+		"I05k4 Tony selects a fee before the confirmed skill reaches Ei")
+	await process_frame
+	check(bridge.submit(1, controls.token(bridge, 1, "确认弃牌")) and tony.hand_size() == 1,
+		"I05k4 confirming Tony's fee opens Ei before actually discarding")
+	await process_frame
 	var disc_tok = controls.token(bridge, 0, "弃置一张手牌")
 	check(not disc_tok.is_empty() and not bridge.submit(1, disc_tok) and bridge.submit(0, disc_tok),
 		"I05k4 remote LAN èi prompt rejects wrong seat and accepts Christine discard choice")

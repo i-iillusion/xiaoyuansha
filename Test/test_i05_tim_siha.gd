@@ -77,6 +77,8 @@ func run():
 	await check_steve_yourong_before_interception()
 	await check_steve_summon_confirmation_before_interception()
 	await check_steve_learns_from_basketball_strike()
+	await check_steve_basketball_survives_tony()
+	await check_basketball_source_choice()
 	await check_steve_learned_awakening()
 	await check_steve_dual_overlord_duel()
 	await check_steve_suspended_overlord()
@@ -736,6 +738,99 @@ func check_steve_learns_from_basketball_strike():
 		"UB-Q56 Steve learns before payment and cannot block the original strike with his old Ei")
 	game.action_history.changed.disconnect(note_learning)
 	await dispose_game(game)
+
+func check_steve_basketball_survives_tony():
+	var game: GameManager = tim_fixture(self)
+	game.lan_enabled = false
+	var tony: Player = game.players[0]
+	var native_recipient: Player = game.players[2]
+	var borrowed_recipient: Player = game.players[3]
+	var steve: Player = game.players[4]
+	tony.general_name = "托尼·巴斯基得博"
+	tony.tony_basketball_enabled = true
+	tony.hp = 1
+	native_recipient.gain_basketball_marks(1, true)
+	steve.general_name = "史蒂夫·UB"
+	steve.steve_learning_enabled = true
+	steve.steve_learned_skill = "篮球"
+	steve.hand.append(null)
+	game._tim_breath_ask_override = func(_tim, _actor, _skill, _valid): return false
+	game._rescue_choice_override = func(_rescuer, _dying, _opts): return -1
+	game.turn_manager.current_player_idx = steve.seat_index
+	game.turn_manager.play_actor_idx = steve.seat_index
+	check(await game._activate_tony_gain_basketball(steve) == 1 and steve.hand_size() == 0
+		and steve.steve_basketball_marks == 1 and steve.basketball_marks == 0,
+		"UB-Q57 Steve pays to gain a mark of his own source")
+	check(await game._activate_tony_give_basketball(steve, borrowed_recipient, 1) == 1
+		and borrowed_recipient.steve_basketball_marks == 1 and borrowed_recipient.playing_steve_basketball,
+		"UB-Q57 Steve gives his own mark and playing status")
+	await game._deal_damage_result(null, tony, 1, PHYSICAL)
+	check(tony.is_dead() and native_recipient.total_basketball_marks() == 0
+		and not native_recipient.has_playing_basketball_status() and borrowed_recipient.total_basketball_marks() == 1
+		and borrowed_recipient.has_playing_basketball_status(),
+		"UB-Q57 Tony's actual death clears his source and preserves Steve's")
+	game.turn_manager.current_player_idx = borrowed_recipient.seat_index
+	game.turn_manager.play_actor_idx = borrowed_recipient.seat_index
+	check(await game._perform_basketball_strike(borrowed_recipient, [native_recipient]) == 1
+		and native_recipient.steve_basketball_marks == 1 and native_recipient.basketball_marks == 0
+		and borrowed_recipient.steve_basketball_marks == 0,
+		"UB-Q57 the surviving source pays for a real basketball Strike after Tony's death")
+	await game._learn_steve_skill(native_recipient, "女人")
+	check(native_recipient.total_basketball_marks() == 0 and not native_recipient.has_playing_basketball_status()
+		and not borrowed_recipient.has_playing_basketball_status() and not game._can_use_basketball_strike(borrowed_recipient),
+		"UB-Q57 learning another skill clears the borrowed source, including zero-mark playing status")
+	await dispose_game(game)
+
+func _launch_basketball_strike(game: GameManager, actor: Player, target: Player, result: Array):
+	result.append(await game._perform_basketball_strike(actor, [target]))
+
+func check_basketball_source_choice():
+	for choose_steve in [false, true]:
+		var game: GameManager = tim_fixture(self)
+		var tony: Player = game.players[0]
+		var attacker: Player = game.players[2]
+		var target: Player = game.players[3]
+		var steve: Player = game.players[4]
+		tony.general_name = "托尼·巴斯基得博"
+		tony.tony_basketball_enabled = true
+		steve.general_name = "史蒂夫·UB"
+		steve.steve_learning_enabled = true
+		steve.steve_learned_skill = "篮球"
+		attacker.gain_basketball_marks(1, true)
+		attacker.gain_steve_basketball_marks(1)
+		game.turn_manager.current_player_idx = attacker.seat_index
+		game.turn_manager.play_actor_idx = attacker.seat_index
+		game._set_input_player(attacker)
+		game._tim_breath_ask_override = func(_tim, _actor, _skill, _valid): return false
+		var bridge = LanGameBridge.new()
+		root.add_child(bridge)
+		bridge.game = game
+		var result: Array = []
+		_launch_basketball_strike(game, attacker, target, result)
+		await process_frame
+		var source = steve if choose_steve else tony
+		var control = load("res://Test/i04_movement_cases.gd").new().find(bridge.snapshot(attacker.seat_index),
+			"使用 %s 来源的篮球标记" % source.player_name)
+		var submitted = not control.is_empty() and not bridge.submit(steve.seat_index, control) \
+			and bridge.submit(attacker.seat_index, control)
+		check(submitted, "UB-Q59 the attacker selects the source with their own host token")
+		for i in 3: await process_frame
+		var spent = [attacker.basketball_marks, attacker.steve_basketball_marks]
+		var awarded = [target.basketball_marks, target.steve_basketball_marks]
+		check(result == [1] and spent == ([1, 0] if choose_steve else [0, 1])
+			and awarded == ([0, 1] if choose_steve else [1, 0]),
+			"UB-Q59 only the selected source is spent and its source is inherited by the hit reward")
+		var native_holder = attacker if choose_steve else target
+		var steve_holder = target if choose_steve else attacker
+		var native_status = steve_holder.playing_basketball
+		await game._learn_steve_skill(tony, "女人")
+		check(tony.is_alive() and native_holder.basketball_marks == 1 and native_holder.has_playing_basketball_status()
+			and steve_holder.total_basketball_marks() == 0 and not steve_holder.playing_steve_basketball
+			and steve_holder.has_playing_basketball_status() == native_status,
+			"UB-Q58 replacing Steve's held skill removes just his source while Tony lives")
+		bridge.game = null
+		bridge.queue_free()
+		await dispose_game(game)
 
 func check_steve_learned_awakening():
 	for starts_empty in [false, true]:

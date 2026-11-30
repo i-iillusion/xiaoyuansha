@@ -69,6 +69,13 @@ func check_eligibility_round_limit_and_exclusions(host, fixture):
 	e.philipp_sealed = false
 	e.playing_basketball = true
 	b.playing_basketball = false # Across mountain, so does not block Tony's same-region match!
+	b.general_name = "史蒂夫·UB"
+	b.steve_learning_enabled = true
+	b.steve_learned_skill = "篮球"
+	e.gain_steve_basketball_marks(1)
+	e.basketball_marks = 1
+	e.max_hp = 8
+	e.hp = 8
 	host.check(game._basketball_match_participants(tony) == [e] and game._can_use_basketball_match(tony),
 		"I05h4 match scopes to Tony's mountain region and ignores Mountain bodies (Q4)")
 
@@ -95,9 +102,11 @@ func check_eligibility_round_limit_and_exclusions(host, fixture):
 	host.check(not confirm.is_empty() and bridge.submit(0, confirm), "I05h4 Tony confirms passing all 3 marks to E")
 	for _f in 6: await host.process_frame
 	host.check(res_out == [1], "I05h4 same-region match completes")
-	# Tony had 1 + 2 = 3, passed all 3 to E who got +1 = 4 -> E takes 4 damage!
-	host.check(e.hp == e_hp - 4 and e.basketball_marks == 0 and not e.playing_basketball,
+	host.check(e.hp == e_hp - 5 and e.basketball_marks == 0 and not e.playing_basketball,
 		"I05h4 opening +1 for participant + Tony initial pass + unified clear + snapshot damage works")
+	host.check(b.steve_learned_skill == "篮球" and e.steve_basketball_marks == 1
+		and e.playing_steve_basketball and e.has_playing_basketball_status(),
+		"UB-Q60 a match ignores a mixed participant's Steve mark for damage and preserves that source")
 	# Once per round (Q4).
 	e.hp = 4
 	e.life_state = Player.LifeState.ACTIVE
@@ -120,6 +129,7 @@ func check_passing_distance_timeout_and_two_player(host, fixture):
 	e.philipp_sealed = true
 	for p in [b, c, d]:
 		p.playing_basketball = true
+	b.gain_steve_basketball_marks(1)
 	b.equip_card_to_slot("weapon", CardBase.create(CardData.CardSubType.QILING_BOW))
 	c.equip_mount(CardData.CardSubType.MOUNT_PLUS) # B -> C becomes distance 2!
 	var b_legal = game._basketball_pass_targets(b, tony, [b, c, d])
@@ -156,7 +166,8 @@ func check_passing_distance_timeout_and_two_player(host, fixture):
 	host.check(game._countdown_on_timeout.is_valid(), "I05h5 forced pass starts real base countdown")
 	game._countdown_on_timeout.call()
 	await host.process_frame
-	host.check(b.basketball_marks == 0 and c.basketball_marks == 2,
+	host.check(b.basketball_marks == 0 and c.basketball_marks == 2
+		and b.steve_basketball_marks == 1 and c.steve_basketball_marks == 0,
 		"I05h5 timeout on forced pass passes ALL marks to a random legal target (C) (Q5)")
 	# C passes all 2 to D, then D passes all 3 back to C!
 	var c_pick_d = controls.token(bridge, 2, d.player_name)
@@ -173,6 +184,8 @@ func check_passing_distance_timeout_and_two_player(host, fixture):
 		"I05h6 all participants cleared of playing_basketball and marks")
 	host.check(b.hp == b_hp and d.hp == d_hp and c.hp == c_hp - 3,
 		"I05h6 0-mark B/D take 0 damage while 3-mark C takes 3 damage from Tony")
+	host.check(b.steve_basketball_marks == 1 and b.has_playing_basketball_status(),
+		"UB-Q60 mandatory passing and final cleanup retain Steve's mark and playing state")
 	bridge.queue_free()
 	await fixture.dispose(host, game)
 

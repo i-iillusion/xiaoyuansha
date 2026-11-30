@@ -141,6 +141,8 @@ var tony_basketball_enabled := false
 var tony_match_enabled := false
 var basketball_marks := 0
 var playing_basketball := false
+var steve_basketball_marks := 0
+var playing_steve_basketball := false
 var tony_match_round := -1
 
 func has_tony_basketball() -> bool:
@@ -155,6 +157,18 @@ func gain_basketball_marks(amount: int, enter_playing: bool = false) -> void:
 	basketball_marks += amount
 	if enter_playing or general_name == "托尼·巴斯基得博":
 		playing_basketball = true
+
+func gain_steve_basketball_marks(amount: int) -> void:
+	if amount <= 0 or is_dead() or unit_disappeared:
+		return
+	steve_basketball_marks += amount
+	playing_steve_basketball = true
+
+func total_basketball_marks() -> int:
+	return basketball_marks + steve_basketball_marks
+
+func has_playing_basketball_status() -> bool:
+	return playing_basketball or playing_steve_basketball
 
 # I05k: Christine server capabilities (not general-card state) and per-turn skill disable registry.
 var christine_yourong_enabled := false
@@ -355,7 +369,7 @@ const GENERAL_STATE_FIELDS = ["general_name", "gender", "awoken", "sally_first_d
 	"philipp_han_marks", "philipp_han_pending_marks", "philipp_han_paid_turn", "philipp_english_round", "nathaniel_slim", "nathaniel_extra_draw",
 	"nathaniel_wine_loss_turn", "nathaniel_wine_rescue_pending", "nathaniel_auto_wine_bonus",
 	"jack_prestige", "jack_revenge_source_id", "_benny_damage_counts",
-	"basketball_marks", "playing_basketball", "tony_match_round",
+	"basketball_marks", "playing_basketball", "steve_basketball_marks", "playing_steve_basketball", "tony_match_round",
 	"christine_yourong_turn", "christine_ei_used_turn", "ei_disabled_skills",
 	"sunny_time_phase_dive_mode", "sunny_time_phase_dive_turn", "tim_borrowed_yourong_turn", "steve_learned_skill", "steve_review_round"]
 # I05c-3a: limited-skill state belongs to the general, identities do not.

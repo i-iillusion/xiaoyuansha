@@ -11678,6 +11678,35 @@ func _active_tony_owner() -> Player:
 			return player
 	return null
 
+func _active_steve_basketball_owner() -> Player:
+	for player in players:
+		if is_instance_valid(player) and player.has_steve_borrowed_skill("篮球"):
+			return player
+	return null
+
+func _has_basketball_gift_skill(player: Player) -> bool:
+	return player.has_tony_basketball() or player.has_steve_borrowed_skill("篮球")
+
+func _basketball_marks_from(holder: Player, source: Player) -> int:
+	return holder.steve_basketball_marks if source.steve_learning_enabled else holder.basketball_marks
+
+func _spend_basketball_marks(holder: Player, source: Player, amount: int) -> void:
+	if source.steve_learning_enabled:
+		holder.steve_basketball_marks -= amount
+	else:
+		holder.basketball_marks -= amount
+
+func _award_basketball_marks(holder: Player, source: Player, amount: int) -> void:
+	if source.steve_learning_enabled:
+		holder.gain_steve_basketball_marks(amount)
+	else:
+		holder.gain_basketball_marks(amount, true)
+
+func _clear_steve_basketball_marks() -> void:
+	for body in players + unit_registry.active_units():
+		body.steve_basketball_marks = 0
+		body.playing_steve_basketball = false
+
 func _on_tony_sealed(target: Player) -> void:
 	if not is_instance_valid(target) or not target.tony_basketball_enabled or target.general_name != "托尼·巴斯基得博":
 		return
@@ -11699,10 +11728,12 @@ func _on_tony_final_death(victim: Player) -> void:
 		if u != victim:
 			u.playing_basketball = false
 			u.basketball_marks = 0
+	if not players.any(func(body): return body.steve_learning_enabled and body.steve_learned_skill == "篮球"):
+		_clear_steve_basketball_marks()
 
 func _tony_give_targets(owner: Player) -> Array[Player]:
 	var targets: Array[Player] = []
-	if not is_instance_valid(owner) or not owner.has_tony_basketball():
+	if not is_instance_valid(owner) or not _has_basketball_gift_skill(owner):
 		return targets
 	var anchor = _retained_effect_anchor(owner)
 	for body in _character_order_from(owner):
@@ -11726,9 +11757,15 @@ func _get_basketball_strike_targets(attacker: Player) -> Array[Player]:
 	return filtered
 
 func _can_use_basketball_strike(actor: Player) -> bool:
-	var tony = _active_tony_owner()
-	return _can_use_play_skill(actor) and actor.basketball_marks > 0 \
-		and tony != null and _skill_active_for_turn(tony, "篮球") and not _get_basketball_strike_targets(actor).is_empty()
+	return _can_use_play_skill(actor) and not _basketball_strike_sources(actor).is_empty() \
+		and not _get_basketball_strike_targets(actor).is_empty()
+
+func _basketball_strike_sources(actor: Player) -> Array[Player]:
+	var sources: Array[Player] = []
+	for source in [_active_tony_owner(), _active_steve_basketball_owner()]:
+		if source != null and _basketball_marks_from(actor, source) > 0 and _skill_active_for_turn(source, "篮球"):
+			sources.append(source)
+	return sources
 
 func _basketball_match_participants(owner: Player) -> Array[Player]:
 	var result: Array[Player] = []
@@ -11858,12 +11895,12 @@ func _choose_basketball_fangtian_targets(actor: Player, candidates: Array[Player
 	return result
 
 func _open_tony_basketball_play_choice(p: Player) -> void:
-	if not _can_use_play_skill(p) or not p.has_tony_basketball() or _play_skill_execution_busy() \
+	if not _can_use_play_skill(p) or not _has_basketball_gift_skill(p) or _play_skill_execution_busy() \
 			or _benny_has_skill_loss(p, "篮球"):
 		return
 	var labels: Array[String] = []
 	if p.hand_size() > 0: labels.append("弃一张手牌，获得1个篮球")
-	if p.basketball_marks > 0 and not _tony_give_targets(p).is_empty(): labels.append("交出篮球标记")
+	if _basketball_marks_from(p, p) > 0 and not _tony_give_targets(p).is_empty(): labels.append("交出篮球标记")
 	if labels.is_empty(): return
 	_detail_popup_root.visible = false
 	for child in _detail_popup_root.get_children(): child.queue_free()
@@ -11872,7 +11909,7 @@ func _open_tony_basketball_play_choice(p: Player) -> void:
 	var reset = p.general_reset_revision
 	var current = func():
 		return revision == turn_manager.get_context_revision() and generation == _dying_lifecycle_generation \
-			and _can_use_play_skill(p) and p.has_tony_basketball() and reset == p.general_reset_revision \
+			and _can_use_play_skill(p) and _has_basketball_gift_skill(p) and reset == p.general_reset_revision \
 			and not _benny_has_skill_loss(p, "篮球")
 	_set_input_player(p)
 	var choice = await _show_choice_popup("【篮球】选择操作", labels, current)
@@ -11885,10 +11922,8 @@ func _open_tony_basketball_play_choice(p: Player) -> void:
 		await _activate_tony_give_basketball(p)
 
 func _activate_tony_gain_basketball(p: Player) -> int:
-	if not _can_use_play_skill(p) or not p.has_tony_basketball() or not _skill_active_for_turn(p, "篮球") or p.hand_size() == 0 or _play_skill_execution_busy():
+	if not _can_use_play_skill(p) or not _has_basketball_gift_skill(p) or not _skill_active_for_turn(p, "篮球") or p.hand_size() == 0 or _play_skill_execution_busy():
 		return 0
-	var ei_tg = await _check_christine_ei(p, "篮球")
-	if ei_tg != 0: return CHOICE_INVALID if ei_tg == CHOICE_INVALID else 0
 	var lease = {"owner": p, "skill": "tony_gain"}
 	_tony_skill_pending = lease
 	var generation = _dying_lifecycle_generation
@@ -11897,8 +11932,13 @@ func _activate_tony_gain_basketball(p: Player) -> int:
 	var current = func():
 		return not _game_over and generation == _dying_lifecycle_generation and turn_manager.same_effect_context(revision) \
 			and is_same(_tony_skill_pending, lease) and _can_use_play_skill(p) \
-			and p.has_tony_basketball() and p.general_reset_revision == general and _skill_active_for_turn(p, "篮球")
-	var paid = await _select_hand_discard_result(p, 1, false, current)
+			and _has_basketball_gift_skill(p) and p.general_reset_revision == general and _skill_active_for_turn(p, "篮球")
+	var intercepted := [false]
+	var before_payment = func() -> bool:
+		var status = await _check_confirmed_skill_ei(p, "篮球", current)
+		intercepted[0] = status == 1
+		return status == 0
+	var paid = await _select_hand_discard_result(p, 1, false, current, null, "chixiong", STEP_SECONDS, before_payment)
 	var result = 0
 	if paid == HandDiscardOutcome.PAID and current.call():
 		var recipients: Array[Player] = [p]
@@ -11909,18 +11949,18 @@ func _activate_tony_gain_basketball(p: Player) -> int:
 			result = CHOICE_INVALID
 		else:
 			for recipient in recipients:
-				recipient.gain_basketball_marks(1, true)
-			_history_event("skill", "%s 发动【篮球】：弃置一张手牌，获得1个【篮球】标记（共%d个）" % [p.player_name, p.basketball_marks], p)
+				_award_basketball_marks(recipient, p, 1)
+			_history_event("skill", "%s 发动【篮球】：弃置一张手牌，获得1个【篮球】标记（共%d个）" % [p.player_name, _basketball_marks_from(p, p)], p)
 			_sync_all_ui()
 			result = 1
-	elif paid != HandDiscardOutcome.DECLINED:
+	elif paid != HandDiscardOutcome.DECLINED and not intercepted[0]:
 		result = CHOICE_INVALID
 	if is_same(_tony_skill_pending, lease): _tony_skill_pending = {}
 	_restore_input_owner()
 	return result
 
 func _activate_tony_give_basketball(p: Player, preset_target: Player = null, preset_amount: int = 0) -> int:
-	if not _can_use_play_skill(p) or not p.has_tony_basketball() or not _skill_active_for_turn(p, "篮球") or p.basketball_marks < 1 or _play_skill_execution_busy():
+	if not _can_use_play_skill(p) or not _has_basketball_gift_skill(p) or not _skill_active_for_turn(p, "篮球") or _basketball_marks_from(p, p) < 1 or _play_skill_execution_busy():
 		return 0
 	var targets = _tony_give_targets(p)
 	if targets.is_empty(): return 0
@@ -11930,14 +11970,14 @@ func _activate_tony_give_basketball(p: Player, preset_target: Player = null, pre
 	var registry_generation = unit_registry.generation()
 	var revision = turn_manager.get_context_revision()
 	var general = p.general_reset_revision
-	var marks_before = p.basketball_marks
+	var marks_before = _basketball_marks_from(p, p)
 	var continuation = func():
 		return not _game_over and generation == _dying_lifecycle_generation \
 			and registry_generation == unit_registry.generation() \
 			and revision == turn_manager.get_context_revision() \
 			and is_same(_tony_skill_pending, lease) and _can_use_play_skill(p) \
-			and p.has_tony_basketball() and p.general_reset_revision == general
-	var current = func(): return continuation.call() and p.basketball_marks == marks_before
+			and _has_basketball_gift_skill(p) and p.general_reset_revision == general
+	var current = func(): return continuation.call() and _basketball_marks_from(p, p) == marks_before
 	var result = 0
 	var target: Player = preset_target
 	var amount: int = preset_amount
@@ -11955,15 +11995,15 @@ func _activate_tony_give_basketball(p: Player, preset_target: Player = null, pre
 			if amount == CHOICE_INVALID or not amt_valid.call():
 				result = CHOICE_INVALID
 				target = null
-	if result != CHOICE_INVALID and target != null and amount >= 1 and amount <= p.basketball_marks \
+	if result != CHOICE_INVALID and target != null and amount >= 1 and amount <= _basketball_marks_from(p, p) \
 			and current.call() and _tony_give_targets(p).has(target):
-		var ei_give = await _check_christine_ei(p, "篮球")
+		var ei_give = await _check_confirmed_skill_ei(p, "篮球", current)
 		var give_ok = current.call()
 		if ei_give != 0 or not give_ok:
 			if is_same(_tony_skill_pending, lease): _tony_skill_pending = {}
 			_restore_input_owner()
-			return CHOICE_INVALID if (ei_give == CHOICE_INVALID or not give_ok) else 0
-		p.basketball_marks -= amount
+			return 0 if ei_give == 1 else CHOICE_INVALID
+		_spend_basketball_marks(p, p, amount)
 		var added: Array[Player] = []
 		var lose_tgive = func(t: Player) -> int:
 			if not _tony_give_targets(p).has(t): return 0
@@ -11975,11 +12015,11 @@ func _activate_tony_give_basketball(p: Player, preset_target: Player = null, pre
 		else:
 			var legal = _tony_give_targets(p)
 			if legal.has(target):
-				target.gain_basketball_marks(amount, true)
+				_award_basketball_marks(target, p, amount)
 				_history_event("skill", "%s 发动【篮球】：将%d个【篮球】标记交给 %s，使其进入【打球】状态" % [p.player_name, amount, target.player_name], p, [target])
 			for recipient in added:
 				if legal.has(recipient):
-					recipient.gain_basketball_marks(1, true)
+					_award_basketball_marks(recipient, p, 1)
 					_public_result("%s 因【呼吸】失败触发【篮球】，获得1个标记并进入打球" % recipient.player_name)
 			_sync_all_ui()
 			result = 1
@@ -11998,12 +12038,29 @@ func _perform_basketball_strike(actor: Player, preset_targets: Array = []) -> in
 	var registry_generation = unit_registry.generation()
 	var revision = turn_manager.get_context_revision()
 	var general = actor.general_reset_revision
-	var marks_before = actor.basketball_marks
+	var sources = _basketball_strike_sources(actor)
+	var mark_source: Player = sources[0]
+	if sources.size() > 1 and _is_human(actor):
+		var source_valid = func(): return not _game_over and generation == _dying_lifecycle_generation \
+			and registry_generation == unit_registry.generation() and revision == turn_manager.get_context_revision() \
+			and is_same(_tony_skill_pending, lease) and actor.general_reset_revision == general \
+			and _can_use_play_skill(actor) and sources == _basketball_strike_sources(actor)
+		var labels = sources.map(func(source): return "使用 %s 来源的篮球标记" % source.player_name)
+		_set_input_player(actor)
+		var choice = await _show_choice_popup("【篮球杀】选择标记来源", labels, source_valid)
+		var valid_choice = source_valid.call()
+		if choice < 0 or not valid_choice:
+			if is_same(_tony_skill_pending, lease): _tony_skill_pending = {}
+			_restore_input_owner()
+			return CHOICE_INVALID if choice == CHOICE_INVALID or not valid_choice else 0
+		mark_source = sources[choice]
+	var marks_before = _basketball_marks_from(actor, mark_source)
 	var play_valid = func():
 		return not _game_over and generation == _dying_lifecycle_generation \
 			and registry_generation == unit_registry.generation() \
 			and turn_manager.same_effect_context(revision) and _can_use_basketball_strike(actor) \
-			and actor.general_reset_revision == general and actor.basketball_marks == marks_before
+			and actor.general_reset_revision == general and _basketball_strike_sources(actor).has(mark_source) \
+			and _basketball_marks_from(actor, mark_source) == marks_before
 	var current = func():
 		return is_same(_tony_skill_pending, lease) and revision == turn_manager.get_context_revision() and play_valid.call()
 	var chosen_targets: Array[Player] = []
@@ -12047,17 +12104,16 @@ func _perform_basketball_strike(actor: Player, preset_targets: Array = []) -> in
 		return CHOICE_INVALID
 	# Release play-skill lease before strike resolution so nested rescue/response skills run normally.
 	if is_same(_tony_skill_pending, lease): _tony_skill_pending = {}
-	var tony_owner = _active_tony_owner()
 	var confirmed = func():
-		if not play_valid.call() or _active_tony_owner() != tony_owner:
+		if not play_valid.call():
 			return false
 		var legal_targets = _get_basketball_strike_targets(actor)
 		return chosen_targets.all(func(target): return legal_targets.has(target))
-	var ei_bs = await _check_confirmed_skill_ei(actor, "篮球", confirmed, tony_owner)
+	var ei_bs = await _check_confirmed_skill_ei(actor, "篮球", confirmed, mark_source)
 	if ei_bs != 0 or not confirmed.call():
 		_restore_input_owner()
 		return 0 if ei_bs == 1 else CHOICE_INVALID
-	actor.basketball_marks -= 1
+	_spend_basketball_marks(actor, mark_source, 1)
 	var lose_bstrike = func(t: Player) -> int:
 		if _get_basketball_strike_targets(actor).has(t) and not chosen_targets.has(t):
 			chosen_targets.append(t)
@@ -12094,9 +12150,9 @@ func _perform_basketball_strike(actor: Player, preset_targets: Array = []) -> in
 				var final_rec: DamageRecord = records[0]
 				var victim: Player = final_rec.target
 				# I05h-Q3: actual injured non-mountain character gains 1 basketball mark and enters playing_basketball.
-				if final_rec.dealt_damage() and _active_tony_owner() != null and is_instance_valid(victim) \
+				if final_rec.dealt_damage() and _has_basketball_gift_skill(mark_source) and is_instance_valid(victim) \
 						and not victim.is_dead() and not victim.unit_disappeared and not _is_mountain_body(victim):
-					victim.gain_basketball_marks(1, true)
+					_award_basketball_marks(victim, mark_source, 1)
 					_public_result("%s 因【篮球】杀受伤，获得1个【篮球】标记并进入【打球】状态" % victim.player_name)
 	if dealt_any and not _game_over:
 		if generation != _dying_lifecycle_generation or revision != turn_manager.get_context_revision() \
@@ -12114,11 +12170,10 @@ func _perform_basketball_match(owner: Player) -> int:
 		return 0
 	for child in _detail_popup_root.get_children(): child.queue_free()
 	_detail_popup_root.visible = false
-	var participants = _basketball_match_participants(owner)
-	if participants.is_empty(): return 0
-	var ei_tm = await _check_christine_ei(owner, "篮球比赛")
+	var ei_tm = await _check_confirmed_skill_ei(owner, "篮球比赛", func(): return _can_use_basketball_match(owner))
 	if ei_tm != 0: return CHOICE_INVALID if ei_tm == CHOICE_INVALID else 0
-	if _benny_has_skill_loss(owner, "篮球"): return 0
+	if not _can_use_basketball_match(owner): return 0
+	var participants = _basketball_match_participants(owner)
 	var lease = {"owner": owner, "skill": "tony_match"}
 	_tony_skill_pending = lease
 	var generation = _dying_lifecycle_generation
@@ -12348,13 +12403,13 @@ func _ai_tony_actions(p: Player, observation: Dictionary) -> Array:
 		if TonyPolicy.should_start_match(observation, keys):
 			choices.append({"skill": "tony_match", "sub": -1, "target": -1, "priority": 105,
 				"owner_epoch": p.general_reset_revision})
-	if p.has_tony_basketball():
+	if _has_basketball_gift_skill(p):
 		var give_targets = _tony_give_targets(p)
 		if not give_targets.is_empty():
 			var keys = give_targets.map(func(body): return TargetIdentity.key_for(players, unit_registry, body))
 			var pick = TonyPolicy.choose_give_target(observation, keys)
 			if pick >= 0:
-				if p.basketball_marks > 0:
+				if _basketball_marks_from(p, p) > 0:
 					choices.append({"skill": "tony_give", "recipient": keys[pick], "amount": 1, "sub": -1,
 						"target": -1, "priority": 92, "owner_epoch": p.general_reset_revision})
 				elif p.hand_size() > 1:
@@ -13446,6 +13501,8 @@ func _learn_steve_skill(actor: Player, skill_id: String) -> int:
 		var previous = learner.steve_learned_skill
 		if previous == skill_id: continue
 		learner.steve_learned_skill = skill_id
+		if previous == "篮球":
+			_clear_steve_basketball_marks()
 		_history_event("skill", "%s 的【学习】取得【%s】" % [learner.player_name, skill_id], learner)
 		if previous == "苕" and learner.has_hidden_equip():
 			var revision = turn_manager.get_context_revision()
@@ -19568,7 +19625,7 @@ func _sync_all_ui():
 	_summon_dragon_btn.disabled = not _summon_dragon_pending.is_empty()
 	_roar_btn.visible = human_play and not _roar_options(play_actor).is_empty()
 	_roar_btn.disabled = _roar_pending
-	_basketball_strike_btn.visible = human_play and play_actor.basketball_marks > 0 and _can_use_basketball_strike(play_actor)
+	_basketball_strike_btn.visible = human_play and _can_use_basketball_strike(play_actor)
 	_basketball_strike_btn.disabled = _play_skill_execution_busy()
 
 func _process(delta: float):
@@ -19586,7 +19643,7 @@ func _process(delta: float):
 		_egg_heal_btn.visible = h_play and _can_play_egg(p_actor)
 		_summon_dragon_btn.visible = h_play and _can_summon_dragon(p_actor)
 		_roar_btn.visible = h_play and not _roar_options(p_actor).is_empty()
-		_basketball_strike_btn.visible = h_play and p_actor.basketball_marks > 0 and _can_use_basketball_strike(p_actor)
+		_basketball_strike_btn.visible = h_play and _can_use_basketball_strike(p_actor)
 		_basketball_strike_btn.disabled = _play_skill_execution_busy()
 	# 倒计时：先扣每步 30 秒，耗尽后扣整局储备；储备也耗尽才超时
 	if _countdown_active:

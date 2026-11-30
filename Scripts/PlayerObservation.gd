@@ -62,8 +62,8 @@ static func capture(players: Array, actor: Player, phase: int, revision: int) ->
 			visible.back()["han_pending"] = p.philipp_han_pending_marks
 		if p.good_deed_marks > 0: visible.back()["good_deed_marks"] = p.good_deed_marks
 		if p.tuanfei_extra_draws > 0: visible.back()["tuanfei_extra_draws"] = p.tuanfei_extra_draws
-		if p.basketball_marks > 0: visible.back()["basketball_marks"] = p.basketball_marks
-		if p.playing_basketball: visible.back()["playing_basketball"] = true
+		if p.total_basketball_marks() > 0: visible.back()["basketball_marks"] = p.total_basketball_marks()
+		if p.has_playing_basketball_status(): visible.back()["playing_basketball"] = true
 		var disabled_skills = p.active_ei_disabled_skills()
 		if not disabled_skills.is_empty(): visible.back()["ei_disabled_skills"] = disabled_skills
 		if p.sunny_time_phase_dive_mode > 0 and p.has_sunny_time_phase_dive():
