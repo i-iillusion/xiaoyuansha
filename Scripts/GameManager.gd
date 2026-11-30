@@ -2019,9 +2019,10 @@ func _roar_pending_choice(p: Player) -> int:
 	if choice == -1: return 0
 	if choice < 0 or choice >= options.size() or not _roar_options(p).has(options[choice]): return CHOICE_INVALID
 	var option: Dictionary = options[choice]
-	var ei_roar = await _check_christine_ei(p, "恶龙咆哮")
+	var confirmed = func(): return eligible.call() and _roar_options(p).has(option)
+	var ei_roar = await _check_confirmed_skill_ei(p, "恶龙咆哮", confirmed)
 	if ei_roar != 0: return CHOICE_INVALID if ei_roar == CHOICE_INVALID else 0
-	if not eligible.call(): return CHOICE_INVALID
+	if not confirmed.call(): return CHOICE_INVALID
 	var paid = fire_dragon_state.spend_egg(p)
 	assert(paid, "Validated roar must pay one egg")
 	if not paid: return CHOICE_INVALID
@@ -11489,12 +11490,11 @@ func _perform_philipp_lantern(owner: Player) -> int:
 		result = CHOICE_INVALID
 	elif choice >= 0 and choice < targets.size():
 		var target = targets[choice]
-		var ei_lantern = await _check_christine_ei(owner, "九莲宝灯")
-		var lantern_ok = current.call()
-		if ei_lantern != 0 or not lantern_ok:
+		var ei_lantern = await _check_confirmed_skill_ei(owner, "九莲宝灯", valid)
+		if ei_lantern != 0 or not valid.call():
 			if is_same(_philipp_lantern_payment, lease): _philipp_lantern_payment = {}
 			_restore_input_owner()
-			return CHOICE_INVALID if (ei_lantern == CHOICE_INVALID or not lantern_ok) else 0
+			return 0 if ei_lantern == 1 else CHOICE_INVALID
 		owner.lose_hp(9)
 		_history_event("skill", "%s 发动【九莲宝灯】：支付9点体力" % owner.player_name, owner, [target])
 		_sync_all_ui()
@@ -14142,7 +14142,7 @@ func _run_sunny_time_phase_dive(p: Player, current: Callable) -> int:
 		chosen = idx + 1 if idx in [0, 1] else 0
 	if chosen not in [1, 2]:
 		return 0
-	var ei_pd = await _check_christine_ei(p, "相位俯冲")
+	var ei_pd = await _check_confirmed_skill_ei(p, "相位俯冲", current)
 	if ei_pd == CHOICE_INVALID or not current.call():
 		return CHOICE_INVALID
 	if ei_pd == 1:

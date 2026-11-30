@@ -80,6 +80,7 @@ func run():
 	await check_steve_basketball_survives_tony()
 	await check_basketball_source_choice()
 	await check_inactive_steve_basketball_source()
+	await check_phase_dive_teaches_steve_before_interception()
 	await check_steve_learned_awakening()
 	await check_steve_dual_overlord_duel()
 	await check_steve_suspended_overlord()
@@ -883,6 +884,38 @@ func check_inactive_steve_basketball_source():
 		check(game._basketball_strike_sources(holder).has(steve) and holder.steve_basketball_marks == 1,
 			"UB-Q61/Q62 Steve's existing marker becomes usable again with the active skill")
 		await dispose_game(game)
+
+func check_phase_dive_teaches_steve_before_interception():
+	var game: GameManager = tim_fixture(self)
+	game.lan_enabled = false
+	var sunny: Player = game.players[0]
+	var christine: Player = game.players[2]
+	var steve: Player = game.players[4]
+	sunny.general_name = "桑尼·泰姆"
+	sunny.sunny_time_phase_dive_enabled = true
+	christine.general_name = "克莉丝汀·艾"
+	christine.christine_ei_enabled = true
+	christine.hand.append(null)
+	steve.general_name = "史蒂夫·UB"
+	steve.steve_learning_enabled = true
+	steve.steve_learned_skill = "èi"
+	steve.hand.append(null)
+	var observed: Array = []
+	game._christine_ei_override = func(responder, _actor, skill, _valid):
+		observed.append([responder, skill, steve.steve_learned_skill, sunny.sunny_time_phase_dive_mode])
+		return "discard"
+	game._sunny_time_phase_dive_override = func(_actor, _valid): return 0
+	var current = func(): return true
+	check(await game._run_sunny_time_phase_dive(sunny, current) == 0 and observed.is_empty()
+		and steve.steve_learned_skill == "èi",
+		"UB-Q54 declining Phase Dive does not teach or offer interception")
+	game._sunny_time_phase_dive_override = func(_actor, _valid): return 2
+	check(await game._run_sunny_time_phase_dive(sunny, current) == 0
+		and observed == [[christine, "相位俯冲", "相位俯冲", 0]] and steve.hand_size() == 1
+		and sunny.is_skill_disabled_by_ei("相位俯冲", game.turn_manager.turn_id)
+		and sunny.sunny_time_phase_dive_mode == 0,
+		"UB-Q54 Phase Dive teaches Steve first and Christine intercepts before the bonus applies")
+	await dispose_game(game)
 
 func check_steve_learned_awakening():
 	for starts_empty in [false, true]:
@@ -2350,17 +2383,22 @@ func check_lantern_breath_rescue_order():
 	var tim: Player = game.players[1]
 	var helper: Player = game.players[2]
 	var target: Player = game.players[3]
+	var steve: Player = game.players[4]
 	philipp.general_name = "菲利普·霓虹"
 	philipp.philipp_lantern_enabled = true
 	philipp.hp = 4
+	steve.general_name = "史蒂夫·UB"
+	steve.steve_learning_enabled = true
+	steve.steve_learned_skill = "èi"
+	steve.hand.append(null)
 	tim.hand.append(null)
 	for i in 5:
 		helper.determined_cards.append(CardBase.create(CardData.CardSubType.PEACH))
 	var observed: Array = []
 	var rescues: Array = []
-	game._tim_breath_ask_override = func(_tim, actor, skill, _valid):
-		if actor != philipp or skill != "九莲宝灯": return false
-		observed.append([philipp.hp, philipp.is_dying(), target.philipp_sealed])
+	game._tim_breath_ask_override = func(responder, actor, skill, _valid):
+		if responder != tim or actor != philipp or skill != "九莲宝灯": return false
+		observed.append([philipp.hp, philipp.is_dying(), target.philipp_sealed, steve.steve_learned_skill])
 		return true
 	game._rps_override = func(p): return GameManager.RPS_ROCK if p == tim else GameManager.RPS_SCISSORS
 	game._tim_breath_win_override = func(_tim, _actor, _options, _valid):
@@ -2379,8 +2417,8 @@ func check_lantern_breath_rescue_order():
 	var token = controls.token(bridge, philipp.seat_index, target.player_name)
 	check(not token.is_empty() and bridge.submit(philipp.seat_index, token),
 		"I05n-Q15 the actual Lantern selection confirms the target")
-	check(observed == [[-5, true, false]] and rescues == [[-4, false], [-3, false], [-2, false], [-1, false], [0, false]]
-		and tim.hand_size() == 0 and helper.hand_size() == 0,
+	check(observed == [[-5, true, false, "九莲宝灯"]] and rescues == [[-4, false], [-3, false], [-2, false], [-1, false], [0, false]]
+		and tim.hand_size() == 0 and helper.hand_size() == 0 and steve.hand_size() == 1,
 		"I05n-Q15 Tim's peach leaves five ordinary peaches to pay while seal remains pending")
 	check(results == [1] and philipp.hp == 1 and target.philipp_sealed and game._dying_contexts.is_empty(),
 		"I05n-Q15 Lantern seals only after Philipp survives")
@@ -2535,13 +2573,16 @@ func check_roar_after_breath_death():
 	var id = game.unit_registry.id_for(dragon)
 	game.fire_dragon_state.begin_turn(id, 1)
 	game.fire_dragon_state.begin_turn(id, 2)
+	helper.general_name = "史蒂夫·UB"
+	helper.steve_learning_enabled = true
+	helper.steve_learned_skill = "èi"
 	game._roar_choice_override = func(_actor, options):
 		return options.find(options.filter(func(option): return option.target == target)[0])
 	helper.determined_cards.append(CardBase.create(CardData.CardSubType.PEACH))
 	var offers: Array = []
-	game._tim_breath_ask_override = func(_tim, actor, skill, _valid):
-		if actor != chris or skill != "恶龙咆哮": return false
-		offers.append([chris.fire_dragon_eggs, dragon.is_dead(), target.hp])
+	game._tim_breath_ask_override = func(responder, actor, skill, _valid):
+		if responder != tim or actor != chris or skill != "恶龙咆哮": return false
+		offers.append([chris.fire_dragon_eggs, dragon.is_dead(), target.hp, helper.steve_learned_skill])
 		return true
 	game._rps_override = func(p):
 		return GameManager.RPS_ROCK if p == tim else GameManager.RPS_SCISSORS
@@ -2552,7 +2593,7 @@ func check_roar_after_breath_death():
 			rescues.append([dying, context.killer, context.effect_chain.damage.element, context.effect_chain.damage.applied_amount])
 		return -1
 	var result = await game._perform_roar(chris)
-	check(result == 1 and offers == [[0, true, 5]] and chris.is_dead() and target.is_dead() and target.hp == -1,
+	check(result == 1 and offers == [[0, true, 5, "恶龙咆哮"]] and chris.is_dead() and target.is_dead() and target.hp == -1,
 		"I05n-Q19 Roar pays once and deals six to its original target despite Chris's death")
 	check(rescues == [[chris, tim, PHYSICAL, 1], [target, null, EffectChain.DamageType.FIRE, 6]]
 		and not game._game_over and game._dying_contexts.is_empty(),
