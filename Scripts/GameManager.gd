@@ -10937,32 +10937,38 @@ func _show_sao_reveal_picker(texts: Array, allowed: Callable = Callable(), title
 # Q53/Q54: only other living players in the same region; no opponents means no recovery.
 # Each opponent plays once; ties do not replay.
 func _try_zhuangsha(dying: Player) -> int:
+	return await _run_steve_borrowed_effect(dying, "装傻", _resolve_zhuangsha.bind(dying))
+
+func _resolve_zhuangsha(dying: Player) -> int:
 	var opponents: Array[Player] = []
 	for pl in players:
 		if pl != dying and pl.is_alive() and _mountain_effect_reaches(_retained_effect_anchor(dying), pl):
 			opponents.append(pl)
 	if opponents.is_empty():
 		return 0
-	_public_result("%s 发动【装傻】：与同区其他存活玩家拼点！" % dying.player_name)
-	if await _check_tim_breath(dying, "装傻", opponents) == CHOICE_INVALID: return CHOICE_INVALID
 	var revision = turn_manager.get_context_revision()
 	var generation = _dying_lifecycle_generation
 	var context = _dying_contexts.get(dying)
+	var valid = func(): return not _game_over and revision == turn_manager.get_context_revision() \
+		and generation == _dying_lifecycle_generation and _dying_contexts.get(dying) == context \
+		and _has_character_body(dying) and dying.is_dying()
+	if await _learn_steve_skill(dying, "装傻") == CHOICE_INVALID or not valid.call():
+		return CHOICE_INVALID
+	_public_result("%s 发动【装傻】：与同区其他存活玩家拼点！" % dying.player_name)
+	if await _check_tim_breath(dying, "装傻", opponents) == CHOICE_INVALID: return CHOICE_INVALID
 	var wins := 0
 	var excluded := 0
 	for opp in opponents:
-		var valid = func():
-			return not _game_over and revision == turn_manager.get_context_revision() \
-				and generation == _dying_lifecycle_generation and _dying_contexts.get(dying) == context \
-				and _has_character_body(dying) and players.has(opp) and dying.is_dying() and opp.is_alive() \
+		var opponent_valid = func():
+			return valid.call() and players.has(opp) and opp.is_alive() \
 				and _mountain_effect_reaches(_retained_effect_anchor(dying), opp)
-		var immune = await _peter_ignore_effect(opp,opponents,"zhuangsha",valid)
+		var immune = await _peter_ignore_effect(opp,opponents,"zhuangsha",opponent_valid)
 		if immune == CHOICE_INVALID: return CHOICE_INVALID
 		if immune == 1:
 			excluded += 1
 			continue
-		var r = await _do_ping_dian_once(dying, opp, valid)
-		if r == RPS_INVALID or not valid.call():
+		var r = await _do_ping_dian_once(dying, opp, opponent_valid)
+		if r == RPS_INVALID or not opponent_valid.call():
 			return CHOICE_INVALID
 		if r == RPS_WIN:
 			wins += 1
@@ -18127,7 +18133,7 @@ func _check_dying(dying: Player, sage_only := false) -> int:
 		if not valid.call(): return CHOICE_INVALID
 
 		# 桃/酒自救后仍处于濒死 → 阵亡效果·【装傻】（安普提·斯丢皮得，锁定技）：与所有存活玩家拼点，赢至少一半（向上取整）回复至 1 点体力
-		if dying.is_dying() and dying.has_general_skill("安普提·斯丢皮得"):
+		if dying.is_dying() and (dying.has_general_skill("安普提·斯丢皮得") or dying.has_steve_borrowed_skill("装傻")):
 			if await _try_zhuangsha(dying) == CHOICE_INVALID: return CHOICE_INVALID
 			if not valid.call(): return CHOICE_INVALID
 			if dying.is_alive():

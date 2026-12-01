@@ -89,6 +89,7 @@ func run():
 	await check_steve_borrowed_prep()
 	await check_steve_borrowed_yes_ah()
 	await check_empty_hand_yes_ah_play()
+	await check_steve_borrowed_zhuangsha()
 	await check_steve_learned_awakening()
 	await check_steve_dual_overlord_duel()
 	await check_steve_suspended_overlord()
@@ -1347,6 +1348,37 @@ func check_empty_hand_yes_ah_play():
 			"UB-Q73 exhausted Duel and non-trick Strike do not use Yes-Ah")
 		bridge.queue_free()
 		await dispose_game(game)
+
+func check_steve_borrowed_zhuangsha():
+	var game: GameManager = tim_fixture(self)
+	var native: Player = game.players[2]
+	var steve: Player = game.players[3]
+	var source: Player = game.players[0]
+	native.general_name = "安普提·斯丢皮得"
+	steve.general_name = "史蒂夫·UB"
+	steve.steve_learning_enabled = true
+	game._rescue_choice_override = func(_rescuer, _dying, _options): return -1
+	var choices: Array[int] = []
+	game._rps_override = func(p):
+		choices.append(p.seat_index)
+		return GameManager.RPS_SCISSORS if p.seat_index < 2 else GameManager.RPS_ROCK
+	native.hp = 1
+	await game._deal_damage(source, native, 1, PHYSICAL)
+	check(native.hp == 1 and steve.has_steve_borrowed_skill("装傻"),
+		"UB Study observes the actual native Dumb Luck rescue")
+	check(choices.count(native.seat_index) == 4 and choices.count(steve.seat_index) == 1,
+		"UB native Dumb Luck settles one contest per opponent, with no replay on ties")
+	choices.clear()
+	steve.hp = 1
+	await game._deal_damage(source, steve, 1, PHYSICAL)
+	check(steve.hp == 1 and steve.is_alive() and game._dying_contexts.is_empty()
+		and choices.count(steve.seat_index) == 4 and choices.count(native.seat_index) == 1,
+		"UB borrowed Dumb Luck saves Steve at two wins out of four without replaying ties")
+	await game._replace_steve_learned_skill(steve, "女人")
+	choices.clear()
+	await game._deal_damage(source, steve, 1, PHYSICAL)
+	check(steve.is_dead() and choices.is_empty(), "UB Steve no longer attempts Dumb Luck after changing skills")
+	await dispose_game(game)
 
 func check_steve_learned_awakening():
 	for starts_empty in [false, true]:
