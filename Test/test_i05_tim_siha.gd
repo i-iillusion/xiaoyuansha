@@ -100,6 +100,8 @@ func run():
 	await check_steve_review_attack_aoe()
 	await check_steve_review_rescue_peach()
 	await check_steve_review_nullification()
+	await check_steve_review_nullification(true)
+	await check_steve_review_after_double_counter()
 	await check_steve_review_double_basic_response()
 	await check_steve_review_dodge_breath_peach()
 	await check_steve_borrowed_follower()
@@ -122,6 +124,8 @@ func run():
 	await check_egg_heal_breath_window()
 	await check_summon_breath_window()
 	await check_roar_after_breath_death()
+	await check_steve_borrowed_medicine()
+	await check_steve_borrowed_dragon_roar()
 	await check_sao_hide_breath_replacement()
 	await check_sao_mount_after_breath()
 	await check_nathaniel_awakens_before_breath()
@@ -1818,42 +1822,82 @@ func check_steve_review_rescue_peach():
 			"UB-Q29 spends the round once and returns the actual reviewed Peach to discard")
 		await dispose_game(game)
 
-func check_steve_review_nullification():
+func check_steve_review_nullification(other_responder: bool = false):
 	for accept in [true, false]:
 		var game: GameManager = tim_fixture(self)
 		var source: Player = game.players[0]
 		var target: Player = game.players[2]
 		var steve: Player = game.players[4]
+		var first_responder: Player = game.players[3] if other_responder else steve
 		steve.general_name = "史蒂夫·UB"
 		steve.steve_learning_enabled = true
-		steve.hand.append(null)
+		first_responder.hand.append(null)
 		game._nullify_override = func(): return true
 		game._duel_respond_override = func(): return false
 		game._tim_breath_ask_override = func(_tim, _actor, _skill, _valid): return false
 		var paid: Array[CardActionEvent] = []
 		var completed: Array[CardActionEvent] = []
 		game.card_action_committed.connect(func(event: CardActionEvent):
-			if event.actor_body == steve: paid.append(event))
+			if event.sub_type == CardData.CardSubType.NULLIFICATION: paid.append(event))
 		game.card_action_completed.connect(func(event: CardActionEvent):
-			if event.actor_body == steve: completed.append(event))
+			if event.sub_type == CardData.CardSubType.NULLIFICATION: completed.append(event))
 		var asked: Array[CardBase] = []
 		game._steve_review_override = func(actor, card, valid):
 			check(actor == steve and valid.call() and paid.size() == 1 and completed.is_empty()
-				and paid[0].card == card and steve.hand.is_empty(),
-				"UB-Q30 Steve may review the exact counter once his action comes around")
+				and paid[0].card == card and paid[0].actor_body == first_responder and steve.hand.is_empty(),
+				"UB-Q30/Q68 Steve may review the exact established counter from either legal source")
 			asked.append(card)
 			return 0 if accept else -1
 		var hp_before = target.hp
 		await game._play_duel(source, target)
 		check(asked.size() == 1 and paid.size() == (2 if accept else 1)
 			and completed == paid and paid[0].from_hand
-			and (not accept or (paid[1].card == asked[0] and not paid[1].from_hand and not paid[1].is_virtual)),
+			and (not accept or (paid[1].actor_body == steve and paid[1].card == asked[0]
+				and not paid[1].from_hand and not paid[1].is_virtual)),
 			"UB-Q30 records both counter uses when the chain ends")
 		check(target.hp == hp_before - (1 if accept else 0) and asked.size() == 1
 			and game.deck._discard.count(asked[0]) == 1
 			and steve.steve_review_round == (game.turn_manager.rounds.round_id if accept else -1),
 			"UB-Q30 accepting restores Duel; declining keeps it canceled and preserves Review")
 		await dispose_game(game)
+
+func check_steve_review_after_double_counter():
+	var game: GameManager = tim_fixture(self)
+	game.lan_enabled = false
+	var source: Player = game.players[0]
+	var last_responder: Player = game.players[1]
+	var first_responder: Player = game.players[2]
+	var second_responder: Player = game.players[3]
+	var steve: Player = game.players[4]
+	steve.general_name = "史蒂夫·UB"
+	steve.steve_learning_enabled = true
+	var sub = CardData.CardSubType.NULLIFICATION
+	var previous_top = CardBase.create(sub)
+	first_responder.determined_cards.append(CardBase.create(sub))
+	second_responder.determined_cards.append(previous_top)
+	last_responder.determined_cards.append(CardBase.create(sub))
+	var actions: Array[CardActionEvent] = []
+	game.card_action_committed.connect(func(event: CardActionEvent):
+		if event.sub_type == sub: actions.append(event))
+	game._ai_response_override = func(view, _kind, options):
+		if options.is_empty(): return -1
+		if view.actor == last_responder.seat_index and actions.size() < 3: return -1
+		return sub
+	game._tim_breath_ask_override = func(_tim, _actor, _skill, _valid): return false
+	var offered: Array[CardBase] = []
+	game._steve_review_override = func(p, card, valid):
+		check(p == steve and actions.size() == 2 and valid.call() and card == previous_top,
+			"Review sees the other player's exact card only after the first two-card group closes")
+		offered.append(card)
+		return 0
+	var result = await game._ask_nullification_chain_result("强化延时牌判定", Callable(), source, source, {}, 2)
+	var authors = actions.map(func(event): return event.actor_body)
+	check(result == GameManager.NullificationOutcome.PASSED and offered == [previous_top]
+		and authors == [first_responder, second_responder, steve, last_responder],
+		"The reviewed counter contributes only one card to the required two-card response")
+	check(steve.steve_review_round == game.turn_manager.rounds.round_id and game.deck._discard.count(previous_top) == 1,
+		"The completed chain consumes one Review round and preserves a single copy of the card")
+	await dispose_game(game)
 
 func check_steve_review_double_basic_response():
 	for attack in [CardData.CardSubType.STRIKE, CardData.CardSubType.BARBARIAN_INVASION, CardData.CardSubType.VOLLEY_OF_ARROWS]:
@@ -2806,6 +2850,85 @@ func check_roar_after_breath_death():
 	check(rescues == [[chris, tim, PHYSICAL, 1], [target, null, EffectChain.DamageType.FIRE, 6]]
 		and not game._game_over and game._dying_contexts.is_empty(),
 		"I05n-Q19 Roar remains fire damage and has no source after Chris dies")
+	await dispose_game(game)
+
+func check_steve_borrowed_medicine():
+	var game: GameManager = tim_fixture(self)
+	game.lan_enabled = false
+	var chris: Player = game.players[0]
+	var tim: Player = game.players[1]
+	var first: Player = game.players[2]
+	var second: Player = game.players[3]
+	var steve: Player = game.players[4]
+	chris.general_name = "克里斯·西弗"
+	steve.general_name = "史蒂夫·UB"
+	steve.steve_learning_enabled = true
+	var first_card = CardBase.create(CardData.CardSubType.PEACH)
+	var second_card = CardBase.create(CardData.CardSubType.STRIKE)
+	first.determined_cards = [first_card]
+	second.determined_cards = [second_card]
+	game.turn_manager.current_phase = TurnManager.Phase.DRAW
+	game._medicine_choice_override = func(p, _selections):
+		return [first] if p == chris else [second]
+	game._tim_breath_ask_override = func(responder, actor, skill, _valid):
+		return responder == tim and actor == steve and skill == "偷药品"
+	game._rps_override = func(p): return GameManager.RPS_ROCK if p == tim else GameManager.RPS_SCISSORS
+	check(await game._draw_phase_cards(chris) and steve.has_steve_borrowed_skill("偷药品")
+		and chris.hand == [first_card] and first.hand_size() == 0,
+		"Study learns Medicine from the original resolved transfer")
+	game.turn_manager.current_player_idx = steve.seat_index
+	game.turn_manager.play_actor_idx = steve.seat_index
+	game.turn_manager.turn_id += 1
+	var hp = steve.hp
+	check(await game._draw_phase_cards(steve) and steve.hand == [second_card]
+		and second.hand_size() == 0 and steve.hp == hp - 1 and steve.has_steve_borrowed_skill("呼吸"),
+		"Borrowed Medicine replaces the draw, transfers the same card, then changes to Breath")
+	await dispose_game(game)
+
+func check_steve_borrowed_dragon_roar():
+	var game: GameManager = tim_fixture(self)
+	game.lan_enabled = false
+	var chris: Player = game.players[0]
+	var tim: Player = game.players[1]
+	var chris_target: Player = game.players[2]
+	var steve_target: Player = game.players[3]
+	var steve: Player = game.players[4]
+	chris.general_name = "克里斯·西弗"
+	steve.general_name = "史蒂夫·UB"
+	steve.steve_learning_enabled = true
+	game._grant_initial_dragon_eggs()
+	game._tim_breath_ask_override = func(responder, actor, skill, _valid):
+		return responder == tim and actor == steve and skill == "恶龙咆哮"
+	game._rps_override = func(p): return GameManager.RPS_ROCK if p == tim else GameManager.RPS_SCISSORS
+	for owner in [chris, steve]:
+		owner.hand.assign([null, null, null])
+		game.turn_manager.current_player_idx = owner.seat_index
+		game.turn_manager.play_actor_idx = owner.seat_index
+		check(await game._perform_summon_dragon(owner) == 1, "Both owners hatch from their own opening egg")
+		var body = game.unit_registry.turn_units().filter(
+			func(unit): return game.unit_registry.entry(game.unit_registry.id_for(unit)).summoner == owner)[0]
+		var unit_id = game.unit_registry.id_for(body)
+		game.fire_dragon_state.begin_turn(unit_id, 1)
+		game.fire_dragon_state.begin_turn(unit_id, 2)
+	for target in [chris_target, steve_target]:
+		target.max_hp = 8
+		target.hp = 8
+	game._roar_choice_override = func(owner, options):
+		return options.find(options.filter(func(option):
+			return game.unit_registry.entry(option.id).summoner == owner \
+				and option.target == (chris_target if owner == chris else steve_target))[0])
+	game.turn_manager.current_player_idx = chris.seat_index
+	game.turn_manager.play_actor_idx = chris.seat_index
+	check(await game._perform_roar(chris) == 1 and chris_target.hp == 2
+		and steve.has_steve_borrowed_skill("恶龙咆哮") and game.fire_dragon_state.has_dragon(steve),
+		"An actual Chris Roar teaches Steve while leaving his own resources")
+	game.turn_manager.current_player_idx = steve.seat_index
+	game.turn_manager.play_actor_idx = steve.seat_index
+	var hp = steve.hp
+	check(await game._perform_roar(steve) == 1 and steve_target.hp == 2 and steve.hp == hp - 1
+		and steve.fire_dragon_eggs == 0 and game.unit_registry.turn_units().is_empty()
+		and steve.has_steve_borrowed_skill("呼吸"),
+		"Borrowed Roar pays an egg and a dragon, resolves six fire damage and then changes to Breath")
 	await dispose_game(game)
 
 func check_sao_hide_breath_replacement():

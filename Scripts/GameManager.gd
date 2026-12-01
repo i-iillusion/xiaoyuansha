@@ -1626,7 +1626,7 @@ func _draw_phase_cards(p: Player, apply_supply: bool = true) -> bool:
 
 func _draw_phase_cards_effect(p: Player, apply_supply: bool = true) -> bool:
 	if _game_over: return false
-	if p.has_general_skill("克里斯·西弗"):
+	if _has_steal_medicine(p):
 		var medicine = await _maybe_steal_medicine(p)
 		if medicine == CHOICE_INVALID: return false
 		if medicine == 1:
@@ -1707,7 +1707,13 @@ func _medicine_candidates(p: Player) -> Array[Player]:
 		result.append(target)
 	return result
 
+func _has_steal_medicine(p: Player) -> bool:
+	return p.has_general_skill("克里斯·西弗") or p.has_steve_borrowed_skill("偷药品")
+
 func _maybe_steal_medicine(p: Player) -> int:
+	return await _run_steve_borrowed_effect(p, "偷药品", _run_steal_medicine.bind(p))
+
+func _run_steal_medicine(p: Player) -> int:
 	if _benny_has_skill_loss(p, "偷药品"): return 0
 	if _medicine_pending.has(p): return CHOICE_INVALID
 	_medicine_serial += 1
@@ -1722,7 +1728,7 @@ func _steal_medicine_pending(p: Player, lease: int) -> int:
 	var generation = _dying_lifecycle_generation
 	var valid = func():
 		return not _game_over and generation == _dying_lifecycle_generation and _has_character_body(p) and p.is_alive() \
-			and p.has_general_skill("克里斯·西弗") and not _is_kneeling(p) \
+			and _has_steal_medicine(p) and not _is_kneeling(p) \
 			and turn_manager.current_phase == TurnManager.Phase.DRAW \
 			and revision == turn_manager.get_context_revision() and _medicine_pending.get(p) == lease
 	if not valid.call(): return CHOICE_INVALID
@@ -1980,9 +1986,12 @@ func _summon_dragon_pending_choice(p: Player, lease: int) -> int:
 	_history_event("unit_summoned", "%s 弃置3张手牌及1颗【火龙蛋】，召唤【火龙】" % p.player_name, p, [], {"unit": id, "count": 3})
 	return 1
 
+func _has_dragon_roar(p: Player) -> bool:
+	return p.has_general_skill("克里斯·西弗") or p.has_steve_borrowed_skill("恶龙咆哮")
+
 func _roar_options(p: Player) -> Array:
 	var options: Array = []
-	if not _can_use_play_skill(p) or p.general_name != "克里斯·西弗" or p.fire_dragon_eggs <= 0 \
+	if not _can_use_play_skill(p) or not _has_dragon_roar(p) or p.fire_dragon_eggs <= 0 \
 			or _benny_has_skill_loss(p, "恶龙咆哮"): return options
 	for body in unit_registry.turn_units():
 		var id = unit_registry.id_for(body)
@@ -1997,6 +2006,9 @@ func _on_roar_clicked(p: Player) -> int:
 	return await _perform_roar(p)
 
 func _perform_roar(p: Player) -> int:
+	return await _run_steve_borrowed_effect(p, "恶龙咆哮", _run_dragon_roar.bind(p))
+
+func _run_dragon_roar(p: Player) -> int:
 	if _roar_options(p).is_empty() or _play_skill_execution_busy(): return CHOICE_INVALID
 	_roar_pending = true
 	var result = await _roar_pending_choice(p)
@@ -2011,7 +2023,7 @@ func _roar_pending_choice(p: Player) -> int:
 	var eggs = p.fire_dragon_eggs
 	var valid = func(): return not _game_over and generation == _dying_lifecycle_generation \
 		and turn_manager.same_effect_context(revision) and registry_generation == unit_registry.generation()
-	var eligible = func(): return valid.call() and _can_use_play_skill(p) and p.general_name == "克里斯·西弗" \
+	var eligible = func(): return valid.call() and _can_use_play_skill(p) and _has_dragon_roar(p) \
 		and not _benny_has_skill_loss(p, "恶龙咆哮") and p.fire_dragon_eggs == eggs and eggs > 0
 	var options = _roar_options(p)
 	var choice: int
@@ -8241,8 +8253,8 @@ func _ask_nullification_chain_result(desc: String, allowed: Callable = Callable(
 				return NullificationOutcome.INVALIDATED
 			if paid_in_group + 1 == required and counter.philipp_unrespondable:
 				return _finish_nullification_chain(actions, not pending)
-		prior_counter = counter if required == 1 else null
 		paid_in_group += 1
+		prior_counter = counter if paid_in_group == required else null
 		if not scope.is_empty():
 			scope.origin = reply.actor
 		if paid_in_group == required:
@@ -8307,7 +8319,7 @@ func _farming_nullification_choices(p: Player) -> Array[String]:
 	if p.farm_good_fields > 0: choices.append("field_good")
 	return choices
 
-# UB-Q30: a single counter has taken effect once its group toggles the chain.
+# UB-Q30/Q68: an established counter can be reviewed regardless of who paid it.
 # Complete the action events together at chain end so 【预习】 stays batched.
 func _maybe_steve_review_counter(p: Player, prior: CardActionEvent, responder_valid: Callable) -> Dictionary:
 	if _steve_review_in_progress or prior.is_virtual: return {}
@@ -8363,7 +8375,7 @@ func _ask_nullification_round_result(desc: String, allowed: Callable = Callable(
 		var responder_valid = func(): return valid.call() and _nullification_scope_allows(p,scope) \
 			and (scope.is_empty() or p.is_alive() or (paid_response[0] and p.is_dead()))
 		if not responder_valid.call(): continue
-		if prior != null and prior.actor_body == p and p.has_steve_learning():
+		if prior != null and p.has_steve_learning():
 			var reviewed = await _maybe_steve_review_counter(p, prior, responder_valid)
 			if not reviewed.is_empty(): return reviewed
 			if not valid.call():
