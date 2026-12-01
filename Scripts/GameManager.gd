@@ -8548,7 +8548,7 @@ func _settle_paid_nullification(p: Player, action_card: CardBase, from_hand: boo
 # 无懈资源窗口：card/skill兼容原路径，field_empty/field_good为种田资源；skip/invalidated分开。
 func _show_nullification_prompt(desc: String, p: Player, allowed: Callable = Callable()) -> String:
 	var has_hand = HandPayment.has_card(p, CardData.CardSubType.NULLIFICATION)
-	var is_yes_ah = p.general_name == "安普提·斯丢皮得"
+	var is_yes_ah = _can_use_yes_ah(p)
 	var field_choices = _farming_nullification_choices(p)
 	var field_snapshot = [p.farm_empty_fields, p.farm_good_fields, p.awakening_revision]
 	var valid = func(): return (not allowed.is_valid() or allowed.call()) \
@@ -9807,12 +9807,17 @@ func _paid_skill_rps_valid(actor: Player, target: Player, revision: int) -> bool
 
 # 使用锦囊牌时询问是否发动【是~啊~】：
 # has_hand = 当前是否有手牌可消耗；返回 "skill"（发动，流失体力不消耗手牌）/ "card"（不发动，照常消耗）/ "cancel"（取消，视为没有打出）
+func _can_use_yes_ah(p: Player) -> bool:
+	return is_instance_valid(p) and p.is_alive() and not _is_kneeling(p) \
+		and (p.has_general_skill("安普提·斯丢皮得") or p.has_steve_borrowed_skill("是~啊~")) \
+		and _skill_active_for_turn(p, "是~啊~")
+
 func _ask_yes_ah(p: Player, card_name: String, has_hand: bool, preserve_invalid: bool = false, allowed: Callable = Callable()) -> String:
 	if allowed.is_valid() and not allowed.call(): return "invalidated"
 	# 明确点击了已确定牌时必须使用该原牌，不能改以技能虚拟使用并把原牌留在手中。
 	if _pending_determined_card != null:
 		return "card"
-	if not p.has_general_skill("安普提·斯丢皮得") or not p.is_alive() or not _skill_active_for_turn(p, "是~啊~"):
+	if not _can_use_yes_ah(p):
 		return "card" if has_hand else "cancel"
 	if _yes_ah_override.is_valid():
 		return _yes_ah_override.call()
@@ -9854,14 +9859,20 @@ func _show_yes_ah_prompt(card_name: String, has_hand: bool, preserve_invalid: bo
 # 返回 false = 流失后未救回（本次锦囊/响应视为没有打出，调用方应中止）
 func _pay_yes_ah_cost(p: Player) -> bool:
 	# 兼容旧布尔检查；生产调用者使用显式结果，不能隐藏技术失效。
-	return await _pay_yes_ah_cost_result(p) == 1
+	return await _resolve_yes_ah_cost(p, false) == 1
 
 func _pay_yes_ah_cost_result(p: Player, allow_final_death: bool = false) -> int:
+	if not _can_use_yes_ah(p): return 0
+	return await _run_steve_borrowed_effect(p, "是~啊~", _resolve_yes_ah_cost.bind(p, allow_final_death))
+
+func _resolve_yes_ah_cost(p: Player, allow_final_death: bool) -> int:
 	if p == null or not p.is_alive() or not _skill_active_for_turn(p, "是~啊~"):
 		return 0
 	var revision = turn_manager.get_context_revision()
 	var generation = _dying_lifecycle_generation
-	var ei_yes = await _check_christine_ei(p, "是~啊~")
+	var valid = func(): return p.is_alive() and turn_manager.same_effect_context(revision) \
+		and generation == _dying_lifecycle_generation and not _game_over
+	var ei_yes = await _check_confirmed_skill_ei(p, "是~啊~", valid)
 	if ei_yes == CHOICE_INVALID or not turn_manager.same_effect_context(revision) or generation != _dying_lifecycle_generation:
 		return CHOICE_INVALID
 	if ei_yes == 1:
@@ -17784,7 +17795,7 @@ func _show_sacrifice_prompt(target: Player, amount: int, allowed: Callable = Cal
 	# hand/skill. An empty dragon must not offer its controller's cards.
 	var p = responder if responder != null else _local_player()
 	var has_hand = HandPayment.has_card(p, CardData.CardSubType.SACRIFICE)
-	var is_yes_ah = p.general_name == "安普提·斯丢皮得"
+	var is_yes_ah = _can_use_yes_ah(p)
 	# 测试钩子只决定意愿；无匹配牌时仅安普提可通过【是~啊~】打出。
 	if _sacrifice_override.is_valid():
 		if not _sacrifice_override.call():

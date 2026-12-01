@@ -87,6 +87,7 @@ func run():
 	await check_steve_learns_from_shensu()
 	await check_steve_yingzi_versions()
 	await check_steve_borrowed_prep()
+	await check_steve_borrowed_yes_ah()
 	await check_steve_learned_awakening()
 	await check_steve_dual_overlord_duel()
 	await check_steve_suspended_overlord()
@@ -1247,6 +1248,51 @@ func check_steve_borrowed_prep():
 		and replacements == [chain] and steve.prep_tokens == 1 and leo.prep_tokens == 0,
 		"UB-Q72 declining preserves the mark and gives the next holder the still-current original trick")
 	await dispose_game(game)
+
+func check_steve_borrowed_yes_ah():
+	for sacrifice in [false, true]:
+		var game: GameManager = tim_fixture(self)
+		var steve: Player = game.players[2]
+		var native: Player = game.players[3]
+		var target: Player = game.players[4]
+		var tim: Player = game.players[1]
+		steve.general_name = "史蒂夫·UB"
+		steve.steve_learning_enabled = true
+		native.general_name = "安普提·斯丢皮得"
+		game._tim_breath_ask_override = func(_responder, actor, skill, _valid):
+			return not sacrifice and actor == steve and skill == "是~啊~"
+		check(await game._pay_yes_ah_cost_result(native) == 1
+			and steve.has_steve_borrowed_skill("是~啊~") and native.hp == 4,
+			"UB borrowed Yes-Ah observes a confirmed native activation")
+		var actions: Array[CardActionEvent] = []
+		game.card_action_committed.connect(func(action): actions.append(action))
+		steve.hp = 1
+		game._rescue_choice_override = func(_rescuer, _target, _options): return -1
+		if sacrifice:
+			game._yes_ah_override = func(): return "skill"
+			game._sacrifice_actor_override = func(actor, _target, _amount): return actor == steve
+			await game._deal_damage(game.players[0], target, 1, PHYSICAL)
+			check(steve.is_dead() and target.hp == target.max_hp and not game._game_over,
+				"UB borrowed Yes-Ah protects the original target even when the Sacrifice fee is fatal")
+		else:
+			var accepted = [false]
+			game._nullify_override = func():
+				if accepted[0] or game._input_seat != steve.seat_index: return false
+				accepted[0] = true
+				return true
+			tim.determined_cards.append(CardBase.create(CardData.CardSubType.PEACH))
+			game._rps_override = func(p): return GameManager.RPS_ROCK if p == tim else GameManager.RPS_SCISSORS
+			game._tim_breath_win_override = func(_tim, _actor, _options, _valid):
+				return {"mode": "card", "sub": CardData.CardSubType.PEACH}
+			check(await game._ask_nullification_chain_result("【决斗】", func(): return true, game.players[0], target)
+				== GameManager.NullificationOutcome.NULLIFIED and steve.hp == 1
+				and steve.has_steve_borrowed_skill("呼吸") and steve.hand_size() == 0,
+				"UB borrowed Yes-Ah settles the fee and Breath rescue before taking the new skill")
+		var sub = CardData.CardSubType.SACRIFICE if sacrifice else CardData.CardSubType.NULLIFICATION
+		check(actions.filter(func(action):
+			return action.actor_body == steve and action.sub_type == sub and action.is_virtual and not action.from_hand
+		).size() == 1, "UB borrowed Yes-Ah commits one virtual response without an entity in discard")
+		await dispose_game(game)
 
 func check_steve_learned_awakening():
 	for starts_empty in [false, true]:
