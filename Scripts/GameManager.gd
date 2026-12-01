@@ -1622,7 +1622,8 @@ func _do_draw(pid: int):
 
 # 获赠摸牌同样执行目标自己的锁定技/已有减益，但不消费源角色的兵粮状态。
 func _draw_phase_cards(p: Player, apply_supply: bool = true) -> bool:
-	return await _run_steve_borrowed_effect(p, "有容", _draw_phase_cards_effect.bind(p, apply_supply))
+	var skill = "英姿" if p.has_steve_yingzi(Player.YingziVersion.BILL) else "有容"
+	return await _run_steve_borrowed_effect(p, skill, _draw_phase_cards_effect.bind(p, apply_supply))
 
 func _draw_phase_cards_effect(p: Player, apply_supply: bool = true) -> bool:
 	if _game_over: return false
@@ -1640,7 +1641,9 @@ func _draw_phase_cards_effect(p: Player, apply_supply: bool = true) -> bool:
 		draw_count = 1
 		_public_result("%s 发动【丑态】：摸牌阶段基础摸一张" % p.player_name)
 	# 【英姿】（比尔·盖伊）锁定技：摸牌阶段多摸一张
-	if p.has_general_skill("比尔·盖伊") and p.is_alive():
+	if (p.has_general_skill("比尔·盖伊") or p.has_steve_yingzi(Player.YingziVersion.BILL)) and p.is_alive() \
+			and _skill_active_for_turn(p, "英姿"):
+		if await _learn_steve_skill(p, "英姿") == CHOICE_INVALID: return false
 		draw_count += 1
 		_public_result("%s 发动【英姿】：摸牌阶段多摸一张" % p.player_name)
 		var lose_bill_yingzi = func(t: Player) -> int:
@@ -1649,7 +1652,7 @@ func _draw_phase_cards_effect(p: Player, apply_supply: bool = true) -> bool:
 			if await _resolve_corruption_batch(b) == CHOICE_INVALID: return CHOICE_INVALID
 			return 1
 		if await _check_tim_breath(p, "英姿", [], lose_bill_yingzi) == CHOICE_INVALID: return false
-	if p.has_nathaniel_skills() and p.nathaniel_slim and p.nathaniel_extra_draw:
+	if p.nathaniel_extra_draw and ((p.has_nathaniel_skills() and p.nathaniel_slim) or p.has_steve_learning()):
 		draw_count += 1
 		_public_result("%s 的【英姿】：摸牌阶段多摸一张" % p.player_name)
 	if p.has_christine_yourong() and p.is_alive() and _skill_active_for_turn(p, "有容"):
@@ -13650,24 +13653,37 @@ func _steve_breath_deferral(actor: Player, skill: String, responder: Player) -> 
 func _learn_steve_skill(actor: Player, skill_id: String, deferred_learner: Player = null) -> int:
 	if _game_over or not is_instance_valid(actor) or skill_id.is_empty(): return 0
 	var anchor = _retained_effect_anchor(actor)
+	var yingzi_version = Player.YingziVersion.NONE
+	if skill_id == "英姿":
+		if actor.general_name == "比尔·盖伊":
+			yingzi_version = Player.YingziVersion.BILL
+		elif actor.general_name == "纳撒尼尔·艾尔可霍":
+			yingzi_version = Player.YingziVersion.NATHANIEL
+		else:
+			yingzi_version = actor.steve_yingzi_version
 	for learner in players:
 		if learner == actor or learner == deferred_learner or not learner.has_steve_learning() \
 				or _benny_has_skill_loss(learner, "学习") or not _mountain_effect_reaches(anchor, learner):
 			continue
-		if await _replace_steve_learned_skill(learner, skill_id) == CHOICE_INVALID:
+		if await _replace_steve_learned_skill(learner, skill_id, yingzi_version) == CHOICE_INVALID:
 			return CHOICE_INVALID
 	return 0
 
-func _replace_steve_learned_skill(learner: Player, skill_id: String) -> int:
+func _replace_steve_learned_skill(learner: Player, skill_id: String,
+		yingzi_version: Player.YingziVersion = Player.YingziVersion.NONE) -> int:
 	var previous = learner.steve_learned_skill
-	if previous == skill_id: return 0
+	if previous == skill_id and learner.steve_yingzi_version == yingzi_version: return 0
 	learner.steve_learned_skill = skill_id
+	learner.steve_yingzi_version = yingzi_version
 	if previous == "篮球":
 		_clear_steve_basketball_marks()
 	elif previous == "相位俯冲":
 		learner.sunny_time_phase_dive_mode = 0
 		learner.sunny_time_phase_dive_turn = -1
-	_history_event("skill", "%s 的【学习】取得【%s】" % [learner.player_name, skill_id], learner)
+	var version_label = ""
+	if yingzi_version == Player.YingziVersion.BILL: version_label = "（比尔版）"
+	elif yingzi_version == Player.YingziVersion.NATHANIEL: version_label = "（纳撒尼尔版）"
+	_history_event("skill", "%s 的【学习】取得【%s】%s" % [learner.player_name, skill_id, version_label], learner)
 	if previous == "苕" and learner.has_hidden_equip():
 		var revision = turn_manager.get_context_revision()
 		var generation = _dying_lifecycle_generation
@@ -17840,9 +17856,11 @@ func _nathaniel_unique_lowest(p: Player) -> bool:
 	return true
 
 func _run_nathaniel_start(p: Player, allowed: Callable) -> int:
+	p.nathaniel_extra_draw = false
+	if p.has_steve_yingzi(Player.YingziVersion.NATHANIEL):
+		return await _run_steve_borrowed_effect(p, "英姿", _resolve_yingzi_start.bind(p, allowed))
 	if not p.has_nathaniel_skills() or not p.is_alive():
 		return 0
-	p.nathaniel_extra_draw = false
 	if not p.nathaniel_slim:
 		if _nathaniel_unique_lowest(p):
 			_lose_non_cost_hp(p, 1)
@@ -17859,9 +17877,14 @@ func _run_nathaniel_start(p: Player, allowed: Callable) -> int:
 			if reached_awakening: return 0
 		# NA-Q8: a form gained at this START cannot choose Yingzi until the next normal START.
 		return await _resolve_nathaniel_form(p)
+	return await _resolve_yingzi_start(p, allowed)
+
+func _resolve_yingzi_start(p: Player, allowed: Callable) -> int:
+	if not _skill_active_for_turn(p, "英姿"): return 0
 	var revision = p.general_reset_revision
 	var current = func():
-		return allowed.call() and p.is_alive() and p.has_nathaniel_skills() and p.nathaniel_slim \
+		return allowed.call() and p.is_alive() and ((p.has_nathaniel_skills() and p.nathaniel_slim) \
+			or p.has_steve_yingzi(Player.YingziVersion.NATHANIEL)) \
 			and p.general_reset_revision == revision
 	var selected := 0
 	if _is_human(p):
@@ -17871,7 +17894,7 @@ func _run_nathaniel_start(p: Player, allowed: Callable) -> int:
 		selected = await _choose_ai_response(p, "nathaniel_yingzi", [0, 1])
 	if selected == CHOICE_INVALID or not current.call():
 		return CHOICE_INVALID
-	var ei_ny = await _check_christine_ei(p, "英姿")
+	var ei_ny = await _check_confirmed_skill_ei(p, "英姿", current)
 	if ei_ny == CHOICE_INVALID: return CHOICE_INVALID
 	if ei_ny == 1: return 0
 	var lose_ny = func(t: Player) -> int:

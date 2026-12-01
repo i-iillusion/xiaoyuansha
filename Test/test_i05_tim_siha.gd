@@ -85,6 +85,7 @@ func run():
 	await check_steve_phase_dive_into_overlord()
 	await check_steve_learns_from_english()
 	await check_steve_learns_from_shensu()
+	await check_steve_yingzi_versions()
 	await check_steve_learned_awakening()
 	await check_steve_dual_overlord_duel()
 	await check_steve_suspended_overlord()
@@ -1114,6 +1115,67 @@ func check_steve_learns_from_shensu():
 			check(await game._draw_phase_cards(steve) and steve.hand_size() == hand_before + 2,
 				"UB-Q65 normal draws resume after repayment")
 		await dispose_game(game)
+
+func check_steve_yingzi_versions():
+	var game: GameManager = tim_fixture(self)
+	game.lan_enabled = false
+	var bill: Player = game.players[0]
+	var nathaniel: Player = game.players[3]
+	var steve: Player = game.players[4]
+	bill.general_name = "比尔·盖伊"
+	nathaniel.general_name = "纳撒尼尔·艾尔可霍"
+	nathaniel.nathaniel_enabled = true
+	nathaniel.nathaniel_slim = true
+	nathaniel.max_hp = 2
+	nathaniel.hp = 2
+	steve.general_name = "史蒂夫·UB"
+	steve.steve_learning_enabled = true
+	steve.capture_game_start_state()
+	game._tim_breath_ask_override = func(_tim, _actor, _skill, _valid): return false
+	var chosen: Array = []
+	game._ai_response_override = func(view, skill, options):
+		if skill != "nathaniel_yingzi": return -1
+		chosen.append(view.actor)
+		return options[1]
+	game.turn_manager.current_phase = TurnManager.Phase.DRAW
+	check(await game._draw_phase_cards(bill) and bill.hand_size() == 3
+		and steve.has_steve_yingzi(Player.YingziVersion.BILL),
+		"UB-Q70 the native Bill draw teaches the actual draw version")
+	game.turn_manager.current_player_idx = steve.seat_index
+	game.turn_manager.turn_id += 1
+	game.turn_manager.current_phase = TurnManager.Phase.START
+	await game._run_nathaniel_start(steve, func(): return true)
+	game.turn_manager.current_phase = TurnManager.Phase.DRAW
+	check(chosen.is_empty() and await game._draw_phase_cards(steve) and steve.hand_size() == 3,
+		"UB-Q70 Bill's borrowed version draws three and offers no max-HP choice")
+	game.turn_manager.current_player_idx = nathaniel.seat_index
+	game.turn_manager.turn_id += 1
+	game.turn_manager.current_phase = TurnManager.Phase.START
+	await game._run_nathaniel_start(nathaniel, func(): return true)
+	check(nathaniel.max_hp == 3 and steve.has_steve_yingzi(Player.YingziVersion.NATHANIEL),
+		"UB-Q70 Nathaniel's native confirmed choice replaces the same-named Bill version")
+	game.turn_manager.current_player_idx = steve.seat_index
+	game.turn_manager.turn_id += 1
+	var previous_max = steve.max_hp
+	var previous_hp = steve.hp
+	await game._run_nathaniel_start(steve, func(): return true)
+	check(chosen == [nathaniel.seat_index, steve.seat_index] and steve.max_hp == previous_max + 1
+		and steve.hp == previous_hp and not steve.nathaniel_slim,
+		"UB-Q70 Steve can choose the actual max-HP option without inheriting the native form")
+	game._ai_response_override = func(_view, _skill, options): return options[0] if not options.is_empty() else -1
+	game.turn_manager.turn_id += 1
+	await game._run_nathaniel_start(steve, func(): return true)
+	game.turn_manager.current_phase = TurnManager.Phase.DRAW
+	check(await game._draw_phase_cards(steve) and steve.hand_size() == 6 and steve.max_hp == previous_max + 1,
+		"UB-Q70 the other Nathaniel option supplies one extra draw without increasing HP")
+	game.turn_manager.current_player_idx = bill.seat_index
+	game.turn_manager.turn_id += 1
+	await game._draw_phase_cards(bill)
+	check(steve.has_steve_yingzi(Player.YingziVersion.BILL), "UB-Q70 same-name replacement also works back to Bill")
+	steve.restore_game_start_state()
+	check(steve.steve_learned_skill.is_empty() and steve.steve_yingzi_version == Player.YingziVersion.NONE,
+		"UB-Q70 Sage restores the original skill and version together")
+	await dispose_game(game)
 
 func check_steve_learned_awakening():
 	for starts_empty in [false, true]:

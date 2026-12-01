@@ -86,6 +86,8 @@ func has_nathaniel_skills() -> bool:
 
 var steve_learning_enabled := false
 var steve_learned_skill := ""
+enum YingziVersion { NONE, BILL, NATHANIEL }
+var steve_yingzi_version: YingziVersion = YingziVersion.NONE
 var steve_review_round := -1
 var steve_study_suspension: Callable
 
@@ -97,6 +99,9 @@ func is_steve_study_suspended() -> bool:
 
 func has_steve_borrowed_skill(skill_id: String) -> bool:
 	return has_steve_learning() and steve_learned_skill == skill_id and not is_steve_study_suspended()
+
+func has_steve_yingzi(version: YingziVersion) -> bool:
+	return has_steve_borrowed_skill("英姿") and steve_yingzi_version == version
 
 # I05n private server capabilities for 6.29 蒂姆·斯哈; NOT in GENERAL_STATE_FIELDS.
 var tim_breath_enabled := false
@@ -373,7 +378,8 @@ const GENERAL_STATE_FIELDS = ["general_name", "gender", "awoken", "sally_first_d
 	"jack_prestige", "jack_revenge_source_id", "_benny_damage_counts",
 	"basketball_marks", "playing_basketball", "steve_basketball_marks", "playing_steve_basketball", "tony_match_round",
 	"christine_yourong_turn", "christine_ei_used_turn", "ei_disabled_skills",
-	"sunny_time_phase_dive_mode", "sunny_time_phase_dive_turn", "tim_borrowed_yourong_turn", "steve_learned_skill", "steve_review_round"]
+	"sunny_time_phase_dive_mode", "sunny_time_phase_dive_turn", "tim_borrowed_yourong_turn", "steve_learned_skill",
+	"steve_yingzi_version", "steve_review_round"]
 # I05c-3a: limited-skill state belongs to the general, identities do not.
 var spy_used := false
 # I05b-2a: general-card resources, restored by Sage; not physical cards.
