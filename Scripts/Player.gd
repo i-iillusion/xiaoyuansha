@@ -618,7 +618,7 @@ func restore_game_start_state():
 	hp = max_hp
 
 # 当前手牌上限（弃牌阶段用）：体力及现行技能/装备加成。
-func hand_limit() -> int:
+func hand_limit(ignore_wumou: bool = false) -> int:
 	var bonus = 0 if equipment_nullified() else hand_limit_bonus
 	if simba_lord_skill_enabled and has_general_skill("辛巴·古德曼") and has_lord_skill_authority():
 		bonus += 2
@@ -629,9 +629,13 @@ func hand_limit() -> int:
 	if is_kneeling():
 		return 5
 	# 【无谋】锁定技（布鲁斯·萨维奇）：体力值小于体力上限时，手牌上限为 0
-	if has_general_skill("布鲁斯·萨维奇") and hp < max_hp:
+	if not ignore_wumou and has_wumou_limit():
 		return 0
 	return hp + bonus
+
+func has_wumou_limit() -> bool:
+	return not is_kneeling() and hp < max_hp \
+		and (has_general_skill("布鲁斯·萨维奇") or has_steve_borrowed_skill("无谋"))
 
 # Server-only identity for physical arbitrary hand positions. Not general-card
 # state, public information, or an additional card/rule. Enabled lazily by a

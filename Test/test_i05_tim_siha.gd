@@ -92,6 +92,7 @@ func run():
 	await check_steve_borrowed_zhuangsha()
 	await check_steve_borrowed_kneel()
 	await check_steve_borrowed_kaiwen_ping()
+	await check_steve_borrowed_bruce_passives()
 	await check_steve_learned_awakening()
 	await check_steve_dual_overlord_duel()
 	await check_steve_suspended_overlord()
@@ -1453,6 +1454,55 @@ func check_steve_borrowed_kaiwen_ping():
 	await game._deal_damage(steve, target, 2, PHYSICAL)
 	check(target.hp == 3 and prompts == [steve, target, steve, target] and steve.hand_size() == 2,
 		"UB Steve uses borrowed Kevin on each actual damage point and draws only for the win")
+	await dispose_game(game)
+
+func check_steve_borrowed_bruce_passives():
+	var game: GameManager = tim_fixture(self)
+	var bruce: Player = game.players[0]
+	var steve: Player = game.players[2]
+	var target: Player = game.players[4]
+	bruce.general_name = "布鲁斯·萨维奇"
+	steve.general_name = "史蒂夫·UB"
+	steve.steve_learning_enabled = true
+	steve.steve_learned_skill = "预习"
+	bruce.hp = 3
+	bruce.equip_card_to_slot("weapon", CardBase.create(CardData.CardSubType.LIANNU))
+	bruce.hand.assign([null, null])
+	target.hand.append(null)
+	game._dodge_override = func(): return true
+	await game.execute_card_on_target(target, CardData.CardSubType.STRIKE)
+	check(steve.has_steve_borrowed_skill("预习") and target.hp == 5,
+		"UB-Q75 an evaded strike does not teach Rage despite a positive declaration bonus")
+	game._dodge_override = func(): return false
+	await game.execute_card_on_target(target, CardData.CardSubType.STRIKE)
+	check(steve.has_steve_borrowed_skill("暴怒") and target.hp == 2,
+		"UB-Q75 committed Rage damage teaches Steve and preserves native damage")
+	steve.hp = 4
+	steve.hand.append(null)
+	game.turn_manager.current_player_idx = steve.seat_index
+	game.turn_manager.play_actor_idx = steve.seat_index
+	game._duel_respond_override = func(): return false
+	await game.execute_card_on_target(bruce, CardData.CardSubType.DUEL)
+	check(bruce.hp == 1 and steve.has_steve_borrowed_skill("暴怒"),
+		"UB-Q75 borrowed Rage adds Steve's own missing HP in Duel")
+
+	bruce.hand.assign([null, null])
+	game.turn_manager.current_player_idx = bruce.seat_index
+	game.turn_manager.play_actor_idx = bruce.seat_index
+	game.turn_manager.current_phase = TurnManager.Phase.DISCARD
+	game.turn_manager.phase_changed.disconnect(game._on_phase_changed)
+	check(bruce.hand_limit() == 0 and steve.has_steve_borrowed_skill("暴怒"),
+		"UB-Q76 health loss and hand-limit queries do not teach the skill")
+	var skills_before_payment: Array[String] = []
+	game._hand_discard_override = func(snapshot, count, _mandatory):
+		skills_before_payment.append(steve.steve_learned_skill)
+		return snapshot.defaults(count)
+	await game._do_discard(bruce.seat_index)
+	check(bruce.hand_size() == 0 and skills_before_payment == ["暴怒", "暴怒"]
+		and steve.has_steve_borrowed_skill("无谋") and steve.hand_limit() == 0,
+		"UB-Q76 ordinary excess is discarded first and actual extra discard teaches Wumou")
+	await game._replace_steve_learned_skill(steve, "预习")
+	check(steve.hand_limit() == 4, "UB-Q76 changing skills restores Steve's ordinary hand limit")
 	await dispose_game(game)
 
 func check_steve_learned_awakening():

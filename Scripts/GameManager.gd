@@ -2730,12 +2730,17 @@ func _do_discard(pid: int):
 			_update_debug("%s 弃牌阶段 — 手牌 %d > 上限 %d（体力 %d + 破风枪 %d），弃 %d 张" % [p.player_name, p.hand_size(), limit, p.hp, p.hand_limit_bonus, excess])
 		else:
 			_update_debug("%s 弃牌阶段 — 手牌 %d > 体力 %d，弃 %d 张" % [p.player_name, p.hand_size(), limit, excess])
+		var observed_wumou = false
 		for i in excess:
 			if not current.call(): return
 			if p.hand_size() <= 0: break
 			# 快照过期在公共强制选择中重选；技术失效不能在这里重开同一旧动作。
+			var wumou_discard = p.has_wumou_limit() and p.hand_size() <= p.hand_limit(true)
 			var outcome = await _select_hand_discard_result(p, 1, true, current)
 			if outcome != HandDiscardOutcome.PAID or not current.call(): return
+			if wumou_discard and not observed_wumou:
+				observed_wumou = true
+				if await _learn_steve_skill(p, "无谋") == CHOICE_INVALID or not current.call(): return
 		_sync_all_ui()
 	if not current.call():
 		return
@@ -3067,7 +3072,7 @@ func _is_kneeling(p: Player) -> bool:
 
 # 【暴怒】锁定技（布鲁斯·萨维奇）：已损失体力值 = 体力上限 - 当前体力
 func _rage_bonus(p: Player) -> int:
-	if not p.has_general_skill("布鲁斯·萨维奇"):
+	if not p.has_general_skill("布鲁斯·萨维奇") and not p.has_steve_borrowed_skill("暴怒"):
 		return 0
 	return maxi(p.max_hp - p.hp, 0)
 
@@ -4295,7 +4300,8 @@ func _resolve_single_play_strike(p: Player, target: Player, card: CardBase, from
 	var sub = card.sub_type
 	var declared: Array[Player] = [target]
 	turn_manager.use_strike()
-	var base_damage = 1 + p.consume_wine_bonus() + _rage_bonus(p)
+	var rage = _rage_bonus(p)
+	var base_damage = 1 + p.consume_wine_bonus() + rage
 	deck.discard(card)
 	var action = _record_card_action(p, card, CardActionEvent.Kind.USE, from_hand, false, declared)
 	if await _before_philipp_english(action, sub, declared, base_damage) == CHOICE_INVALID \
@@ -4311,7 +4317,7 @@ func _resolve_single_play_strike(p: Player, target: Player, card: CardBase, from
 			element = EffectChain.DamageType.FIRE
 		CardData.CardSubType.THUNDER_STRIKE:
 			element = EffectChain.DamageType.THUNDER
-	var dealt = await _execute_single_strike(p, target, card, sub, element, base_damage, false, declared, true, action.philipp_unrespondable)
+	var dealt = await _execute_single_strike(p, target, card, sub, element, base_damage, false, declared, true, action.philipp_unrespondable, [], rage)
 	if (dealt is int and dealt == CHOICE_INVALID) or revision != turn_manager.get_context_revision():
 		_abandon_card_actions([action])
 		return false
@@ -4523,7 +4529,7 @@ func _resolve_steve_attack_aoe_review(p: Player, card: CardBase, round_id: int, 
 # 杀次数/手牌/酒 buff 已在调用方消耗
 # 返回 true = 本次结算对目标造成了伤害（供【灾厄剑】转移判定：全部处理完成后再转移）
 # 已提交伤害后的选择失效须通知多目标调用者；普通命中/闪仍为bool。
-func _execute_single_strike(p: Player, target: Player, card: CardBase, sub: CardData.CardSubType, element: EffectChain.DamageType, base_damage: int, ignore_target_restrictions: bool = false, declared_targets: Array[Player] = [], awakening_target_bound: bool = false, disable_response: bool = false, damage_out: Array = []) -> Variant:
+func _execute_single_strike(p: Player, target: Player, card: CardBase, sub: CardData.CardSubType, element: EffectChain.DamageType, base_damage: int, ignore_target_restrictions: bool = false, declared_targets: Array[Player] = [], awakening_target_bound: bool = false, disable_response: bool = false, damage_out: Array = [], rage: int = 0) -> Variant:
 	if _game_over or target == null or not target.is_alive():
 		return false
 	if _is_mountain_body(target) and not _has_damage_target_body(target):
@@ -4533,6 +4539,7 @@ func _execute_single_strike(p: Player, target: Player, card: CardBase, sub: Card
 			or (not awakening_target_bound and _awake_blocks(target, 1)) or _is_bare_running(target) or _is_kneeling(target)):
 		return false
 	var chain = _new_damage_chain(p, target, card, base_damage, element)
+	chain.damage.rage_bonus = rage
 	chain.ignore_target_restrictions = ignore_target_restrictions
 	chain.declared_targets = declared_targets.duplicate()
 	chain.awakening_target_bound = awakening_target_bound
@@ -4576,6 +4583,7 @@ func _execute_single_strike(p: Player, target: Player, card: CardBase, sub: Card
 					deck.discard(discarded_mount)
 				_public_result("%s 发动【贯石斧】：此【杀】依然造成伤害" % p.player_name)
 				var hit = _new_damage_chain(p, actual, card, base_damage, element)
+				hit.damage.rage_bonus = rage
 				hit.damage.original_target = chain.damage.original_target
 				hit.skip_response = true
 				hit.skip_targeting = true # 同一张杀不重复目标/出闪，伤害窗口仍允许舍己。
@@ -4722,7 +4730,8 @@ func execute_multi_strike(targets: Array[Player], sub: CardData.CardSubType):
 	var wine_stacks = p.consume_wine_bonus()
 	base_damage += wine_stacks
 	# 【暴怒】锁定技（布鲁斯·萨维奇）：杀额外造成已损失体力值的伤害
-	base_damage += _rage_bonus(p)
+	var rage = _rage_bonus(p)
+	base_damage += rage
 	deck.discard(card)
 	var action = _record_card_action(p, card, CardActionEvent.Kind.USE, true, false, targets)
 	if await _before_philipp_english(action, action.sub_type, targets, base_damage) == CHOICE_INVALID \
@@ -4754,7 +4763,7 @@ func execute_multi_strike(targets: Array[Player], sub: CardData.CardSubType):
 		# 胜负已分：不再结算后续目标
 		if _game_over:
 			break
-		var dealt = await _execute_single_strike(p, target, card, sub, element, base_damage, false, targets, true, action.philipp_unrespondable)
+		var dealt = await _execute_single_strike(p, target, card, sub, element, base_damage, false, targets, true, action.philipp_unrespondable, [], rage)
 		if (dealt is int and dealt == CHOICE_INVALID) or action_revision != turn_manager.get_context_revision():
 			_abandon_card_actions([action])
 			return
@@ -4801,6 +4810,7 @@ func _resolve_transferred_damage(original: EffectChain) -> void:
 	next.skip_targeting = true
 	next.skip_response = true
 	next.damage.from_strike = record.from_strike
+	next.damage.rage_bonus = record.rage_bonus
 	next.damage.is_chain = record.is_chain
 	next.damage.is_transferred = true
 	next.damage.source_modifiers_applied = true
@@ -6256,7 +6266,8 @@ func _resolve_borrowed_strike(first: Player, targets: Array, strike_sub: int, al
 	if consume_ordinary_quota: turn_manager.use_strike(actor_key)
 	deck.discard(card)
 	var strike_action = _record_card_action(first, card, CardActionEvent.Kind.USE, true, false, seen)
-	var damage = 1 + first.consume_wine_bonus() + _rage_bonus(first)
+	var rage = _rage_bonus(first)
+	var damage = 1 + first.consume_wine_bonus() + rage
 	if await _before_philipp_english(strike_action, strike_action.sub_type, seen, damage) == CHOICE_INVALID \
 			or await _before_heinrich_card_effect(strike_action, strike_action.sub_type) == CHOICE_INVALID \
 			or await _record_strike_played(first) == CHOICE_INVALID or _game_over \
@@ -6282,7 +6293,7 @@ func _resolve_borrowed_strike(first: Player, targets: Array, strike_sub: int, al
 			_abandon_card_actions([strike_action])
 			return CHOICE_INVALID
 		if not target.is_alive(): continue
-		var dealt = await _execute_single_strike(first, target, card, strike_sub, element, damage, false, seen, true, strike_action.philipp_unrespondable)
+		var dealt = await _execute_single_strike(first, target, card, strike_sub, element, damage, false, seen, true, strike_action.philipp_unrespondable, [], rage)
 		if (typeof(dealt) == TYPE_INT and dealt == CHOICE_INVALID) or _game_over \
 				or generation != _dying_lifecycle_generation or revision != turn_manager.get_context_revision():
 			_abandon_card_actions([strike_action])
@@ -7986,7 +7997,7 @@ func _play_duel(attacker: Player, target: Player, ignore_distance: bool = false,
 			return CHOICE_INVALID
 		if unrespondable and current == target:
 			_update_debug("%s 无法响应此【决斗】！" % current.player_name)
-			var direct_dmg = await _deal_damage_result(other, current, 1 + _rage_bonus(other) + duel_bonus, EffectChain.DamageType.PHYSICAL)
+			var direct_dmg = await _deal_duel_damage(other, current, duel_bonus)
 			if direct_dmg.invalidated: return CHOICE_INVALID
 			break
 		var double_for_bawang = attacker_overlord if current == target else target_overlord
@@ -8008,7 +8019,7 @@ func _play_duel(attacker: Player, target: Player, ignore_distance: bool = false,
 				if cont == BasicResponseOutcome.DECLINED:
 					if not HandPayment.has_response(current, CardData.CardSubType.STRIKE):
 						_update_debug("%s 无法再出【杀】，在【决斗】中失败" % current.player_name)
-						var damage = await _deal_damage_result(other, current, 1 + _rage_bonus(other) + duel_bonus, EffectChain.DamageType.PHYSICAL)
+						var damage = await _deal_duel_damage(other, current, duel_bonus)
 						if damage.invalidated: return CHOICE_INVALID
 						break
 					cont = await _ask_basic_card_response_result(current, CardData.CardSubType.STRIKE, _show_duel_second_strike_prompt.bind(reason))
@@ -8020,7 +8031,7 @@ func _play_duel(attacker: Player, target: Player, ignore_distance: bool = false,
 					_update_debug("%s 再出【杀】响应【决斗】（【%s】需两张）" % [current.player_name, reason])
 				else:
 					_update_debug("%s 放弃继续响应，在【决斗】中失败" % current.player_name)
-					var damage = await _deal_damage_result(other, current, 1 + _rage_bonus(other) + duel_bonus, EffectChain.DamageType.PHYSICAL)
+					var damage = await _deal_duel_damage(other, current, duel_bonus)
 					if damage.invalidated: return CHOICE_INVALID
 					break
 			# 交换攻守
@@ -8030,7 +8041,7 @@ func _play_duel(attacker: Player, target: Player, ignore_distance: bool = false,
 		else:
 			# 无法出杀 → 受伤害（伤害来源 = 决斗对手；【暴怒】布鲁斯·萨维奇作为伤害来源时附加已损失体力值伤害）
 			_update_debug("%s 在【决斗】中无法出【杀】" % current.player_name)
-			var damage = await _deal_damage_result(other, current, 1 + _rage_bonus(other) + duel_bonus, EffectChain.DamageType.PHYSICAL)
+			var damage = await _deal_duel_damage(other, current, duel_bonus)
 			if damage.invalidated: return CHOICE_INVALID
 			break
 
@@ -9039,6 +9050,7 @@ func _on_chain_trigger(chain: EffectChain, event_name: String, subject: Player, 
 						return true
 					# 原始基础值已经含暴怒；只更新差额，不能重复加整个已损失体力。
 					var rage_delta = _rage_bonus(subject) - rage_before if not subject.is_dead() else 0
+					record.rage_bonus = maxi(0, record.rage_bonus + rage_delta)
 					data["value"] += extra + rage_delta
 			if weapon == CardData.CardSubType.GUDING_BLADE and actual.hand_size() == 0:
 				data["value"] += 1
@@ -9115,6 +9127,13 @@ func _on_chain_trigger(chain: EffectChain, event_name: String, subject: Player, 
 
 	if event_name == "damage_applied":
 		_update_debug("%s 受到 %d 点伤害" % [subject.player_name, data["damage"]])
+		if record.rage_bonus > 0 and source != null and not record.smoking_hp_protected:
+			var revision = turn_manager.get_context_revision()
+			var generation = _dying_lifecycle_generation
+			if await _learn_steve_skill(source, "暴怒") == CHOICE_INVALID or _game_over \
+					or generation != _dying_lifecycle_generation or not turn_manager.same_effect_context(revision):
+				chain.continuation_invalid = true
+				return true
 		if record.smoking_hp_protected:
 			_public_result("%s 的【抽烟】保护体力：伤害仍成立，体力不降低" % subject.player_name)
 		_sync_all_ui()
@@ -9417,10 +9436,15 @@ func _deal_damage(source: Player, target: Player, amount: int, element: EffectCh
 	return result.target
 
 # 需要继续判定/多目标结算的调用者必须使用显式结果，不能把失效当普通受伤。
-func _deal_damage_result(source: Player, target: Player, amount: int, element: EffectChain.DamageType) -> Dictionary:
+func _deal_duel_damage(source: Player, target: Player, duel_bonus: int) -> Dictionary:
+	var rage = _rage_bonus(source)
+	return await _deal_damage_result(source, target, 1 + rage + duel_bonus, EffectChain.DamageType.PHYSICAL, rage)
+
+func _deal_damage_result(source: Player, target: Player, amount: int, element: EffectChain.DamageType, rage: int = 0) -> Dictionary:
 	if _game_over or target == null or target.is_dead() or amount <= 0:
 		return {"target": target, "invalidated": false}
 	var chain = _new_damage_chain(source, target, null, amount, element)
+	chain.damage.rage_bonus = rage
 	var revision = turn_manager.get_context_revision()
 	var generation = _dying_lifecycle_generation
 	chain.skip_targeting = true
@@ -12265,7 +12289,8 @@ func _perform_basketball_strike_effect(actor: Player, preset_targets: Array = []
 		_restore_input_owner()
 		return CHOICE_INVALID
 	var card = CardBase.create(CardData.CardSubType.STRIKE)
-	var base_damage = 1 + actor.consume_wine_bonus() + _rage_bonus(actor)
+	var rage = _rage_bonus(actor)
+	var base_damage = 1 + actor.consume_wine_bonus() + rage
 	var action = _record_card_action(actor, card, CardActionEvent.Kind.USE, false, true, chosen_targets)
 	_history_event("skill", "%s 弃置1个【篮球】标记，视为使用额外无距离【杀】" % actor.player_name, actor, chosen_targets)
 	if await _before_philipp_english(action, action.sub_type, chosen_targets, base_damage) == CHOICE_INVALID \
@@ -12281,7 +12306,7 @@ func _perform_basketball_strike_effect(actor: Player, preset_targets: Array = []
 		if _game_over: break
 		if not is_instance_valid(target) or not target.is_alive(): continue
 		var records: Array = []
-		var dealt = await _execute_single_strike(actor, target, card, CardData.CardSubType.STRIKE, EffectChain.DamageType.PHYSICAL, base_damage, false, chosen_targets, true, action.philipp_unrespondable, records)
+		var dealt = await _execute_single_strike(actor, target, card, CardData.CardSubType.STRIKE, EffectChain.DamageType.PHYSICAL, base_damage, false, chosen_targets, true, action.philipp_unrespondable, records, rage)
 		if (dealt is int and dealt == CHOICE_INVALID) or generation != _dying_lifecycle_generation or revision != turn_manager.get_context_revision():
 			_abandon_card_actions([action])
 			_restore_input_owner()
@@ -14051,7 +14076,8 @@ func _resolve_tim_breath_win(tim: Player, actor: Player, reviewable_breath_disca
 		return 0
 	deck.discard(used_card)
 	if chosen_sub in [CardData.CardSubType.STRIKE, CardData.CardSubType.FIRE_STRIKE, CardData.CardSubType.THUNDER_STRIKE]:
-		var base_damage = 1 + tim.consume_wine_bonus() + _rage_bonus(tim)
+		var rage = _rage_bonus(tim)
+		var base_damage = 1 + tim.consume_wine_bonus() + rage
 		var s_action = _record_card_action(tim, used_card, CardActionEvent.Kind.USE, true, false, [actor])
 		if await _before_philipp_english(s_action, chosen_sub, [actor], base_damage) == CHOICE_INVALID \
 				or await _before_heinrich_card_effect(s_action, chosen_sub) == CHOICE_INVALID \
@@ -14061,7 +14087,7 @@ func _resolve_tim_breath_win(tim: Player, actor: Player, reviewable_breath_disca
 			return CHOICE_INVALID
 		_sync_all_ui()
 		var element = EffectChain.DamageType.FIRE if chosen_sub == CardData.CardSubType.FIRE_STRIKE else (EffectChain.DamageType.THUNDER if chosen_sub == CardData.CardSubType.THUNDER_STRIKE else EffectChain.DamageType.PHYSICAL)
-		var dealt = await _execute_single_strike(tim, actor, used_card, chosen_sub, element, base_damage, true, [actor], true, s_action.philipp_unrespondable)
+		var dealt = await _execute_single_strike(tim, actor, used_card, chosen_sub, element, base_damage, true, [actor], true, s_action.philipp_unrespondable, [], rage)
 		if (dealt is int and dealt == CHOICE_INVALID) or revision != turn_manager.get_context_revision() or generation != _dying_lifecycle_generation:
 			_abandon_card_actions([s_action])
 			return CHOICE_INVALID

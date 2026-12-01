@@ -10,6 +10,7 @@ var card: CardBase
 var element: int = 0
 var amount: int = 0
 var applied_amount: int = 0
+var rage_bonus: int = 0
 var from_strike: bool = false
 var is_chain: bool = false
 var is_transferred: bool = false
