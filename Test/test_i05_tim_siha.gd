@@ -116,6 +116,7 @@ func run():
 	await check_field_peach_breath_rescue()
 	await check_field_nullification_breath()
 	await check_lantern_breath_rescue_order()
+	await check_lantern_breath_rescue_order(true)
 	await check_han_paid_heal_breath()
 	await check_yes_ah_breath_rescue_order()
 	await check_egg_heal_breath_window()
@@ -213,6 +214,7 @@ func check_steve_woman_before_payment():
 		steve.general_name = "史蒂夫·UB"
 		steve.steve_learning_enabled = true
 		steve.steve_learned_skill = "女人"
+		game.players[1].hand.append(null)
 		var fee = CardBase.create(CardData.CardSubType.STRIKE)
 		steve.determined_cards.append(fee)
 		game.turn_manager.current_player_idx = steve.seat_index
@@ -223,14 +225,16 @@ func check_steve_woman_before_payment():
 			return accept
 		game._rps_override = func(p):
 			return GameManager.RPS_SCISSORS if p == steve else GameManager.RPS_ROCK
-		game._tim_breath_win_override = func(_tim, _actor, _options, _valid): return {"mode": "damage"}
+		var during_breath: Array[String] = []
+		game._tim_breath_win_override = func(_tim, _actor, _options, _valid):
+			during_breath.append(steve.steve_learned_skill)
+			return {"mode": "damage"}
 		var result = await game._perform_sally_woman(steve, target)
 		check(offers == [[true, "女人", true, "male"]], "UB-Q12 opens Breath before the borrowed Woman fee")
-		check(result == (0 if accept else 1)
-			and steve.determined_cards.has(fee) == accept
+		check(result == 1 and not steve.determined_cards.has(fee)
 			and steve.steve_learned_skill == ("呼吸" if accept else "女人")
-			and target.gender == ("male" if accept else "female"),
-			"UB-Q12 accepted Breath replaces Woman without payment, declined Breath proceeds normally")
+			and target.gender == "female" and during_breath == (["女人"] if accept else []),
+			"Study keeps Woman through Breath and changes only after payment and the original effect")
 		await dispose_game(game)
 
 func check_steve_breath_after_tim():
@@ -452,7 +456,7 @@ func check_steve_borrowed_swap():
 			tim.get_equipment_card("weapon")]
 		var expected_weapons = {
 			"decline": [sword, crossbow, tim_weapon],
-			"win": [crossbow, sword, tim_weapon],
+			"win": [sword, crossbow, tim_weapon],
 			"lose": [tim_weapon, crossbow, sword],
 			"blocked": [sword, crossbow, tim_weapon],
 		}
@@ -461,9 +465,9 @@ func check_steve_borrowed_swap():
 			and steve.hp == (steve.max_hp if outcome == "win" else steve.max_hp - 1)
 			and steve.has_steve_borrowed_skill(expected_skill[outcome]),
 			"UB-Q44/Q45/Q55 borrowed swap settles the %s branch with the exact original weapons" % outcome)
-		if outcome == "lose":
-			check(at_learning == [expected_weapons.lose],
-				"UB-Q45 the three-card rotation has already completed at the instant Steve learns Breath")
+		if outcome in ["win", "lose"]:
+			check(at_learning == [expected_weapons[outcome]],
+				"The original swap or three-card rotation finishes before Steve learns Breath")
 		if outcome == "blocked":
 			check(blocked_at == ["没用"] and rps_players.is_empty() and at_learning.is_empty()
 				and christine.hp == christine.max_hp - 1 and tim.is_skill_disabled_by_ei("呼吸", game.turn_manager.turn_id),
@@ -631,7 +635,7 @@ func check_steve_yourong_debt(interrupted: bool):
 	if interrupted:
 		check(response_hand_sizes == [0] and steve.hp == steve.max_hp and game.deck.discard_top() == peach
 			and steve.has_steve_borrowed_skill(expected_skill) and not steve.has_christine_yourong(),
-			"UB-Q53 Tim's Peach replaces Yourong before any of the three cards is drawn")
+			"Tim's Peach resolves before the draw, then Study replaces Yourong after the three cards")
 	else:
 		turns.play_actor_idx = steve.seat_index
 		game._set_input_player(steve)
@@ -1073,7 +1077,19 @@ func check_steve_learns_from_shensu():
 			and game.turn_manager.skip_judge_phase == (option == 1)
 			and game.turn_manager.skip_play_discard_phase == (option == 2) and steve.shensu_penalty == (1 if option == 2 else 0),
 			"UB-Q65 Steve can use either Shensu branch on his own START")
-		if option == 2:
+		if option == 1:
+			var tim: Player = game.players[1]
+			game._tim_breath_ask_override = func(responder, actor, skill, _valid):
+				return responder == tim and actor == steve and skill == "神速"
+			game._rps_override = func(actor): return GameManager.RPS_ROCK if actor == tim else GameManager.RPS_SCISSORS
+			game._tim_breath_win_override = func(_tim, _actor, _options, _valid): return {"mode": "damage"}
+			game.turn_manager.turn_id += 1
+			game.turn_manager.skip_judge_phase = false
+			hp = target.hp
+			check(await game._maybe_shensu(steve) == 1 and steve.has_steve_borrowed_skill("呼吸")
+				and target.hp == hp - 1 and game.turn_manager.skip_judge_phase and steve.judgment_cards.size() == 1,
+				"UB-Q67 Tim's Breath finishes, then the confirmed Shensu loses no strike or judge skip")
+		else:
 			game.turn_manager.current_phase = TurnManager.Phase.DRAW
 			var hand_before = steve.hand_size()
 			check(await game._draw_phase_cards(steve) and steve.hand_size() == hand_before + 2 and steve.shensu_penalty == 1,
@@ -1375,16 +1391,16 @@ func check_steve_paid_sao_declaration():
 		var completed: Array = []
 		game.card_action_completed.connect(func(event: CardActionEvent):
 			if event.actor_body == steve:
-				completed.append([event.card, event.sub_type, steve.get_equipment_card("weapon")]))
+				completed.append([event.card, event.sub_type, steve.get_hidden_equipment_card("weapon")]))
 		await game._do_sao_hide(steve, false)
 		check(windows == [[0, false]] and steve.hand_size() == 0,
 			"UB-Q20 Breath opens after the original fee but before the weapon enters its slot")
 		check(steve.steve_learned_skill == ("呼吸" if breath else "苕")
 			and (steve.get_equipment_card("weapon") if breath else steve.get_hidden_equipment_card("weapon")) == original,
 			"UB-Q20 the same physical weapon enters its slot and losing Sao forces declaration")
-		check(completed == [[original, CardData.CardSubType.HIDDEN_EQUIPMENT, original if breath else null]]
+		check(completed == [[original, CardData.CardSubType.HIDDEN_EQUIPMENT, original]]
 			and not game.deck._discard.has(original),
-			"UB-Q20 declaration precedes the paid action completion without a duplicate card")
+			"UB-Q20 the original hidden action completes before forced declaration of the same card")
 		await dispose_game(game)
 
 func check_steve_review_second_duel_strike():
@@ -2080,7 +2096,7 @@ func _check_steve_speech_case(interrupted: bool):
 			return tim == second and actor == steve and skill == "科学演讲"
 		game._rps_override = func(body):
 			participants.append(body)
-			return GameManager.RPS_ROCK if body == second else GameManager.RPS_SCISSORS
+			return GameManager.RPS_ROCK if body in [first, second] else GameManager.RPS_SCISSORS
 		game._tim_breath_win_override = func(_tim, _actor, _opts, _valid):
 			return {"mode": "card", "sub": CardData.CardSubType.PEACH}
 	game.lan_enabled = true
@@ -2098,11 +2114,11 @@ func _check_steve_speech_case(interrupted: bool):
 		and first.is_alive() and not game._benny_followers.has(first),
 		"I05o-2m confirmation consumes the follower and phase allowance")
 	if interrupted:
-		check(participants.has(second) and not participants.has(first)
-			and game._benny_followers == {steve: benny, second: steve}
+		check(participants == [second, steve, steve, first]
+			and game._benny_followers == {steve: benny}
 			and steve.has_steve_borrowed_skill("呼吸") and steve.hp == steve.max_hp
 			and game.deck.discard_top() == peach,
-			"UB-Q33 Breath finishes and learning cancels the Speech contest without a refund")
+			"Speech completes its original contest after Breath and before Study changes the skill")
 	else:
 		check(game._benny_followers == {steve: benny},
 			"I05o-2m Steve loses the borrowed Speech and clears only his own markers")
@@ -2553,25 +2569,37 @@ func check_field_nullification_breath():
 				"I05n-Q14 final death omits the field counter and the next player can counter")
 			await dispose_game(game)
 
-func check_lantern_breath_rescue_order():
+func check_lantern_breath_rescue_order(borrowed: bool = false):
 	var game: GameManager = tim_fixture(self)
 	var philipp: Player = game.players[0]
 	var tim: Player = game.players[1]
 	var helper: Player = game.players[2]
 	var target: Player = game.players[3]
-	var steve: Player = game.players[4]
-	philipp.general_name = "菲利普·霓虹"
-	philipp.philipp_lantern_enabled = true
+	var steve: Player = philipp if borrowed else game.players[4]
+	if not borrowed:
+		philipp.general_name = "菲利普·霓虹"
+		philipp.philipp_lantern_enabled = true
 	philipp.hp = 4
 	steve.general_name = "史蒂夫·UB"
 	steve.steve_learning_enabled = true
-	steve.steve_learned_skill = "èi"
-	steve.hand.append(null)
+	steve.steve_learned_skill = "九莲宝灯" if borrowed else "èi"
+	if not borrowed: steve.hand.append(null)
+	if borrowed:
+		var detail = PlayerDetailPopup.create(game._detail_popup_root, steve, 0, steve)
+		var actions = detail._skills_container.get_children().filter(
+			func(child): return child is Button and "【九莲宝灯】" in child.text)
+		check(actions.size() == 1, "UB-Q66 Steve's own detail shows one borrowed Lantern action")
 	tim.hand.append(null)
 	for i in 5:
 		helper.determined_cards.append(CardBase.create(CardData.CardSubType.PEACH))
 	var observed: Array = []
 	var rescues: Array = []
+	var at_learning: Array[bool] = []
+	var capture_learning = func():
+		var event = game.action_history.entries.back()
+		if event.actor == steve.seat_index and "【学习】取得【呼吸】" in event.text:
+			at_learning.append(target.philipp_sealed)
+	game.action_history.changed.connect(capture_learning)
 	game._tim_breath_ask_override = func(responder, actor, skill, _valid):
 		if responder != tim or actor != philipp or skill != "九莲宝灯": return false
 		observed.append([philipp.hp, philipp.is_dying(), target.philipp_sealed, steve.steve_learned_skill])
@@ -2594,10 +2622,14 @@ func check_lantern_breath_rescue_order():
 	check(not token.is_empty() and bridge.submit(philipp.seat_index, token),
 		"I05n-Q15 the actual Lantern selection confirms the target")
 	check(observed == [[-5, true, false, "九莲宝灯"]] and rescues == [[-4, false], [-3, false], [-2, false], [-1, false], [0, false]]
-		and tim.hand_size() == 0 and helper.hand_size() == 0 and steve.hand_size() == 1,
+		and tim.hand_size() == 0 and helper.hand_size() == 0 and steve.hand_size() == (0 if borrowed else 1),
 		"I05n-Q15 Tim's peach leaves five ordinary peaches to pay while seal remains pending")
 	check(results == [1] and philipp.hp == 1 and target.philipp_sealed and game._dying_contexts.is_empty(),
 		"I05n-Q15 Lantern seals only after Philipp survives")
+	if borrowed:
+		check(at_learning == [true] and steve.has_steve_borrowed_skill("呼吸"),
+			"UB-Q66 Study changes only after the rescued Steve completes the Lantern seal")
+	game.action_history.changed.disconnect(capture_learning)
 	bridge.game = null
 	bridge.queue_free()
 	await dispose_game(game)
@@ -3714,16 +3746,16 @@ func check_steve_penalty_replaced_by_breath():
 	var rps_players: Array[Player] = []
 	game._rps_override = func(body):
 		rps_players.append(body)
-		return GameManager.RPS_ROCK if body == tim else GameManager.RPS_SCISSORS
+		return GameManager.RPS_ROCK if body in [tim, target] else GameManager.RPS_SCISSORS
 	game._tim_breath_win_override = func(_tim, _actor, _options, _valid):
 		return {"mode": "card", "sub": CardData.CardSubType.PEACH}
 	check(await game._perform_tim_penalty(steve, [target]) == 1
 		and steve.hp == steve.max_hp and game.deck.discard_top() == peach
 		and steve.has_steve_borrowed_skill("呼吸"),
 		"UB-Q41 Breath finishes and replaces the borrowed Penalty Game")
-	check(rps_players.has(tim) and rps_players.has(steve) and not rps_players.has(target)
-		and game._tim_penalties.is_empty() and not target.tim_equip_nullified,
-		"UB-Q41 no original RPS or equipment penalty follows the replacement")
+	check(rps_players.has(tim) and rps_players.has(steve) and rps_players.has(target)
+		and game._tim_penalties.has(steve) and steve.tim_equip_nullified and not target.tim_equip_nullified,
+		"Penalty Game completes its original contest and equipment penalty before Study changes")
 	await game._learn_steve_skill(tim, "惩罚游戏")
 	check(game.turn_manager.phase_skill_used("tim_penalty", steve.seat_index)
 		and not game._can_use_tim_penalty(steve) and game._tim_penalty_pending.is_empty()

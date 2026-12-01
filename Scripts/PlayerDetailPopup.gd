@@ -204,6 +204,9 @@ func _populate():
 		_add_skill_btn("苕", "【苕】暗置同类装备，或声明已有暗置装备的具体名称")
 	if _viewer == _player and _player.has_steve_borrowed_skill("篮球"):
 		_add_skill_btn("篮球", "【篮球】出牌阶段，弃置一张手牌获得标记，或将自己的篮球标记交给其他角色")
+	if _viewer == _player and _player.has_steve_borrowed_skill("九莲宝灯") \
+			and not skills.any(func(text): return String(text).begins_with("【九莲宝灯】")):
+		_add_skill_btn("九莲宝灯", "【九莲宝灯】出牌阶段可支付9点体力封锁一名角色。")
 	if _spy_skills_enabled and _viewer == _player and _player.has_steve_borrowed_skill("间谍"):
 		_add_skill_btn("间谍", "【间谍】限定技，出牌阶段交换两名非主公角色的身份" + ("（已使用）" if _player.spy_used else ""))
 		_skills_container.get_child(_skills_container.get_child_count()-1).disabled = _player.spy_used

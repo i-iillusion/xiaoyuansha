@@ -1622,6 +1622,9 @@ func _do_draw(pid: int):
 
 # 获赠摸牌同样执行目标自己的锁定技/已有减益，但不消费源角色的兵粮状态。
 func _draw_phase_cards(p: Player, apply_supply: bool = true) -> bool:
+	return await _run_steve_borrowed_effect(p, "有容", _draw_phase_cards_effect.bind(p, apply_supply))
+
+func _draw_phase_cards_effect(p: Player, apply_supply: bool = true) -> bool:
 	if _game_over: return false
 	if p.has_general_skill("克里斯·西弗"):
 		var medicine = await _maybe_steal_medicine(p)
@@ -1870,6 +1873,9 @@ func _can_play_egg(p: Player) -> bool:
 
 # Egg is a skill resource, not a Peach, card payment or staff-assisted heal.
 func _spend_egg_to_heal(p: Player, allowed: Callable) -> bool:
+	return await _run_steve_borrowed_effect(p, "火龙", _spend_egg_to_heal_effect.bind(p, allowed))
+
+func _spend_egg_to_heal_effect(p: Player, allowed: Callable) -> bool:
 	var generation = _dying_lifecycle_generation
 	var revision = turn_manager.get_context_revision()
 	var reset = p.general_reset_revision
@@ -1914,6 +1920,9 @@ func _on_summon_dragon_clicked(p: Player) -> int:
 
 # Shared transaction, not a bypass of skill eligibility or original-card costs.
 func _perform_summon_dragon(p: Player) -> int:
+	return await _run_steve_borrowed_effect(p, "火龙", _perform_summon_dragon_effect.bind(p))
+
+func _perform_summon_dragon_effect(p: Player) -> int:
 	if not _can_summon_dragon(p) or not _skill_active_for_turn(p, "火龙") or _play_skill_execution_busy(): return CHOICE_INVALID
 	_summon_dragon_serial += 1
 	var lease = _summon_dragon_serial
@@ -3958,6 +3967,9 @@ func _record_card_action(p: Player, card: CardBase, kind: CardActionEvent.Kind =
 # Phillip's confirmation and the remaining response rules belong to this
 # committed card, including every target of the same card.
 func _before_philipp_english(action: CardActionEvent, effective: int, targets: Array = [], damage: int = 1) -> int:
+	return await _run_steve_borrowed_effect(action.actor_body, "日式英语", _before_philipp_english_effect.bind(action, effective, targets, damage))
+
+func _before_philipp_english_effect(action: CardActionEvent, effective: int, targets: Array = [], damage: int = 1) -> int:
 	if effective in CardSelector.EQUIP_WEAPON or effective in CardSelector.EQUIP_ARMOR:
 		return 0
 	var p = action.actor_body
@@ -9847,6 +9859,9 @@ func _on_sao_skill_clicked(p: Player) -> void:
 
 # 暗置：选类型 → 检查槽位与手牌来源 → 支付一张 → 放置暗置资源。
 func _do_sao_hide(p: Player, replace: bool) -> void:
+	await _run_steve_borrowed_effect(p, "苕", _do_sao_hide_effect.bind(p, replace))
+
+func _do_sao_hide_effect(p: Player, replace: bool) -> void:
 	if not _can_use_play_skill(p) or not _has_sao_skill(p):
 		return
 	# 已裁定放入哪类装备位便不能改为另一类；兼容旧调用参数但不允许替换。
@@ -9972,6 +9987,9 @@ func _do_sao_hide(p: Player, replace: bool) -> void:
 
 # 明置：选择具体装备（未被装备过的武器/防具；马全部可选）
 func _do_sao_reveal(p: Player) -> int:
+	return await _run_steve_borrowed_effect(p, "苕", _do_sao_reveal_effect.bind(p))
+
+func _do_sao_reveal_effect(p: Player) -> int:
 	if not _has_sao_skill(p) or not p.has_hidden_equip():
 		return 0
 	var reveal_context = turn_manager.get_context_revision()
@@ -10943,6 +10961,9 @@ func _awaken_choice_pending(p: Player, revision: int) -> bool:
 		and p.awakening_revision == revision
 
 func _do_awaken(p: Player, expected_revision: int = -1, expected_lifecycle: int = -1) -> int:
+	return await _run_steve_borrowed_effect(p, "觉醒", _do_awaken_effect.bind(p, expected_revision, expected_lifecycle))
+
+func _do_awaken_effect(p: Player, expected_revision: int = -1, expected_lifecycle: int = -1) -> int:
 	if not is_instance_valid(p):
 		return CHOICE_INVALID
 	var lifecycle = _dying_lifecycle_generation
@@ -11302,6 +11323,9 @@ func _sally_woman_target_allowed(owner: Player, target: Player) -> bool:
 		and _mountain_effect_reaches(_retained_effect_anchor(owner), target)
 
 func _perform_sally_woman(owner: Player, ai_target: Player = null) -> int:
+	return await _run_steve_borrowed_effect(owner, "女人", _perform_sally_woman_effect.bind(owner, ai_target))
+
+func _perform_sally_woman_effect(owner: Player, ai_target: Player = null) -> int:
 	if not is_instance_valid(owner) or not owner.has_sally_woman() or not _can_use_play_skill(owner) \
 		or owner.hand_size() == 0 or _play_skill_execution_busy(): return 0
 	if not _skill_active_for_turn(owner, "女人"): return 0
@@ -11465,6 +11489,9 @@ func _philipp_lantern_targets(owner: Player) -> Array[Player]:
 	return targets
 
 func _perform_philipp_lantern(owner: Player) -> int:
+	return await _run_steve_borrowed_effect(owner, "九莲宝灯", _perform_philipp_lantern_effect.bind(owner))
+
+func _perform_philipp_lantern_effect(owner: Player) -> int:
 	if not _can_use_play_skill(owner) or not owner.has_philipp_lantern() or not _skill_active_for_turn(owner, "九莲宝灯") or _play_skill_execution_busy():
 		return 0
 	var targets = _philipp_lantern_targets(owner)
@@ -11921,6 +11948,9 @@ func _open_tony_basketball_play_choice(p: Player) -> void:
 		await _activate_tony_give_basketball(p)
 
 func _activate_tony_gain_basketball(p: Player) -> int:
+	return await _run_steve_borrowed_effect(p, "篮球", _activate_tony_gain_basketball_effect.bind(p))
+
+func _activate_tony_gain_basketball_effect(p: Player) -> int:
 	if not _can_use_play_skill(p) or not _has_basketball_gift_skill(p) or not _skill_active_for_turn(p, "篮球") or p.hand_size() == 0 or _play_skill_execution_busy():
 		return 0
 	var lease = {"owner": p, "skill": "tony_gain"}
@@ -11959,6 +11989,9 @@ func _activate_tony_gain_basketball(p: Player) -> int:
 	return result
 
 func _activate_tony_give_basketball(p: Player, preset_target: Player = null, preset_amount: int = 0) -> int:
+	return await _run_steve_borrowed_effect(p, "篮球", _activate_tony_give_basketball_effect.bind(p, preset_target, preset_amount))
+
+func _activate_tony_give_basketball_effect(p: Player, preset_target: Player = null, preset_amount: int = 0) -> int:
 	if not _can_use_play_skill(p) or not _has_basketball_gift_skill(p) or not _skill_active_for_turn(p, "篮球") or _basketball_marks_from(p, p) < 1 or _play_skill_execution_busy():
 		return 0
 	var targets = _tony_give_targets(p)
@@ -12027,6 +12060,9 @@ func _activate_tony_give_basketball(p: Player, preset_target: Player = null, pre
 	return result
 
 func _perform_basketball_strike(actor: Player, preset_targets: Array = []) -> int:
+	return await _run_steve_borrowed_effect(actor, "篮球", _perform_basketball_strike_effect.bind(actor, preset_targets))
+
+func _perform_basketball_strike_effect(actor: Player, preset_targets: Array = []) -> int:
 	if not _can_use_basketball_strike(actor) or _play_skill_execution_busy():
 		return 0
 	var candidates = _get_basketball_strike_targets(actor)
@@ -12441,6 +12477,9 @@ func _skill_active_for_turn(p: Player, skill_id: String) -> bool:
 	return not p.is_skill_disabled_by_ei(skill_id, turn_manager.turn_id) and not _benny_has_skill_loss(p, skill_id)
 
 func _try_benny_slander(record: DamageRecord) -> int:
+	return await _run_steve_borrowed_effect(record.source, "恶意中伤他人", _try_benny_slander_effect.bind(record))
+
+func _try_benny_slander_effect(record: DamageRecord) -> int:
 	if not record.dealt_damage() or record.smoking_hp_protected: return 0
 	var source = record.source
 	var target = record.target
@@ -12580,6 +12619,9 @@ func _benny_follower_candidates(source: Player) -> Array[Player]:
 	return _character_targets(source).filter(func(target): return _paid_skill_target_allowed(source, target))
 
 func _perform_benny_follower(source: Player, ai_target: Player = null) -> int:
+	return await _run_steve_borrowed_effect(source, "信徒", _perform_benny_follower_effect.bind(source, ai_target))
+
+func _perform_benny_follower_effect(source: Player, ai_target: Player = null) -> int:
 	if _play_skill_execution_busy(): return 0
 	var candidates = _benny_follower_candidates(source)
 	if candidates.is_empty(): return 0
@@ -12644,6 +12686,9 @@ func _benny_speech_candidates(source: Player) -> Array[Player]:
 	return followers.filter(func(body): return _paid_skill_target_allowed(source, body))
 
 func _perform_benny_speech(source: Player, ai_target: Player = null) -> int:
+	return await _run_steve_borrowed_effect(source, "科学演讲", _perform_benny_speech_effect.bind(source, ai_target))
+
+func _perform_benny_speech_effect(source: Player, ai_target: Player = null) -> int:
 	if _play_skill_execution_busy(): return 0
 	var candidates = _benny_speech_candidates(source)
 	if candidates.is_empty(): return 0
@@ -12743,6 +12788,9 @@ func _consume_benny_dodge_order(source: Player, target: Player) -> void:
 
 func _offer_solo_benny_dodge_order(target: Player, allowed: Callable) -> int:
 	var source = _local_player()
+	return await _run_steve_borrowed_effect(source, "信徒", _offer_solo_benny_dodge_order_effect.bind(source, target, allowed))
+
+func _offer_solo_benny_dodge_order_effect(source: Player, target: Player, allowed: Callable) -> int:
 	if not _can_command_benny_strike(source) or not _benny_can_order_dodge(source, target):
 		return 0
 	var reset = source.general_reset_revision
@@ -12762,6 +12810,9 @@ func _offer_solo_benny_dodge_order(target: Player, allowed: Callable) -> int:
 	return 1
 
 func _perform_benny_dodge_order(source: Player) -> void:
+	await _run_steve_borrowed_effect(source, "信徒", _perform_benny_dodge_order_effect.bind(source))
+
+func _perform_benny_dodge_order_effect(source: Player) -> void:
 	var target = _benny_dodge_order_target(source)
 	if target == null: return
 	var pending = _pause_choice_for_jack_gang()
@@ -12840,6 +12891,9 @@ func _offer_solo_benny_play_orders(previous: Array, valid: Callable) -> void:
 		if not await _perform_benny_strike_order(source, true): return
 
 func _perform_benny_strike_order(source: Player, solo_ai_turn: bool = false) -> bool:
+	return await _run_steve_borrowed_effect(source, "信徒", _perform_benny_strike_order_effect.bind(source, solo_ai_turn))
+
+func _perform_benny_strike_order_effect(source: Player, solo_ai_turn: bool = false) -> bool:
 	if not _can_open_benny_strike_order(source, solo_ai_turn): return false
 	var options = _benny_strike_orders(source)
 	var original_actor = _play_actor()
@@ -13071,7 +13125,7 @@ func _ask_christine_yourong(p: Player, is_granted_draw: bool) -> int:
 	return 1 if choice == 0 else 0
 
 # UB-Q54: only call after an eligible actor has confirmed the skill and any required selections.
-func _check_confirmed_skill_ei(actor: Player, skill_id: String, allowed: Callable = Callable(), skill_owner: Player = null) -> int:
+func _check_confirmed_skill_ei(actor: Player, skill_id: String, allowed: Callable = Callable(), skill_owner: Player = null, deferred_learner: Player = null) -> int:
 	if _game_over or not _has_character_body(actor) or actor.is_dead():
 		return CHOICE_INVALID
 	var owner = skill_owner if skill_owner != null else actor
@@ -13084,7 +13138,7 @@ func _check_confirmed_skill_ei(actor: Player, skill_id: String, allowed: Callabl
 	var revision = turn_manager.get_context_revision()
 	var generation = _dying_lifecycle_generation
 	var reset = actor.general_reset_revision
-	if await _learn_steve_skill(actor, skill_id) == CHOICE_INVALID or _game_over \
+	if await _learn_steve_skill(actor, skill_id, deferred_learner) == CHOICE_INVALID or _game_over \
 			or generation != _dying_lifecycle_generation or not turn_manager.same_effect_context(revision) \
 			or not _has_character_body(actor) or actor.is_dead() or actor.general_reset_revision != reset \
 			or (allowed.is_valid() and not allowed.call()):
@@ -13210,7 +13264,8 @@ func _check_christine_ei(actor: Player, skill_id: String, skill_owner: Player = 
 			_public_result("%s 拼点失败，本回合【呼吸】失效" % t.player_name)
 			return 1
 		if await _learn_steve_skill(committed_ei_owner, "èi") == CHOICE_INVALID \
-				or await _check_tim_breath(committed_ei_owner, "èi", [target_owner], lose_ei) == CHOICE_INVALID:
+				or await _run_steve_borrowed_effect(committed_ei_owner, "èi",
+					_check_tim_breath.bind(committed_ei_owner, "èi", [target_owner], lose_ei)) == CHOICE_INVALID:
 			blocked = CHOICE_INVALID
 	if not _game_over:
 		_input_seat = prev_input
@@ -13364,6 +13419,9 @@ func _show_tim_penalty_target_picker(candidates: Array[Player], allowed: Callabl
 	return selected
 
 func _perform_tim_penalty(actor: Player, preset_targets: Array = []) -> int:
+	return await _run_steve_borrowed_effect(actor, "惩罚游戏", _perform_tim_penalty_effect.bind(actor, preset_targets))
+
+func _perform_tim_penalty_effect(actor: Player, preset_targets: Array = []) -> int:
 	if not _can_use_tim_penalty(actor) or _play_skill_execution_busy():
 		return 0
 	for child in _detail_popup_root.get_children(): child.queue_free()
@@ -13490,37 +13548,78 @@ const TIM_BREATH_FORBIDDEN_SUBS = [
 	CardData.CardSubType.HIDDEN_EQUIPMENT,
 ]
 
-func _learn_steve_skill(actor: Player, skill_id: String) -> int:
+# While a borrowed skill resolves, only the original actor's learning of Breath waits.
+var _steve_borrowed_frames: Dictionary = {}
+
+func _run_steve_borrowed_effect(actor: Player, skill: String, effect: Callable) -> Variant:
+	if not is_instance_valid(actor) or not actor.has_steve_borrowed_skill(skill):
+		return await effect.call()
+	var frames: Array = _steve_borrowed_frames.get(actor, [])
+	_steve_borrowed_frames[actor] = frames
+	var frame = {"skill": skill, "pending_breath": false, "generation": _dying_lifecycle_generation,
+		"reset": actor.general_reset_revision}
+	frames.append(frame)
+	var result = await effect.call()
+	var frame_index = frames.find_custom(func(item): return is_same(item, frame))
+	frames.remove_at(frame_index)
+	if frames.is_empty() and is_same(_steve_borrowed_frames.get(actor), frames):
+		_steve_borrowed_frames.erase(actor)
+	if not frame.pending_breath or _game_over or frame.generation != _dying_lifecycle_generation \
+			or not is_instance_valid(actor) or not actor.has_steve_learning() \
+			or actor.general_reset_revision != frame.reset or _benny_has_skill_loss(actor, "学习"):
+		return result
+	if not frames.is_empty():
+		frames.back().pending_breath = true
+	else:
+		await _replace_steve_learned_skill(actor, "呼吸")
+		_sync_all_ui()
+	return result
+
+func _steve_breath_deferral(actor: Player, skill: String, responder: Player) -> Dictionary:
+	var frames: Array = _steve_borrowed_frames.get(actor, [])
+	if frames.is_empty() or not actor.has_steve_borrowed_skill(skill) \
+			or not _mountain_effect_reaches(_retained_effect_anchor(responder), actor):
+		return {}
+	var frame: Dictionary = frames.back()
+	return frame if frame.skill == skill and frame.generation == _dying_lifecycle_generation \
+		and frame.reset == actor.general_reset_revision else {}
+
+func _learn_steve_skill(actor: Player, skill_id: String, deferred_learner: Player = null) -> int:
 	if _game_over or not is_instance_valid(actor) or skill_id.is_empty(): return 0
 	var anchor = _retained_effect_anchor(actor)
 	for learner in players:
-		if learner == actor or not learner.has_steve_learning() or _benny_has_skill_loss(learner, "学习") \
-				or not _mountain_effect_reaches(anchor, learner):
+		if learner == actor or learner == deferred_learner or not learner.has_steve_learning() \
+				or _benny_has_skill_loss(learner, "学习") or not _mountain_effect_reaches(anchor, learner):
 			continue
-		var previous = learner.steve_learned_skill
-		if previous == skill_id: continue
-		learner.steve_learned_skill = skill_id
-		if previous == "篮球":
-			_clear_steve_basketball_marks()
-		elif previous == "相位俯冲":
-			learner.sunny_time_phase_dive_mode = 0
-			learner.sunny_time_phase_dive_turn = -1
-		_history_event("skill", "%s 的【学习】取得【%s】" % [learner.player_name, skill_id], learner)
-		if previous == "苕" and learner.has_hidden_equip():
-			var revision = turn_manager.get_context_revision()
-			var generation = _dying_lifecycle_generation
-			var reset = learner.general_reset_revision
-			var valid = func(): return not _game_over and generation == _dying_lifecycle_generation \
-				and turn_manager.same_effect_context(revision) and _has_character_body(learner) \
-				and learner.has_steve_learning() and not _benny_has_skill_loss(learner, "学习") \
-				and learner.general_reset_revision == reset and learner.steve_learned_skill == skill_id
-			var input = _input_seat
-			var declaration = await _declare_hidden_slots_after_sao_loss(learner, valid)
-			if not _game_over and generation == _dying_lifecycle_generation:
-				_input_seat = input
-			if declaration == CHOICE_INVALID or not valid.call(): return CHOICE_INVALID
-		if skill_id == "觉醒" and await _await_hand_awakening(learner) == CHOICE_INVALID:
+		if await _replace_steve_learned_skill(learner, skill_id) == CHOICE_INVALID:
 			return CHOICE_INVALID
+	return 0
+
+func _replace_steve_learned_skill(learner: Player, skill_id: String) -> int:
+	var previous = learner.steve_learned_skill
+	if previous == skill_id: return 0
+	learner.steve_learned_skill = skill_id
+	if previous == "篮球":
+		_clear_steve_basketball_marks()
+	elif previous == "相位俯冲":
+		learner.sunny_time_phase_dive_mode = 0
+		learner.sunny_time_phase_dive_turn = -1
+	_history_event("skill", "%s 的【学习】取得【%s】" % [learner.player_name, skill_id], learner)
+	if previous == "苕" and learner.has_hidden_equip():
+		var revision = turn_manager.get_context_revision()
+		var generation = _dying_lifecycle_generation
+		var reset = learner.general_reset_revision
+		var valid = func(): return not _game_over and generation == _dying_lifecycle_generation \
+			and turn_manager.same_effect_context(revision) and _has_character_body(learner) \
+			and learner.has_steve_learning() and not _benny_has_skill_loss(learner, "学习") \
+			and learner.general_reset_revision == reset and learner.steve_learned_skill == skill_id
+		var input = _input_seat
+		var declaration = await _declare_hidden_slots_after_sao_loss(learner, valid)
+		if not _game_over and generation == _dying_lifecycle_generation:
+			_input_seat = input
+		if declaration == CHOICE_INVALID or not valid.call(): return CHOICE_INVALID
+	if skill_id == "觉醒" and await _await_hand_awakening(learner) == CHOICE_INVALID:
+		return CHOICE_INVALID
 	return 0
 
 func _check_tim_breath(actor: Player, skill_id: String, current_targets: Array = [], lose_handler: Callable = Callable(),
@@ -13590,22 +13689,20 @@ func _check_tim_breath(actor: Player, skill_id: String, current_targets: Array =
 			want = 1 if idx == 0 else 0
 		if want != 1:
 			continue
-		# UB-Q45/Q55: the borrowed exchange keeps its special learning sequence.
-		var defer_swap_learning = skill_id == "没用" and actor.has_steve_borrowed_skill("没用")
-		var ei_b = await _check_christine_ei(tim, "呼吸") if defer_swap_learning \
-			else await _check_confirmed_skill_ei(tim, "呼吸", breath_valid)
+		var deferred = _steve_breath_deferral(actor, skill_id, tim)
+		var deferred_learner = actor if not deferred.is_empty() else null
+		var ei_b = await _check_confirmed_skill_ei(tim, "呼吸", breath_valid, null, deferred_learner)
 		if ei_b == 1:
 			if on_intercepted.is_valid(): on_intercepted.call()
 			continue
 		if ei_b == CHOICE_INVALID or not breath_valid.call():
 			return CHOICE_INVALID
+		if not deferred.is_empty():
+			deferred.pending_breath = true
 		var rps_res = await _do_ping_dian(tim, actor, breath_valid)
 		if rps_res == RPS_INVALID or not breath_valid.call():
 			return CHOICE_INVALID
 		if rps_res == RPS_WIN:
-			if defer_swap_learning:
-				if await _learn_steve_skill(tim, "呼吸") == CHOICE_INVALID or not breath_valid.call():
-					return CHOICE_INVALID
 			_history_event("skill", "%s 发动【呼吸】拼点获胜（对 %s 的【%s】）" % [tim.player_name, actor.player_name, skill_id], tim, [actor])
 			# The reward may trigger another Pat Chest by the same actor.
 			if skill_id == "拍胸脯":
@@ -13622,9 +13719,6 @@ func _check_tim_breath(actor: Player, skill_id: String, current_targets: Array =
 				lr = await lose_handler.call(tim)
 			if typeof(lr) == TYPE_INT and lr == CHOICE_INVALID:
 				return CHOICE_INVALID
-			if defer_swap_learning:
-				if await _learn_steve_skill(tim, "呼吸") == CHOICE_INVALID or not breath_valid.call():
-					return CHOICE_INVALID
 			if int(lr) == 0 and not _game_over and is_instance_valid(tim) and not tim.is_dead():
 				var hp_res = await _tim_breath_lose_hp(tim)
 				if typeof(hp_res) == TYPE_INT and hp_res == CHOICE_INVALID:
@@ -14028,6 +14122,9 @@ func _tim_rotate_non_lord_identities(p: Player, first: Player, second: Player, t
 	return order[0].exchange_non_lord_identity(order[2]) and order[1].exchange_non_lord_identity(order[2])
 
 func _perform_spy_with_breath(p: Player, recipients: Array[Player]) -> int:
+	return await _run_steve_borrowed_effect(p, "间谍", _perform_spy_with_breath_effect.bind(p, recipients))
+
+func _perform_spy_with_breath_effect(p: Player, recipients: Array[Player]) -> int:
 	if not _spy_eligible(p) or _play_skill_execution_busy() or recipients.size() != 2 or recipients[0] == recipients[1] \
 			or not recipients.all(func(target): return _spy_target_valid(p, target)):
 		return 0
@@ -14124,6 +14221,9 @@ func _tim_rotate_meiyong_entries(p: Player, a: Player, b: Player, pending: Array
 # ============================
 
 func _run_sunny_time_phase_dive(p: Player, current: Callable) -> int:
+	return await _run_steve_borrowed_effect(p, "相位俯冲", _run_sunny_time_phase_dive_effect.bind(p, current))
+
+func _run_sunny_time_phase_dive_effect(p: Player, current: Callable) -> int:
 	if not is_instance_valid(p) or not p.is_alive() or not p.has_sunny_time_phase_dive():
 		return 0
 	if not _skill_active_for_turn(p, "相位俯冲"):
@@ -15003,6 +15103,9 @@ func _has_shensu(p: Player) -> bool:
 	return p.has_general_skill("比尔·盖伊") or p.has_steve_borrowed_skill("神速")
 
 func _maybe_shensu(p: Player) -> int:
+	return await _run_steve_borrowed_effect(p, "神速", _maybe_shensu_effect.bind(p))
+
+func _maybe_shensu_effect(p: Player) -> int:
 	if _benny_has_skill_loss(p, "神速"): return 0
 	if _shensu_execution_owner != -1: return CHOICE_INVALID
 	_shensu_execution_generation += 1
@@ -15971,6 +16074,10 @@ func _run_lanzhonghou_pending(a: Player, b: Player, owner: int) -> void:
 
 func _commit_lanzhonghou_swap(p: Player, a: Player, b: Player, pending: Array, action_valid: Callable,
 		command_payment_step: float = -1.0) -> void:
+	await _run_steve_borrowed_effect(p, "没用", _commit_lanzhonghou_swap_effect.bind(p, a, b, pending, action_valid, command_payment_step))
+
+func _commit_lanzhonghou_swap_effect(p: Player, a: Player, b: Player, pending: Array, action_valid: Callable,
+		command_payment_step: float = -1.0) -> void:
 	var borrowed = p.has_steve_borrowed_skill("没用")
 	var x = pending.size()
 	if x <= 0:
@@ -16375,6 +16482,9 @@ func _has_meiyong_gift(p: Player) -> bool:
 	return p.has_general_skill("麦克斯·欧尼斯特") or p.has_steve_borrowed_skill("烂忠厚")
 
 func _maybe_meiyong(p: Player) -> int:
+	return await _run_steve_borrowed_effect(p, "烂忠厚", _maybe_meiyong_effect.bind(p))
+
+func _maybe_meiyong_effect(p: Player) -> int:
 	if not _has_meiyong_gift(p) or _benny_has_skill_loss(p, "烂忠厚"): return 0
 	if _meiyong_execution_owner != -1: return CHOICE_INVALID
 	_meiyong_execution_generation += 1
@@ -16427,7 +16537,7 @@ func _maybe_meiyong_pending(p: Player, owner: int) -> int:
 	if await _resolve_corruption_batch(batch) == CHOICE_INVALID or not valid.call(): return CHOICE_INVALID
 	var granted_targets: Array[Player] = [chosen_target]
 	var lose_lzh = func(t: Player) -> int:
-		if borrowed and not p.has_steve_borrowed_skill("烂忠厚"): return 0
+		if borrowed: return 0 # UB-Q50/Q51: the borrowed gift only grants the selected phase.
 		if chosen_option == 0 and t.judgment_cards.is_empty(): return 0
 		if not _meiyong_target_valid(p, t, chosen_option): return 0
 		if not granted_targets.has(t): granted_targets.append(t)
@@ -18301,6 +18411,7 @@ func reset_game_over_state():
 	_history_hp.clear()
 	for player in players: _history_hp[player] = player.hp
 	_dying_lifecycle_generation += 1
+	_steve_borrowed_frames.clear()
 	_active_character_judgments.clear()
 	_benny_skill_losses.clear()
 	_benny_followers.clear()

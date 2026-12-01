@@ -120,7 +120,7 @@ func has_general_skill(expected_general: String) -> bool:
 	return not philipp_sealed and general_name == expected_general
 
 func has_philipp_lantern() -> bool:
-	return philipp_lantern_enabled and has_general_skill("菲利普·霓虹")
+	return (philipp_lantern_enabled and has_general_skill("菲利普·霓虹")) or has_steve_borrowed_skill("九莲宝灯")
 
 var philipp_english_enabled := false
 var philipp_english_round := -1
