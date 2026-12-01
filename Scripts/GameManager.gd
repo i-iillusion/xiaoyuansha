@@ -4849,6 +4849,8 @@ func play_card(sub: CardData.CardSubType):
 	if _game_over: return
 	var p = _play_actor()
 	if p.philipp_sealed: return
+	var active_trick = sub in TARGET_TRICKS or sub in GLOBAL_TRICKS or sub == CardData.CardSubType.LIGHTNING
+	var can_pay_trick_with_hp = active_trick and _pending_determined_card == null and _can_use_yes_ah(p)
 
 	# 【下跪】：无法使用或打出任何牌
 	if _is_kneeling(p):
@@ -4859,7 +4861,7 @@ func play_card(sub: CardData.CardSubType):
 		_update_debug("当前不能出牌")
 		return
 	if p.hand_size() <= 0 and p.determined_cards.is_empty() and _pending_determined_card == null \
-			and not (sub == CardData.CardSubType.PEACH and can_declare_basic(p, sub)):
+			and not can_pay_trick_with_hp and not (sub == CardData.CardSubType.PEACH and can_declare_basic(p, sub)):
 		_update_debug("没有手牌了")
 		return
 	if _pending_determined_card != null and not _has_play_card(p, sub):
@@ -4869,7 +4871,7 @@ func play_card(sub: CardData.CardSubType):
 			CardData.CardSubType.FIRE_STRIKE, CardData.CardSubType.THUNDER_STRIKE] and not can_declare_basic(p, sub):
 		_update_debug("当前不能使用【%s】：检查牌源、次数、体力及合法目标" % CardData.get_type_name(sub))
 		return
-	if (sub in TARGET_TRICKS or sub in GLOBAL_TRICKS or sub == CardData.CardSubType.LIGHTNING) and not can_declare_trick(p, sub, p.has_general_skill("安普提·斯丢皮得")):
+	if active_trick and not can_declare_trick(p, sub, can_pay_trick_with_hp):
 		_update_debug("当前不能使用【%s】：检查牌源、次数与合法目标" % CardData.get_type_name(sub))
 		return
 	# 每张牌从干净状态开始（【是~啊~】激活标记：选锦囊时设置，消耗锦囊时消费；取消/中止路径由下次出牌重置）
@@ -4903,7 +4905,7 @@ func play_card(sub: CardData.CardSubType):
 				_enter_targeting_mode(sub)
 
 		CardData.CardSubType.IRON_CHAIN:
-			if not await _choose_yes_ah_for_play(p, "铁索连环"): return
+			if not await _choose_yes_ah_for_play(p, sub): return
 			_enter_iron_chain_mode()
 
 		CardData.CardSubType.WINE:
@@ -4978,46 +4980,46 @@ func play_card(sub: CardData.CardSubType):
 			if targets.is_empty():
 				_update_debug("没有可用的目标！")
 				return
-			if not await _choose_yes_ah_for_play(p, "决斗"): return
+			if not await _choose_yes_ah_for_play(p, sub): return
 			_enter_targeting_mode(sub)
 
 		CardData.CardSubType.BORROWED_SWORD:
-			if not await _choose_yes_ah_for_play(p, "借刀杀人"): return
+			if not await _choose_yes_ah_for_play(p, sub): return
 			_enter_targeting_mode(sub)
 
 		CardData.CardSubType.BARBARIAN_INVASION:
 			if not _can_use_attack_aoe(p):
 				_update_debug("本回合【南蛮入侵】/【万箭齐发】已达使用上限")
 				return
-			if not await _choose_yes_ah_for_play(p, "南蛮入侵"): return
+			if not await _choose_yes_ah_for_play(p, sub): return
 			await _play_aoe(CardData.CardSubType.STRIKE, "南蛮入侵", "杀")
 
 		CardData.CardSubType.VOLLEY_OF_ARROWS:
 			if not _can_use_attack_aoe(p):
 				_update_debug("本回合【南蛮入侵】/【万箭齐发】已达使用上限")
 				return
-			if not await _choose_yes_ah_for_play(p, "万箭齐发"): return
+			if not await _choose_yes_ah_for_play(p, sub): return
 			await _play_aoe(CardData.CardSubType.DODGE, "万箭齐发", "闪")
 
 		CardData.CardSubType.PEACH_GARDEN:
 			if not turn_manager.can_use("peach_garden"):
 				_update_debug("本回合已使用【桃园结义】")
 				return
-			if not await _choose_yes_ah_for_play(p, "桃园结义"): return
+			if not await _choose_yes_ah_for_play(p, sub): return
 			await _play_peach_garden()
 
 		CardData.CardSubType.HARVEST:
 			if not turn_manager.can_use("harvest"):
 				_update_debug("本回合已使用【五谷丰登】")
 				return
-			if not await _choose_yes_ah_for_play(p, "五谷丰登"): return
+			if not await _choose_yes_ah_for_play(p, sub): return
 			await _play_harvest()
 
 		CardData.CardSubType.DISARM:
 			if not turn_manager.can_use("disarm"):
 				_update_debug("本回合已使用【卸甲归田】")
 				return
-			if not await _choose_yes_ah_for_play(p, "卸甲归田"): return
+			if not await _choose_yes_ah_for_play(p, sub): return
 			await _play_disarm()
 
 		CardData.CardSubType.DISMANTLE:
@@ -5029,7 +5031,7 @@ func play_card(sub: CardData.CardSubType):
 			if dis_targets.is_empty():
 				_update_debug("没有可用的目标！")
 				return
-			if not await _choose_yes_ah_for_play(p, "过河拆桥"): return
+			if not await _choose_yes_ah_for_play(p, sub): return
 			_enter_targeting_mode(sub)
 
 		CardData.CardSubType.SNATCH:
@@ -5041,7 +5043,7 @@ func play_card(sub: CardData.CardSubType):
 			if snatch_targets.is_empty():
 				_update_debug("距离 1 内没有可牵的目标！")
 				return
-			if not await _choose_yes_ah_for_play(p, "顺手牵羊"): return
+			if not await _choose_yes_ah_for_play(p, sub): return
 			_enter_targeting_mode(sub)
 
 		CardData.CardSubType.LIGHTNING:
@@ -5050,7 +5052,7 @@ func play_card(sub: CardData.CardSubType):
 				_update_debug("你已阵亡，无法使用【闪电】")
 				return
 			var nullification_count = _sally_response_count(p)
-			if not await _choose_yes_ah_for_play(p, "闪电"): return
+			if not await _choose_yes_ah_for_play(p, sub): return
 			var virtual_use = _yes_ah_active
 			var card = await _take_trick_card(p, sub)
 			if card == null:
@@ -5083,7 +5085,7 @@ func play_card(sub: CardData.CardSubType):
 			if delay_targets.is_empty():
 				_update_debug("没有可用的目标！")
 				return
-			if not await _choose_yes_ah_for_play(p, "乐不思蜀"): return
+			if not await _choose_yes_ah_for_play(p, sub): return
 			_enter_targeting_mode(sub)
 
 		CardData.CardSubType.SUPPLY_SHORTAGE:
@@ -5092,7 +5094,7 @@ func play_card(sub: CardData.CardSubType):
 			if ss_targets.is_empty():
 				_update_debug("攻击距离 1 内没有可用的目标！")
 				return
-			if not await _choose_yes_ah_for_play(p, "兵粮寸断"): return
+			if not await _choose_yes_ah_for_play(p, sub): return
 			_enter_targeting_mode(sub)
 
 		CardData.CardSubType.BURNING_CAMP:
@@ -5101,7 +5103,7 @@ func play_card(sub: CardData.CardSubType):
 			if bc_targets.is_empty():
 				_update_debug("攻击距离 1 内没有可用的目标！")
 				return
-			if not await _choose_yes_ah_for_play(p, "火烧连营"): return
+			if not await _choose_yes_ah_for_play(p, sub): return
 			_enter_targeting_mode(sub)
 
 		CardData.CardSubType.LIANNU, CardData.CardSubType.ZHUGE_LIANNU, CardData.CardSubType.QINGLONG_BLADE, CardData.CardSubType.ZHANGBA_SPEAR, CardData.CardSubType.CHIXIONG_SHUANGGU, CardData.CardSubType.ICE_SWORD, CardData.CardSubType.QINGGANG_SWORD, CardData.CardSubType.GUDING_BLADE, CardData.CardSubType.GUANSHI_AXE, CardData.CardSubType.QILING_BOW, CardData.CardSubType.POFENG_SPEAR, CardData.CardSubType.FANGTIAN_HALBERD, CardData.CardSubType.FATE_BLADE, CardData.CardSubType.GOU_LIAN_CLAW, CardData.CardSubType.BLOODTHIRSTY_BLADE, CardData.CardSubType.CALAMITY_SWORD, CardData.CardSubType.HEAL_STAFF, CardData.CardSubType.RAGING_AXE, CardData.CardSubType.SOUL_BLADE:
@@ -9827,7 +9829,7 @@ func _ask_yes_ah(p: Player, card_name: String, has_hand: bool, preserve_invalid:
 	return await _show_yes_ah_prompt(card_name, has_hand, preserve_invalid, allowed)
 
 # 主动出牌入口：取消/失效终止本次选择，不能当作“照常付牌”。
-func _choose_yes_ah_for_play(p: Player, card_name: String) -> bool:
+func _choose_yes_ah_for_play(p: Player, sub: CardData.CardSubType) -> bool:
 	var revision = turn_manager.get_context_revision()
 	var generation = _dying_lifecycle_generation
 	var snapshot = HandSelection.new(p)
@@ -9838,9 +9840,10 @@ func _choose_yes_ah_for_play(p: Player, card_name: String) -> bool:
 			and _play_actor() == p \
 			and original_pending == _pending_determined_card \
 			and p.hand == snapshot.hand and p.determined_cards == snapshot.determined
-	var reply = await _ask_yes_ah(p, card_name, true, true, valid)
+	var has_card = _has_play_card(p, sub)
+	var reply = await _ask_yes_ah(p, CardData.get_type_name(sub), has_card, true, valid)
 	if not valid.call(): return false
-	if reply != "skill" and reply != "card": return false
+	if reply != "skill" and (reply != "card" or not has_card): return false
 	_yes_ah_active = reply == "skill"
 	return true
 
@@ -19333,12 +19336,16 @@ func end_play_phase():
 
 # ---- UI 回调 ----
 
+func _has_play_menu_resource(p: Player) -> bool:
+	return p.hand_size() > 0 or not p.determined_cards.is_empty() \
+		or can_declare_basic(p, CardData.CardSubType.PEACH) or _can_use_yes_ah(p)
+
 func _on_play_btn_pressed():
 	if _game_over or turn_manager.current_phase != TurnManager.Phase.PLAY:
 		return
 	var p = _play_actor()
 	if p.philipp_sealed: return
-	if p.hand_size() <= 0 and p.determined_cards.is_empty() and not can_declare_basic(p, CardData.CardSubType.PEACH):
+	if not _has_play_menu_resource(p):
 		_update_debug("没有手牌了")
 		return
 
@@ -19848,7 +19855,7 @@ func _sync_all_ui():
 	var play_actor = _play_actor()
 	var my_turn = _is_human(play_actor)
 	if my_turn and turn_manager.current_phase == TurnManager.Phase.PLAY:
-		_play_btn.disabled = ((play_actor.hand_size() <= 0 and play_actor.determined_cards.is_empty() and not can_declare_basic(play_actor, CardData.CardSubType.PEACH)) or _is_kneeling(play_actor) or play_actor.philipp_sealed)
+		_play_btn.disabled = not _has_play_menu_resource(play_actor) or _is_kneeling(play_actor) or play_actor.philipp_sealed
 	else:
 		_play_btn.disabled = true
 	var human_play = _play_btn.visible and my_turn

@@ -88,6 +88,7 @@ func run():
 	await check_steve_yingzi_versions()
 	await check_steve_borrowed_prep()
 	await check_steve_borrowed_yes_ah()
+	await check_empty_hand_yes_ah_play()
 	await check_steve_learned_awakening()
 	await check_steve_dual_overlord_duel()
 	await check_steve_suspended_overlord()
@@ -1292,6 +1293,59 @@ func check_steve_borrowed_yes_ah():
 		check(actions.filter(func(action):
 			return action.actor_body == steve and action.sub_type == sub and action.is_virtual and not action.from_hand
 		).size() == 1, "UB borrowed Yes-Ah commits one virtual response without an entity in discard")
+		await dispose_game(game)
+
+func check_empty_hand_yes_ah_play():
+	for borrowed in [false, true]:
+		var game: GameManager = tim_fixture(self)
+		var actor: Player = game.players[2]
+		var target: Player = game.players[3]
+		actor.general_name = "史蒂夫·UB" if borrowed else "安普提·斯丢皮得"
+		actor.steve_learning_enabled = borrowed
+		if borrowed: actor.steve_learned_skill = "是~啊~"
+		actor.hp = 3
+		game.turn_manager.current_player_idx = actor.seat_index
+		game.turn_manager.play_actor_idx = actor.seat_index
+		game._set_input_player(actor)
+		game._tim_breath_ask_override = func(_tim, _actor, _skill, _valid): return false
+		game._target_confirm_override = func(): return true
+		game._duel_respond_override = func(): return false
+		game._play_btn.visible = true
+		game._sync_all_ui()
+		var bridge = LanGameBridge.new()
+		root.add_child(bridge)
+		bridge.game = game
+		var controls = load("res://Test/i05_sally_jiegui_bridge_cases.gd").new()
+		var seat = actor.seat_index
+		var play: String = controls.token(bridge, seat, game._play_btn.text)
+		check(not play.is_empty() and not bridge.submit(0, play) and bridge.submit(seat, play),
+			"UB-Q73 an empty-handed owner can open the host play menu with their own token")
+		var selector = bridge._root() as CardSelector
+		check(selector != null, "UB-Q73 the host opens the normal card selector")
+		if selector != null:
+			selector.confirmed.emit(CardData.CardSubType.DUEL)
+			selector.queue_free()
+		await process_frame
+		var use: String = controls.token(bridge, seat, "发动【是~啊~】")
+		check(controls.token(bridge, seat, "取消（视为没有打出）") != "" and not use.is_empty()
+			and bridge.submit(seat, use) and actor.hp == 3,
+			"UB-Q73 empty-hand payment offers cancel and waits until a legal target is confirmed")
+		await process_frame
+		var actions: Array[CardActionEvent] = []
+		game.card_action_committed.connect(func(action): actions.append(action))
+		check(bridge.submit(seat, bridge.snapshot(seat).targets.get(str(target.seat_index), "")),
+			"UB-Q73 the host accepts the selected legal Duel target")
+		for i in 3: await process_frame
+		check(actor.hp == 2 and target.hp == 4 and actor.hand_size() == 0 and actions.size() == 1
+			and actions[0].is_virtual and actions[0].sub_type == CardData.CardSubType.DUEL
+			and game.turn_manager.duel_count_this_turn == 1,
+			"UB-Q73 the trick costs HP, deals damage, and uses the normal Duel quota")
+		game.turn_manager.use_card("duel")
+		await game.play_card(CardData.CardSubType.DUEL)
+		await game.play_card(CardData.CardSubType.STRIKE)
+		check(actor.hp == 2 and actions.size() == 1 and not game._is_targeting,
+			"UB-Q73 exhausted Duel and non-trick Strike do not use Yes-Ah")
+		bridge.queue_free()
 		await dispose_game(game)
 
 func check_steve_learned_awakening():
