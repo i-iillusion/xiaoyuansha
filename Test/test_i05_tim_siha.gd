@@ -86,6 +86,7 @@ func run():
 	await check_steve_learns_from_english()
 	await check_steve_learns_from_shensu()
 	await check_steve_yingzi_versions()
+	await check_steve_borrowed_prep()
 	await check_steve_learned_awakening()
 	await check_steve_dual_overlord_duel()
 	await check_steve_suspended_overlord()
@@ -1175,6 +1176,76 @@ func check_steve_yingzi_versions():
 	steve.restore_game_start_state()
 	check(steve.steve_learned_skill.is_empty() and steve.steve_yingzi_version == Player.YingziVersion.NONE,
 		"UB-Q70 Sage restores the original skill and version together")
+	await dispose_game(game)
+
+func check_steve_borrowed_prep():
+	var game: GameManager = tim_fixture(self)
+	game.lan_enabled = false
+	game.players[1].tim_breath_enabled = false
+	var leo: Player = game.players[1]
+	var attacker: Player = game.players[2]
+	var steve: Player = game.players[3]
+	var target: Player = game.players[4]
+	leo.general_name = "里奥·普利威尔"
+	steve.general_name = "史蒂夫·UB"
+	steve.steve_learning_enabled = true
+	var duel = CardData.CardSubType.DUEL
+	var chain = CardData.CardSubType.IRON_CHAIN
+	var garden = CardData.CardSubType.PEACH_GARDEN
+	var allowed = func(): return true
+	var replacements: Array = []
+	var prompts: Array = []
+	game._prep_replace_override = func(holder, _attacker, _target, current, options):
+		prompts.append([holder.seat_index, current])
+		var next = garden if holder == leo and current == chain else chain
+		return next if options.has(next) else -1
+
+	leo.prep_tokens = 1
+	check(await game._maybe_prep_fixed_effect(attacker, target, duel, allowed, replacements) == chain
+		and steve.has_steve_borrowed_skill("预习") and steve.prep_tokens == 0,
+		"UB-Q71 a confirmed native replacement teaches Prep without sharing a mark")
+	game.turn_manager.current_player_idx = steve.seat_index
+	game.turn_manager.play_actor_idx = steve.seat_index
+	steve.hp = steve.max_hp - 1
+	steve.determined_cards.append(CardBase.create(CardData.CardSubType.PEACH))
+	await game.play_card(CardData.CardSubType.PEACH)
+	check(steve.hp == steve.max_hp and steve.prep_tokens == 1,
+		"UB-Q71 a real hand card earns one borrowed Prep mark when settled")
+
+	await game._replace_steve_learned_skill(steve, "女人")
+	prompts.clear()
+	replacements.clear()
+	check(await game._maybe_prep_fixed_effect(attacker, target, duel, allowed, replacements) == duel
+		and prompts.is_empty() and steve.prep_tokens == 1,
+		"UB-Q71 an inactive borrowed skill retains its existing mark and cannot spend it")
+	steve.hp = steve.max_hp - 1
+	steve.determined_cards.append(CardBase.create(CardData.CardSubType.PEACH))
+	await game.play_card(CardData.CardSubType.PEACH)
+	check(steve.hp == steve.max_hp and steve.prep_tokens == 1, "UB-Q71 inactive Prep does not earn marks")
+
+	leo.prep_tokens = 1
+	await game._maybe_prep_fixed_effect(attacker, target, duel, allowed, replacements)
+	check(steve.has_steve_borrowed_skill("预习") and steve.prep_tokens == 1,
+		"UB-Q71 learning Prep again reactivates the retained mark")
+	leo.prep_tokens = 1
+	prompts.clear()
+	replacements.clear()
+	check(await game._maybe_prep_fixed_effect(attacker, target, duel, allowed, replacements) == garden
+		and prompts == [[steve.seat_index, duel], [leo.seat_index, chain]]
+		and replacements == [chain, garden] and steve.prep_tokens == 0 and leo.prep_tokens == 0,
+		"UB-Q72 the clockwise next holder replaces first and the next sees the changed trick")
+
+	steve.prep_tokens = 1
+	leo.prep_tokens = 1
+	prompts.clear()
+	replacements.clear()
+	game._prep_replace_override = func(holder, _attacker, _target, current, _options):
+		prompts.append([holder.seat_index, current])
+		return -1 if holder == steve else chain
+	check(await game._maybe_prep_fixed_effect(attacker, target, duel, allowed, replacements) == chain
+		and prompts == [[steve.seat_index, duel], [leo.seat_index, duel]]
+		and replacements == [chain] and steve.prep_tokens == 1 and leo.prep_tokens == 0,
+		"UB-Q72 declining preserves the mark and gives the next holder the still-current original trick")
 	await dispose_game(game)
 
 func check_steve_learned_awakening():

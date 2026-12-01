@@ -4182,8 +4182,11 @@ func _abandon_card_actions(events: Array):
 			_pending_card_actions.erase(event.id)
 			_history_event("invalidated", "已支付的用牌结算中断（上下文失效）", null, [], {"action": event.id})
 
+func _has_prep_skill(p: Player) -> bool:
+	return p.has_general_skill("里奥·普利威尔") or p.has_steve_borrowed_skill("预习")
+
 func _apply_prep_card_action(p: Player, event: CardActionEvent):
-	if not p.has_general_skill("里奥·普利威尔") or p.is_dead() or not _has_character_body(p) or not _skill_active_for_turn(p, "预习"): return
+	if not _has_prep_skill(p) or p.is_dead() or not _has_character_body(p) or not _skill_active_for_turn(p, "预习"): return
 	if typeof(event.actor_key) != TYPE_INT or typeof(event.turn_owner_key) != TYPE_INT: return
 	if event.actor_key != p.seat_index or event.actor_key != event.turn_owner_key: return
 	if not event.from_hand or event.is_virtual: return
@@ -6372,63 +6375,74 @@ func _resolve_prep_effect(p: Player, original_targets: Array, sub: int, actions:
 		return
 	_abandon_card_actions(actions)
 
+func _can_replace_with_prep(p: Player) -> bool:
+	return is_instance_valid(p) and players.has(p) and p.is_alive() and not _is_kneeling(p) \
+		and _has_prep_skill(p) and p.prep_tokens > 0 and _skill_active_for_turn(p, "预习")
+
 func _maybe_prep_fixed_effect(attacker: Player, target: Player, original_sub: int, allowed: Callable, replacements: Array, group_origin: bool = false, roster: Array[Player] = [], quota_actor: Variant = -1) -> int:
 	var generation = _dying_lifecycle_generation
 	roster.assign(_prep_group_roster(attacker))
 	if not allowed.call():
 		return CHOICE_INVALID
-	var leo: Player = null
-	for p in players:
-		if p.has_general_skill("里奥·普利威尔") and p.is_alive() and not _is_kneeling(p) and p.prep_tokens > 0 and not _benny_has_skill_loss(p, "预习"):
-			leo = p
-			break
-	if leo == null:
-		return original_sub
-	var valid = func():
+	var response_order = _character_order_from(attacker)
+	if not response_order.is_empty():
+		response_order.push_back(response_order.pop_front())
+	var context_valid = func():
 		return generation == _dying_lifecycle_generation and allowed.call() \
-			and attacker.is_alive() and not _is_kneeling(attacker) \
-			and players.has(leo) and leo.is_alive() and not _is_kneeling(leo) \
-			and leo.has_general_skill("里奥·普利威尔") and leo.prep_tokens > 0 and not _benny_has_skill_loss(leo, "预习")
+			and attacker.is_alive() and not _is_kneeling(attacker)
 	var current_sub = original_sub
-	while true:
-		if generation != _dying_lifecycle_generation or not allowed.call():
-			return CHOICE_INVALID
-		if leo.prep_tokens <= 0 or not players.has(leo) or not leo.is_alive() \
-				or _is_kneeling(leo) or not leo.has_general_skill("里奥·普利威尔") or _benny_has_skill_loss(leo, "预习"):
-			return current_sub
-		var current_target = _prep_other_single(attacker, roster) if current_sub in GLOBAL_TRICKS else target
-		var candidates = _prep_effect_candidates(attacker, current_target, current_sub, group_origin and replacements.is_empty(), roster, quota_actor)
-		if candidates.is_empty(): return current_sub
-		var selected: int = -1
-		if _prep_replace_override.is_valid():
-			selected = await _prep_replace_override.call(leo, attacker, target, current_sub, candidates.duplicate())
-		elif _is_human(leo):
-			var buttons: Array = []
-			for candidate in candidates: buttons.append("更换为" + CardData.get_type_name(candidate))
-			_set_input_player(leo)
-			var choice = await _show_choice_popup("【预习】消耗1个已有标记，更换 %s 的【%s】？当前范围：%s。" \
-				% [attacker.player_name, CardData.get_type_name(current_sub), current_target.player_name if current_target != null else "群体范围"], buttons, valid)
-			selected = candidates[choice] if choice >= 0 and choice < candidates.size() else choice
-		else:
-			selected = await _choose_ai_response(leo, "prep_replace", candidates,
-				{"user": attacker.seat_index, "target": current_target.seat_index if current_target != null else -1, "original_sub": original_sub, "current_sub": current_sub})
-		if selected == CHOICE_INVALID or not valid.call():
-			return CHOICE_INVALID
-		# 每次确认均复查；拒绝/超时保留当前牌效果及本次未用标记。
-		if not candidates.has(selected) or not _prep_effect_candidates(attacker, current_target, current_sub, group_origin and replacements.is_empty(), roster, quota_actor).has(selected):
-			return current_sub
-		var ei_prep = await _check_christine_ei(leo, "预习")
-		if ei_prep == CHOICE_INVALID: return CHOICE_INVALID
-		if ei_prep == 1: return current_sub
-		leo.prep_tokens -= 1
-		if await _check_tim_breath(leo, "预习") == CHOICE_INVALID or _game_over or generation != _dying_lifecycle_generation or not allowed.call() or not attacker.is_alive() or _is_kneeling(attacker): return CHOICE_INVALID
-		_history_event("replacement", "%s 发动【预习】：%s 的【%s】视为【%s】使用" % [leo.player_name, attacker.player_name,
-			CardData.get_type_name(current_sub), CardData.get_type_name(selected)], attacker, [current_target] if current_target != null else [], {"original": original_sub, "from": current_sub, "effective": selected})
-		replacements.append(selected)
-		if selected not in GLOBAL_TRICKS and current_target != null: target = current_target
-		current_sub = selected
-		_sync_all_ui()
+	for preparer in response_order:
+		var valid = func(): return context_valid.call() and _can_replace_with_prep(preparer)
+		while _can_replace_with_prep(preparer):
+			if not context_valid.call(): return CHOICE_INVALID
+			var current_target = _prep_other_single(attacker, roster) if current_sub in GLOBAL_TRICKS else target
+			var candidates = _prep_effect_candidates(attacker, current_target, current_sub, group_origin and replacements.is_empty(), roster, quota_actor)
+			if candidates.is_empty(): return current_sub
+			var selected: int = -1
+			if _prep_replace_override.is_valid():
+				selected = await _prep_replace_override.call(preparer, attacker, target, current_sub, candidates.duplicate())
+			elif _is_human(preparer):
+				var buttons: Array = []
+				for candidate in candidates: buttons.append("更换为" + CardData.get_type_name(candidate))
+				_set_input_player(preparer)
+				var choice = await _show_choice_popup("【预习】消耗1个已有标记，更换 %s 的【%s】？当前范围：%s。" \
+					% [attacker.player_name, CardData.get_type_name(current_sub), current_target.player_name if current_target != null else "群体范围"], buttons, valid)
+				selected = candidates[choice] if choice >= 0 and choice < candidates.size() else choice
+			else:
+				selected = await _choose_ai_response(preparer, "prep_replace", candidates,
+					{"user": attacker.seat_index, "target": current_target.seat_index if current_target != null else -1, "original_sub": original_sub, "current_sub": current_sub})
+			if selected == CHOICE_INVALID or not context_valid.call():
+				return CHOICE_INVALID
+			if not _can_replace_with_prep(preparer): break
+			# 拒绝或超时后按当前牌询问下一个持有者。
+			if not candidates.has(selected) or not _prep_effect_candidates(attacker, current_target, current_sub, group_origin and replacements.is_empty(), roster, quota_actor).has(selected):
+				break
+			var confirmed = func(): return valid.call() and _prep_effect_candidates(attacker, current_target, current_sub,
+				group_origin and replacements.is_empty(), roster, quota_actor).has(selected)
+			var applied = await _run_steve_borrowed_effect(preparer, "预习", _commit_prep_replacement.bind(
+				preparer, attacker, current_target, original_sub, current_sub, selected, confirmed, allowed, generation, replacements))
+			if applied == CHOICE_INVALID: return CHOICE_INVALID
+			if applied == 0: break
+			if selected not in GLOBAL_TRICKS and current_target != null: target = current_target
+			current_sub = selected
+			_sync_all_ui()
 	return current_sub
+
+func _commit_prep_replacement(preparer: Player, attacker: Player, target: Player, original_sub: int,
+		current_sub: int, selected: int, confirmed: Callable, allowed: Callable, generation: int, replacements: Array) -> int:
+	var intercepted = await _check_confirmed_skill_ei(preparer, "预习", confirmed)
+	if intercepted == 1: return 0
+	if intercepted == CHOICE_INVALID or not confirmed.call(): return CHOICE_INVALID
+	preparer.prep_tokens -= 1
+	if await _check_tim_breath(preparer, "预习") == CHOICE_INVALID or _game_over \
+			or generation != _dying_lifecycle_generation or not allowed.call() \
+			or not attacker.is_alive() or _is_kneeling(attacker):
+		return CHOICE_INVALID
+	_history_event("replacement", "%s 发动【预习】：%s 的【%s】视为【%s】使用" % [preparer.player_name, attacker.player_name,
+		CardData.get_type_name(current_sub), CardData.get_type_name(selected)], attacker, [target] if target != null else [],
+		{"original": original_sub, "from": current_sub, "effective": selected})
+	replacements.append(selected)
+	return 1
 
 func _play_steal_card(attacker: Player, target: Player, is_snatch: bool):
 	var card_name = "顺手牵羊" if is_snatch else "过河拆桥"
