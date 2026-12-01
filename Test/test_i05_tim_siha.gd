@@ -90,6 +90,7 @@ func run():
 	await check_steve_borrowed_yes_ah()
 	await check_empty_hand_yes_ah_play()
 	await check_steve_borrowed_zhuangsha()
+	await check_steve_borrowed_kneel()
 	await check_steve_learned_awakening()
 	await check_steve_dual_overlord_duel()
 	await check_steve_suspended_overlord()
@@ -1378,6 +1379,49 @@ func check_steve_borrowed_zhuangsha():
 	choices.clear()
 	await game._deal_damage(source, steve, 1, PHYSICAL)
 	check(steve.is_dead() and choices.is_empty(), "UB Steve no longer attempts Dumb Luck after changing skills")
+	await dispose_game(game)
+
+func check_steve_borrowed_kneel():
+	var game: GameManager = tim_fixture(self)
+	var bruce: Player = game.players[2]
+	var steve: Player = game.players[3]
+	var sally: Player = game.players[0]
+	bruce.general_name = "布鲁斯·萨维奇"
+	steve.general_name = "史蒂夫·UB"
+	steve.steve_learning_enabled = true
+	bruce.hp = 3
+	steve.hp = 3
+	game._tim_breath_ask_override = func(_tim, _actor, _skill, _valid): return false
+	var bridge = LanGameBridge.new()
+	root.add_child(bridge)
+	bridge.game = game
+	var controls = load("res://Test/i05_sally_jiegui_bridge_cases.gd").new()
+	var bruce_seat = bruce.seat_index
+	var steve_seat = steve.seat_index
+	check(bridge.submit(bruce_seat, bridge.snapshot(bruce_seat).kneel)
+		and bridge.submit(bruce_seat, controls.token(bridge, bruce_seat, "发动"))
+		and bruce.is_kneeling() and steve.has_steve_borrowed_skill("下跪"),
+		"UB-Q74 confirmed native Kneel teaches Steve before the status is applied")
+	var activation: String = bridge.snapshot(steve_seat).kneel
+	check(not activation.is_empty() and not bridge.submit(bruce_seat, activation)
+		and bridge.submit(steve_seat, activation) and bridge.submit(steve_seat, controls.token(bridge, steve_seat, "发动")),
+		"UB-Q74 Steve can activate borrowed Kneel through his owner-only command")
+	check(steve.is_kneeling() and steve.kneel_used and steve.hand_limit() == 5 and bridge.input_owner() == sally.seat_index,
+		"UB-Q74 borrowed Kneel applies the hand limit and restores the turn's input owner")
+	var stale_release: String = bridge.snapshot(steve_seat).kneel
+	await game._learn_steve_skill(sally, "女人")
+	check(steve.is_kneeling() and steve.kneel_used and steve.hand_limit() == 5
+		and not game.get_trick_targets(sally, CardData.CardSubType.DUEL).has(steve)
+		and bridge.snapshot(steve_seat).kneel.is_empty() and not bridge.submit(steve_seat, stale_release),
+		"UB-Q74 changing skills preserves protection and expires the release command")
+	await game._learn_steve_skill(bruce, "下跪")
+	check(bridge.submit(steve_seat, bridge.snapshot(steve_seat).kneel)
+		and bridge.submit(steve_seat, controls.token(bridge, steve_seat, "解除")),
+		"UB-Q74 learning the skill again makes release available")
+	check(not steve.is_kneeling() and steve.kneel_used and steve.hand_limit() == 3
+		and bridge.snapshot(steve_seat).kneel.is_empty(),
+		"UB-Q74 releasing borrowed Kneel does not refresh its limited use")
+	bridge.queue_free()
 	await dispose_game(game)
 
 func check_steve_learned_awakening():

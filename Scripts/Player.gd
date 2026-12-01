@@ -457,6 +457,12 @@ var soul_blade_track_count: int = 0
 var kneeling: bool = false
 var kneel_used: bool = false
 
+func has_kneel_skill() -> bool:
+	return has_general_skill("布鲁斯·萨维奇") or has_steve_borrowed_skill("下跪")
+
+func is_kneeling() -> bool:
+	return kneeling and (general_name == "史蒂夫·UB" or has_general_skill("布鲁斯·萨维奇"))
+
 # 【贤者的加护】：贤者标记计数（3 个标记激活装备）；sage_activated = 激活后的保命能力
 var sage_tokens: int = 0
 var sage_activated: bool = false
@@ -620,7 +626,7 @@ func hand_limit() -> int:
 	if effective_armor() == CardData.CardSubType.SHENGGUANG_BAIYI:
 		bonus += 2
 	# 【下跪】状态（布鲁斯·萨维奇）：固定手牌上限 5（【无谋】失效）
-	if has_general_skill("布鲁斯·萨维奇") and kneeling:
+	if is_kneeling():
 		return 5
 	# 【无谋】锁定技（布鲁斯·萨维奇）：体力值小于体力上限时，手牌上限为 0
 	if has_general_skill("布鲁斯·萨维奇") and hp < max_hp:

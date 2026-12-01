@@ -130,7 +130,7 @@ func _refresh_commands() -> void:
 	shape.append(labels)
 	shape.append(UnitObservation.capture(game.unit_registry, game.players[input_owner()] if input_owner() >= 0 else null))
 	for p in game.players:
-		shape.append([p.hp, p.hand_size(), p.kneeling, p.kneel_used, p.is_dead(), p.farm_empty_fields, p.farm_good_fields, p.wrestle_round, p.spy_used, p.identity, p.identity_revealed, p.good_deed_marks, p.tuanfei_extra_draws])
+		shape.append([p.hp, p.hand_size(), p.kneeling, p.kneel_used, p.is_dead(), p.farm_empty_fields, p.farm_good_fields, p.wrestle_round, p.spy_used, p.identity, p.identity_revealed, p.good_deed_marks, p.tuanfei_extra_draws, game._can_release_kneel(p), game._kneel_conditions_met(p)])
 		shape.append([p.gender, PlayerObservation.sally_status(p), p.philipp_han_marks, p.philipp_han_pending_marks, p.philipp_sealed, p.basketball_marks, p.steve_basketball_marks, p.has_playing_basketball_status(), p.tony_match_round])
 		shape.append([p.max_hp, PlayerObservation.nathaniel_status(p), p.wine_attack_bonus(), p.christine_yourong_turn, p.christine_ei_used_turn, p.active_ei_disabled_skills(), p.sunny_time_phase_dive_mode, p.sunny_time_phase_dive_turn, p.tim_equip_nullified, p.tim_borrowed_yourong_turn])
 	var owner = input_owner()
@@ -204,7 +204,7 @@ func _refresh_commands() -> void:
 			if _declaration_target_allowed(unit): _add_command(owner, "target", game.unit_registry.id_for(unit))
 	# Out-of-turn 下跪 is not an AI decision. It gets a separate, owner-only input.
 	for p in game.players:
-		if p.general_name == "布鲁斯·萨维奇" and p.is_alive() and (p.kneeling or game._kneel_conditions_met(p)):
+		if p.is_alive() and (game._can_release_kneel(p) or game._kneel_conditions_met(p)):
 			_add_command(p.seat_index, "kneel", p.seat_index)
 	for seat in gang_seats:
 		_add_command(seat, "jack_gang", seat)

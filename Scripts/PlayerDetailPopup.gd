@@ -121,6 +121,11 @@ func _populate():
 			if skill.begins_with("【没用】"):
 				skills.append(skill)
 				break
+	if _viewer == _player and _player.has_steve_borrowed_skill("下跪"):
+		for skill in GeneralData.get_skills("布鲁斯·萨维奇"):
+			if skill.begins_with("【下跪】"):
+				skills.append(skill)
+				break
 	if skills.is_empty():
 		var skill_label = Label.new()
 		var status = GeneralData.get_implementation_status(_player.general_name)
@@ -286,6 +291,8 @@ func _populate():
 	if _player.kneeling:
 		var kneel_status = Label.new()
 		kneel_status.text = "🙇 下跪状态（不会成为任何效果的目标，无法使用或打出任何牌，手牌上限固定为 5）"
+		if _viewer == _player and _player.general_name == "史蒂夫·UB" and not _player.has_kneel_skill():
+			kneel_status.text += "\n重新学到【下跪】后可解除。"
 		kneel_status.add_theme_color_override("font_color", Color(0.75, 0.85, 1.0))
 		kneel_status.add_theme_font_size_override("font_size", 14)
 		_status_container.add_child(kneel_status)
@@ -450,10 +457,10 @@ func _add_skill_btn(skill_key: String, sk: String):
 	btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	btn.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	btn.add_theme_font_size_override("font_size", 14)
-	if _player.general_name == "布鲁斯·萨维奇" and _player.kneel_used and not _player.kneeling:
+	if skill_key == "下跪" and _player.kneel_used and not _player.kneeling:
 		# 限定技已使用 → 灰色
 		btn.add_theme_color_override("font_color", Color(0.55, 0.55, 0.6))
-	elif _player.general_name == "布鲁斯·萨维奇" and _player.kneeling:
+	elif skill_key == "下跪" and _player.kneeling:
 		# 下跪状态中 → 高亮（点击可解除）
 		btn.add_theme_color_override("font_color", Color(0.75, 0.85, 1.0))
 	elif _player.general_name == "安普提·斯丢皮得" and _player.has_hidden_equip():

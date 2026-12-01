@@ -3063,7 +3063,7 @@ func _is_bare_running(p: Player) -> bool:
 
 # 【下跪】状态判定（布鲁斯·萨维奇限定技）
 func _is_kneeling(p: Player) -> bool:
-	return p.has_general_skill("布鲁斯·萨维奇") and p.kneeling
+	return p.is_kneeling()
 
 # 【暴怒】锁定技（布鲁斯·萨维奇）：已损失体力值 = 体力上限 - 当前体力
 func _rage_bonus(p: Player) -> int:
@@ -3073,7 +3073,7 @@ func _rage_bonus(p: Player) -> int:
 
 # 【下跪】发动条件：回合外 + 没有手牌 + 已经受伤（且未下跪、限定技未使用）
 func _kneel_conditions_met(p: Player) -> bool:
-	if not p.has_general_skill("布鲁斯·萨维奇") or _benny_has_skill_loss(p, "下跪"):
+	if not p.has_kneel_skill() or not _skill_active_for_turn(p, "下跪"):
 		return false
 	if p.kneeling or p.kneel_used:
 		return false
@@ -3084,6 +3084,9 @@ func _kneel_conditions_met(p: Player) -> bool:
 	if p.hp >= p.max_hp:
 		return false
 	return true
+
+func _can_release_kneel(p: Player) -> bool:
+	return p.is_kneeling() and p.has_kneel_skill() and _skill_active_for_turn(p, "下跪")
 
 # 固定座号的存活圆桌；濒死待救者仍占座位。
 func _mountain_live_seats() -> Array[int]:
@@ -19693,16 +19696,19 @@ func _on_kneel_skill_clicked(owner_player: Player) -> void:
 	if owner_player != p or not _is_human(p):
 		_update_debug("只能对自己使用【下跪】")
 		return
-	if p.general_name != "布鲁斯·萨维奇":
+	if not p.has_kneel_skill():
 		return
 	if _game_over or p.is_dead() or _kneel_execution_owner != -1:
 		return
 	_kneel_execution_generation += 1
 	var owner = _kneel_execution_generation
 	_kneel_execution_owner = owner
+	var revision = turn_manager.get_context_revision()
 	await _execute_kneel_pending(p, owner)
 	if _kneel_execution_owner == owner:
 		_kneel_execution_owner = -1
+		if not _game_over and turn_manager.same_effect_context(revision):
+			_restore_input_owner()
 
 func _execute_kneel_pending(p: Player, owner: int) -> void:
 	var revision = turn_manager.get_context_revision()
@@ -19711,9 +19717,9 @@ func _execute_kneel_pending(p: Player, owner: int) -> void:
 	var valid = func():
 		return _kneel_execution_owner == owner and _kneel_execution_generation == owner \
 			and not _game_over and _has_character_body(p) and players[p.seat_index] == p and not p.is_dead() \
-			and p.has_general_skill("布鲁斯·萨维奇") and revision == turn_manager.get_context_revision() \
+			and revision == turn_manager.get_context_revision() \
 			and p.kneeling == original_kneeling and p.kneel_used == original_used \
-			and (original_kneeling or _kneel_conditions_met(p))
+			and (_can_release_kneel(p) if original_kneeling else _kneel_conditions_met(p))
 
 	# 限定技已使用（当前未下跪）→ 技能灰色，点击提示
 	if p.kneel_used and not p.kneeling:
@@ -19743,13 +19749,20 @@ func _execute_kneel_pending(p: Player, owner: int) -> void:
 	_set_input_player(p)
 	var ok = await _show_kneel_confirm("是否发动【下跪】？\n（下跪状态：不会成为任何效果的目标，无法使用或打出任何牌，手牌上限固定为 5）", "发动", "取消", valid)
 	if ok == 1 and valid.call():
-		p.kneel_used = true
-		await _check_tim_breath(p, "下跪", [])
-		if not _game_over and _has_character_body(p) and players[p.seat_index] == p and not p.is_dead() and not p.kneeling:
-			p.kneeling = true
-			_public_result("%s 发动【下跪】！进入下跪状态（不会成为任何效果的目标，无法使用或打出任何牌，手牌上限固定为 5）" % p.player_name)
-			_sync_all_ui()
-			_refresh_detail_popup()
+		await _run_steve_borrowed_effect(p, "下跪", _commit_kneel.bind(p, valid))
+
+func _commit_kneel(p: Player, valid: Callable) -> void:
+	if await _learn_steve_skill(p, "下跪") == CHOICE_INVALID or not valid.call(): return
+	var generation = _dying_lifecycle_generation
+	var reset = p.general_reset_revision
+	p.kneel_used = true
+	if await _check_tim_breath(p, "下跪", []) == CHOICE_INVALID: return
+	if _game_over or generation != _dying_lifecycle_generation or not _has_character_body(p) \
+			or p.is_dead() or p.general_reset_revision != reset or p.kneeling: return
+	p.kneeling = true
+	_public_result("%s 发动【下跪】！进入下跪状态（不会成为任何效果的目标，无法使用或打出任何牌，手牌上限固定为 5）" % p.player_name)
+	_sync_all_ui()
+	_refresh_detail_popup()
 
 # 【下跪】确认弹窗（发动 / 解除）：1=确认，0=主动拒绝，-2=技术失效。
 func _show_kneel_confirm(question: String, yes_text: String, no_text: String, allowed: Callable = Callable()) -> int:
