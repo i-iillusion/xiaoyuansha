@@ -126,6 +126,7 @@ func run():
 	await check_roar_after_breath_death()
 	await check_steve_borrowed_medicine()
 	await check_steve_borrowed_dragon_roar()
+	await check_steve_borrowed_campus()
 	await check_sao_hide_breath_replacement()
 	await check_sao_mount_after_breath()
 	await check_nathaniel_awakens_before_breath()
@@ -2929,6 +2930,52 @@ func check_steve_borrowed_dragon_roar():
 		and steve.fire_dragon_eggs == 0 and game.unit_registry.turn_units().is_empty()
 		and steve.has_steve_borrowed_skill("呼吸"),
 		"Borrowed Roar pays an egg and a dragon, resolves six fire damage and then changes to Breath")
+	await dispose_game(game)
+
+func check_steve_borrowed_campus():
+	var game: GameManager = tim_fixture(self)
+	var jackie: Player = game.players[0]
+	var tim: Player = game.players[1]
+	var first: Player = game.players[2]
+	var second: Player = game.players[3]
+	var steve: Player = game.players[4]
+	jackie.general_name = "杰基·斯特朗"
+	steve.general_name = "史蒂夫·UB"
+	steve.steve_learning_enabled = true
+	steve.steve_learned_skill = "èi"
+	for actor in [jackie, first, second, steve]:
+		actor.hand.append(null)
+	game._tim_breath_ask_override = func(responder, actor, skill, _valid):
+		return responder == tim and actor == steve and skill == "校园霸主"
+	game._rps_override = func(p):
+		if p == jackie or p == tim: return GameManager.RPS_ROCK
+		return GameManager.RPS_PAPER if p == second else GameManager.RPS_SCISSORS
+	await game._execute_campus_dominator(jackie, first)
+	check(steve.has_steve_borrowed_skill("校园霸主") and steve.hand_size() == 1
+		and jackie.hand_size() == 0 and first.hand_size() == 0 and first.hp == first.max_hp - 1,
+		"Study learns Campus Dominator before interception, then the original costs and contest resolve")
+	game.turn_manager.current_player_idx = steve.seat_index
+	game.turn_manager.play_actor_idx = steve.seat_index
+	game._set_input_player(steve)
+	var bridge = LanGameBridge.new()
+	root.add_child(bridge)
+	bridge.game = game
+	var movements = load("res://Test/i04_movement_cases.gd").new()
+	var seat = steve.seat_index
+	check(bridge.submit(seat, bridge.snapshot(seat).targets.get(str(seat), "")), "Steve opens his detail on the host")
+	await process_frame
+	var token = movements.find(bridge.snapshot(seat), "【校园霸主】")
+	check(not token.is_empty() and not bridge.submit(first.seat_index, token) and bridge.submit(seat, token),
+		"The borrowed Campus Dominator is available only to the acting seat")
+	await process_frame
+	check(bridge.submit(seat, bridge.snapshot(seat).targets.get(str(second.seat_index), "")),
+		"The original target selection authorizes the borrowed skill")
+	check(steve.hand_size() == 0 and second.hand_size() == 0
+		and steve.hp == steve.max_hp - 1 and second.hp == second.max_hp - 1
+		and steve.has_steve_borrowed_skill("呼吸"),
+		"Borrowed Campus Dominator pays, finishes the original contest, then learns Breath")
+	bridge.game = null
+	bridge.queue_free()
 	await dispose_game(game)
 
 func check_sao_hide_breath_replacement():

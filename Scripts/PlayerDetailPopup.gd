@@ -198,6 +198,8 @@ func _populate():
 		_add_skill_btn("惩罚游戏", "【惩罚游戏】出牌阶段限一次，选择含你在内的同区角色猜拳，唯一输家的装备效果暂停一轮")
 	if _viewer == _player and _player.has_steve_borrowed_skill("科学演讲"):
 		_add_skill_btn("科学演讲", "【科学演讲】出牌阶段限一次，只统计、选择和清除自己施加的信徒")
+	if _viewer == _player and _player.has_steve_borrowed_skill("校园霸主"):
+		_add_skill_btn("校园霸主", "【校园霸主】双方各弃一张手牌并拼点，赢家对输家造成1点伤害")
 	if _viewer == _player and _player.has_steve_borrowed_skill("信徒"):
 		_add_skill_btn("信徒", "【信徒】出牌阶段弃置1张手牌，使另一名合法角色成为你的信徒")
 	if _viewer == _player and _player.has_steve_borrowed_skill("苕"):

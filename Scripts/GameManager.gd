@@ -14966,6 +14966,9 @@ func _show_zhuangbi_again_prompt(allowed: Callable = Callable()) -> int:
 #  【校园霸主】杰基·斯特朗：出牌阶段选一名有手牌的角色，各弃一张手牌后拼点，赢者对输者造成 1 点伤害
 # ============================
 
+func _has_campus_dominator(p: Player) -> bool:
+	return p.has_general_skill("杰基·斯特朗") or p.has_steve_borrowed_skill("校园霸主")
+
 # 详情弹窗技能点击：进入目标选择模式（与【装逼】等主动技能一致）
 func _on_campus_skill_clicked(p: Player) -> void:
 	if not _can_use_play_skill(p):
@@ -14973,7 +14976,7 @@ func _on_campus_skill_clicked(p: Player) -> void:
 	if p != _local_player() or not _is_human(p):
 		_update_debug("只能对自己使用【校园霸主】")
 		return
-	if p.general_name != "杰基·斯特朗" or _benny_has_skill_loss(p, "校园霸主"):
+	if not _has_campus_dominator(p) or _benny_has_skill_loss(p, "校园霸主"):
 		return
 	if turn_manager.current_phase != TurnManager.Phase.PLAY:
 		_show_toast("【校园霸主】只能在你的出牌阶段发动")
@@ -15041,14 +15044,14 @@ func _execute_campus_dominator(p: Player, target: Player) -> void:
 	_campus_execution_generation += 1
 	var owner = _campus_execution_generation
 	_campus_execution_owner = owner
-	await _execute_campus_pending(p, target, owner)
+	await _run_steve_borrowed_effect(p, "校园霸主", _execute_campus_pending.bind(p, target, owner))
 	if _campus_execution_owner == owner:
 		_campus_execution_owner = -1
 
 func _execute_campus_pending(p: Player, target: Player, owner: int) -> void:
 	if not _can_use_play_skill(p):
 		return
-	if not p.has_general_skill("杰基·斯特朗") or not p.is_alive() or _benny_has_skill_loss(p, "校园霸主"):
+	if not _has_campus_dominator(p) or not p.is_alive() or _benny_has_skill_loss(p, "校园霸主"):
 		return
 	var revision = turn_manager.get_context_revision()
 	var selection = _play_skill_selection_generation
@@ -15056,7 +15059,7 @@ func _execute_campus_pending(p: Player, target: Player, owner: int) -> void:
 		return _campus_execution_owner == owner and _campus_execution_generation == owner \
 			and selection == _play_skill_selection_generation \
 			and _has_character_body(p) and _has_character_body(target) and target != p \
-			and p.has_general_skill("杰基·斯特朗") and not _benny_has_skill_loss(p, "校园霸主") \
+			and _has_campus_dominator(p) and not _benny_has_skill_loss(p, "校园霸主") \
 			and _paid_skill_rps_valid(p, target, revision)
 	if not valid.call():
 		return
@@ -15066,11 +15069,10 @@ func _execute_campus_pending(p: Player, target: Player, owner: int) -> void:
 	if p.hand_size() <= 0:
 		_update_debug("你没有手牌，【校园霸主】未发动")
 		return
-	var ei_camp = await _check_christine_ei(p, "校园霸主")
-	if ei_camp != 0 or not valid.call():
-		return
 	# 指定目标并确认发动后，双方都必须支付；只能选择牌，不能拒绝。
-	if not await _select_hand_discard(p, 1, true, valid):
+	var before_payment = func() -> bool:
+		return await _check_confirmed_skill_ei(p, "校园霸主", valid) == 0
+	if await _select_hand_discard_result(p, 1, true, valid, null, "campus", STEP_SECONDS, before_payment) != HandDiscardOutcome.PAID:
 		return
 	if not valid.call():
 		return
