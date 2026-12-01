@@ -96,6 +96,7 @@ func run():
 	await check_steve_review_breath_rewards()
 	await check_steve_review_dismantled_mount()
 	await check_steve_review_granted_play()
+	await check_steve_reviews_discarded_mount_after_equipping()
 	await check_steve_review_granted_target_retained()
 	await check_steve_review_attack_aoe()
 	await check_steve_review_rescue_peach()
@@ -1603,6 +1604,47 @@ func check_steve_review_granted_play():
 		run_play.call_deferred()
 		check(await game._maybe_meiyong(donor) == 1 and game.turn_manager.current_phase == TurnManager.Phase.START,
 			"UB-Q5 real Max-granted PLAY resumes the donor's normal START")
+		await dispose_game(game)
+
+func check_steve_reviews_discarded_mount_after_equipping():
+	for accept in [false, true]:
+		var game: GameManager = tim_fixture(self)
+		var donor: Player = game.players[0]
+		var steve: Player = game.players[1]
+		donor.general_name = "麦克斯·欧尼斯特"
+		steve.general_name = "史蒂夫·UB"
+		steve.steve_learning_enabled = true
+		steve.tim_breath_enabled = false
+		game.turn_manager.current_phase = TurnManager.Phase.START
+		game._meiyong_override = func(): return true
+		game._meiyong_option_override = func(): return 2
+		game._meiyong_target_override = func(): return steve
+		for slot in Player.MOUNT_SLOTS:
+			steve.equip_card_to_slot(slot, CardBase.create(CardData.CardSubType.MOUNT_MINUS))
+		var old_mount = steve.get_equipment_card("mount_1")
+		var other_mount = steve.get_equipment_card("mount_2")
+		var new_mount = CardBase.create(CardData.CardSubType.MOUNT_PLUS)
+		var actions: Array[CardActionEvent] = []
+		game.card_action_completed.connect(func(event: CardActionEvent):
+			if event.actor_body == steve: actions.append(event))
+		game._mount_replace_override = func(): return "mount_1" if actions.is_empty() else "mount_2"
+		game._steve_review_override = func(p, card, valid):
+			check(p == steve and card == old_mount and valid.call() and actions.size() == 1
+				and steve.get_equipment_card("mount_1") == new_mount,
+				"UB-Q69 the original mount stays equipped and Review sees the discarded old mount")
+			return 0 if accept else -1
+		var run_play = func():
+			steve.determined_cards.append(new_mount)
+			await game.play_card(new_mount.sub_type)
+			check(actions.size() == (2 if accept else 1)
+				and steve.get_equipment_card("mount_1") == new_mount
+				and steve.get_equipment_card("mount_2") == (old_mount if accept else other_mount)
+				and steve.steve_review_round == (game.turn_manager.rounds.round_id if accept else -1)
+				and game.deck.discard_top() == (other_mount if accept else old_mount),
+				"UB-Q69 Review equips the exact old card or preserves the round allowance when passed")
+			game.end_play_phase()
+		run_play.call_deferred()
+		check(await game._maybe_meiyong(donor) == 1, "UB-Q69 the original gifted stage resumes its donor")
 		await dispose_game(game)
 
 func check_steve_review_granted_target_retained():

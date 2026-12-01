@@ -4336,8 +4336,7 @@ func _steve_review_targets(p: Player, sub: CardData.CardSubType) -> Array[Player
 		return _get_strike_targets(p) if turn_manager.can_play_strike(p.strike_limit()) else []
 	return []
 
-# UB-Q5: a granted stage has a legal play actor, while its full turn still
-# belongs to the giver. The original paid Strike is an eligible discard.
+# UB-Q5/Q69: a gifted stage allows legal plays from the current discard top.
 func _maybe_steve_review_targeted_play(p: Player, prior: CardActionEvent) -> void:
 	var ledger = turn_manager.rounds
 	if _steve_review_in_progress or ledger == null or ledger.round_id <= 0 or not prior.settlement_completed:
@@ -4346,7 +4345,8 @@ func _maybe_steve_review_targeted_play(p: Player, prior: CardActionEvent) -> voi
 	var revision = turn_manager.get_context_revision()
 	var generation = _dying_lifecycle_generation
 	var reset = p.general_reset_revision
-	var card = prior.card
+	var card = deck.discard_top()
+	if card == null: return
 	var current = func():
 		return not _game_over and generation == _dying_lifecycle_generation \
 			and revision == turn_manager.get_context_revision() and ledger == turn_manager.rounds \
@@ -4357,6 +4357,9 @@ func _maybe_steve_review_targeted_play(p: Player, prior: CardActionEvent) -> voi
 	var valid = func():
 		return available.call() and deck.discard_top() == card
 	if not valid.call(): return
+	if card.sub_type in [CardData.CardSubType.MOUNT_PLUS, CardData.CardSubType.MOUNT_MINUS]:
+		await _offer_steve_review_mount(p, card, round_id, valid)
+		return
 	var candidates = _steve_review_targets(p, card.sub_type)
 	if candidates.is_empty(): return
 	var previous_input = _input_seat
@@ -4374,6 +4377,52 @@ func _maybe_steve_review_targeted_play(p: Player, prior: CardActionEvent) -> voi
 	if not _steve_review_targets(p, card.sub_type).has(target): return
 	await _run_confirmed_steve_review(_resolve_steve_play_review.bind(
 		p, target, card, round_id, revision, generation, current, available, valid))
+
+func _offer_steve_review_mount(p: Player, card: CardBase, round_id: int, valid: Callable) -> void:
+	if not _is_human(p) and not _steve_review_override.is_valid(): return
+	var input = _input_seat
+	var generation = _dying_lifecycle_generation
+	_set_input_player(p)
+	var idx = await _steve_review_override.call(p, card, valid) if _steve_review_override.is_valid() \
+		else await _show_choice_popup("【复习】是否装备弃牌堆顶的【%s】？" % card.card_name, ["复习并装备"], valid)
+	if idx == 0 and valid.call():
+		await _run_confirmed_steve_review(_resolve_steve_review_mount.bind(p, card, round_id, valid))
+	if not _game_over and generation == _dying_lifecycle_generation:
+		_input_seat = input
+
+func _resolve_steve_review_mount(p: Player, card: CardBase, round_id: int, valid: Callable) -> void:
+	var slot = p.get_free_mount_slot()
+	var occupied = {}
+	if slot.is_empty():
+		for key in p.get_mount_slots():
+			occupied[key] = [p.equipment[key], p.get_equipment_card(key)]
+		slot = await _show_mount_replace_picker(p, valid)
+		if not occupied.has(slot): return
+	var slot_valid = func(): return valid.call() and [p.equipment.get(slot, -1), p.get_equipment_card(slot)] \
+		== occupied.get(slot, [-1, null])
+	if not slot_valid.call(): return
+	if await _check_christine_ei(p, "复习") != 0 or not slot_valid.call(): return
+	if await _check_tim_breath(p, "复习") == CHOICE_INVALID or not slot_valid.call(): return
+	if deck.take_discard_top(card) == null: return
+	p.steve_review_round = round_id
+	_history_event("skill", "%s 发动【复习】" % p.player_name, p)
+	var action = _record_card_action(p, card, CardActionEvent.Kind.USE, false, false, [p])
+	var revision = turn_manager.get_context_revision()
+	var generation = _dying_lifecycle_generation
+	if await _before_heinrich_card_effect(action, card.sub_type) == CHOICE_INVALID \
+			or revision != turn_manager.get_context_revision() or generation != _dying_lifecycle_generation \
+			or not _can_use_play_skill(p) or [p.equipment.get(slot, -1), p.get_equipment_card(slot)] != occupied.get(slot, [-1, null]):
+		deck.discard(card)
+		_abandon_card_actions([action])
+		return
+	if occupied.has(slot):
+		var replaced = p.replace_mount_card_result(slot, card)
+		if replaced.success and replaced.replaced_card != null: deck.discard(replaced.replaced_card)
+		elif not replaced.success: deck.discard(card)
+	elif not p.equip_card_to_slot(slot, card):
+		deck.discard(card)
+	_complete_card_actions([action])
+	_sync_all_ui()
 
 func _resolve_steve_play_review(p: Player, target: Player, card: CardBase, round_id: int,
 		revision: int, generation: int, current: Callable, available: Callable, valid: Callable) -> void:
@@ -5198,6 +5247,7 @@ func play_card(sub: CardData.CardSubType):
 				])
 				_sync_all_ui()
 				_reset_play_countdown_if_p0()
+				if p.has_steve_learning(): await _maybe_steve_review_targeted_play(p, action)
 				return
 
 			# 槽满：选择顶掉任意一匹
@@ -5272,6 +5322,7 @@ func play_card(sub: CardData.CardSubType):
 			])
 			_sync_all_ui()
 			_reset_play_countdown_if_p0()
+			if p.has_steve_learning(): await _maybe_steve_review_targeted_play(p, action)
 
 		_:
 			_update_debug("%s 使用了【%s】（效果待实现）" % [p.player_name, CardData.get_type_name(sub)])
