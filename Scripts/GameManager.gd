@@ -11186,8 +11186,12 @@ func _show_awaken_pick(allowed: Callable = Callable()) -> int:
 # 失去来源但目标仍有效时伤害继续；动作过期与主动不弃必须分别处理。
 enum PaixiongOutcome { NOT_USED, PAID, PREVENTED, INVALIDATED }
 
+func _has_paixiong_skill(p: Player) -> bool:
+	return (p.has_general_skill("史蒂芬·彼特先斯") or p.has_steve_borrowed_skill("拍胸脯")) \
+		and _skill_active_for_turn(p, "拍胸脯")
+
 func _try_paixiong_block(victim: Player, source: Player) -> PaixiongOutcome:
-	if not victim.has_general_skill("史蒂芬·彼特先斯") or not victim.is_alive() or _benny_has_skill_loss(victim, "拍胸脯"):
+	if not victim.is_alive() or not _has_paixiong_skill(victim):
 		return PaixiongOutcome.NOT_USED
 	if source == null:
 		# 无伤害来源（闪电/火烧连营）：没有来源可弃牌 → 不能发动
@@ -11198,8 +11202,7 @@ func _try_paixiong_block(victim: Player, source: Player) -> PaixiongOutcome:
 	var action_revision = turn_manager.get_context_revision()
 	var valid = func():
 		return not _game_over and turn_manager.same_effect_context(action_revision) \
-			and _has_character_body(victim) and victim.is_alive() and victim.has_general_skill("史蒂芬·彼特先斯") \
-			and not _benny_has_skill_loss(victim, "拍胸脯") \
+			and _has_character_body(victim) and victim.is_alive() and _has_paixiong_skill(victim) \
 			and _has_character_body(source) and source.is_alive()
 	var use = 0
 	if _paixiong_override.is_valid():
@@ -11218,7 +11221,11 @@ func _try_paixiong_block(victim: Player, source: Player) -> PaixiongOutcome:
 		return PaixiongOutcome.INVALIDATED
 	if use == 0:
 		return PaixiongOutcome.NOT_USED
-	var ei_px = await _check_christine_ei(victim, "拍胸脯")
+	return await _run_steve_borrowed_effect(victim, "拍胸脯",
+		_resolve_paixiong_block.bind(victim, source, valid, action_revision))
+
+func _resolve_paixiong_block(victim: Player, source: Player, valid: Callable, action_revision: int) -> PaixiongOutcome:
+	var ei_px = await _check_confirmed_skill_ei(victim, "拍胸脯", valid)
 	if ei_px == CHOICE_INVALID:
 		return PaixiongOutcome.INVALIDATED
 	if ei_px == 1:

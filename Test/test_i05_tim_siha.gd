@@ -93,6 +93,7 @@ func run():
 	await check_steve_borrowed_kneel()
 	await check_steve_borrowed_kaiwen_ping()
 	await check_steve_borrowed_bruce_passives()
+	await check_steve_borrowed_paixiong()
 	await check_steve_learned_awakening()
 	await check_steve_dual_overlord_duel()
 	await check_steve_suspended_overlord()
@@ -1503,6 +1504,33 @@ func check_steve_borrowed_bruce_passives():
 		"UB-Q76 ordinary excess is discarded first and actual extra discard teaches Wumou")
 	await game._replace_steve_learned_skill(steve, "预习")
 	check(steve.hand_limit() == 4, "UB-Q76 changing skills restores Steve's ordinary hand limit")
+	await dispose_game(game)
+
+func check_steve_borrowed_paixiong():
+	var game: GameManager = tim_fixture(self)
+	var native: Player = game.players[3]
+	var steve: Player = game.players[2]
+	var source: Player = game.players[0]
+	native.general_name = "史蒂芬·彼特先斯"
+	native.hand.append(null)
+	steve.general_name = "史蒂夫·UB"
+	steve.steve_learning_enabled = true
+	game._tim_breath_ask_override = func(_tim, _actor, _skill, _valid): return false
+	game._paixiong_override = func(): return true
+	await game._deal_damage(source, native, 1, PHYSICAL)
+	check(native.hp == 5 and steve.has_steve_borrowed_skill("拍胸脯"),
+		"UB a confirmed native Chest Pat teaches Steve and protects against an empty-handed source")
+	source.hand.assign([null, null])
+	await game._deal_damage(source, steve, 3, PHYSICAL)
+	check(steve.hp == 2 and source.hand_size() == 1,
+		"UB paying one card allows all three damage through borrowed Chest Pat")
+	game._hand_discard_override = func(_snapshot, _count, _mandatory): return []
+	await game._deal_damage(source, steve, 3, PHYSICAL)
+	check(steve.hp == 2 and source.hand_size() == 1,
+		"UB declining the payment prevents the entire damage without moving the remaining card")
+	await game._replace_steve_learned_skill(steve, "无谋")
+	await game._deal_damage(source, steve, 1, PHYSICAL)
+	check(steve.hp == 1 and source.hand_size() == 1, "UB a different borrowed skill cannot offer Chest Pat")
 	await dispose_game(game)
 
 func check_steve_learned_awakening():
