@@ -91,6 +91,7 @@ func run():
 	await check_empty_hand_yes_ah_play()
 	await check_steve_borrowed_zhuangsha()
 	await check_steve_borrowed_kneel()
+	await check_steve_borrowed_kaiwen_ping()
 	await check_steve_learned_awakening()
 	await check_steve_dual_overlord_duel()
 	await check_steve_suspended_overlord()
@@ -1422,6 +1423,36 @@ func check_steve_borrowed_kneel():
 		and bridge.snapshot(steve_seat).kneel.is_empty(),
 		"UB-Q74 releasing borrowed Kneel does not refresh its limited use")
 	bridge.queue_free()
+	await dispose_game(game)
+
+func check_steve_borrowed_kaiwen_ping():
+	var game: GameManager = tim_fixture(self)
+	var native: Player = game.players[2]
+	var steve: Player = game.players[3]
+	var target: Player = game.players[4]
+	native.general_name = "凯文·罗本"
+	steve.general_name = "史蒂夫·UB"
+	steve.steve_learning_enabled = true
+	steve.steve_learned_skill = "女人"
+	game._kaiwen_override = func(): return false
+	game._tim_breath_ask_override = func(_tim, _actor, _skill, _valid): return false
+	await game._deal_damage(target, native, 1, PHYSICAL)
+	check(steve.has_steve_borrowed_skill("女人"), "UB a declined Kevin prompt does not change Study")
+	game._kaiwen_override = func(): return true
+	var prompts: Array[Player] = []
+	game._rps_override = func(p):
+		prompts.append(p)
+		return GameManager.RPS_ROCK
+	await game._deal_damage(target, native, 1, PHYSICAL)
+	check(steve.has_steve_borrowed_skill("你个壊货") and prompts == [native, target] and native.hand_size() == 0,
+		"UB a confirmed native Kevin reaction teaches Steve, and a tie has no reward or replay")
+	prompts.clear()
+	game._rps_override = func(p):
+		prompts.append(p)
+		return GameManager.RPS_SCISSORS if p == target and prompts.size() == 4 else GameManager.RPS_ROCK
+	await game._deal_damage(steve, target, 2, PHYSICAL)
+	check(target.hp == 3 and prompts == [steve, target, steve, target] and steve.hand_size() == 2,
+		"UB Steve uses borrowed Kevin on each actual damage point and draws only for the win")
 	await dispose_game(game)
 
 func check_steve_learned_awakening():

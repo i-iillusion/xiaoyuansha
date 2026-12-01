@@ -9283,6 +9283,10 @@ func _try_kaiwen_deal(source: Player, victim: Player, amount: int) -> int:
 
 # 核心：可选发动（玩家0弹窗 / AI 默认发动），按伤害点数逐点触发，赢摸两张
 # is_receive = true 表示凯文是受伤方（victim），false 表示凯文是伤害来源（source）
+func _has_kaiwen_ping_skill(p: Player) -> bool:
+	return (p.has_general_skill("凯文·罗本") or p.has_steve_borrowed_skill("你个壊货")) \
+		and _skill_active_for_turn(p, "你个壊货")
+
 func _try_kaiwen_ping(victim: Player, source: Player, amount: int, is_receive: bool) -> int:
 	var kaiwen: Player = victim if is_receive else source
 	var opponent: Player = source if is_receive else victim
@@ -9290,20 +9294,20 @@ func _try_kaiwen_ping(victim: Player, source: Player, amount: int, is_receive: b
 		return 0
 	if _is_mountain_body(kaiwen) or _is_mountain_body(opponent):
 		return 0 # I04-Q14: not eligible, not an invalidated paid action.
-	if not kaiwen.has_general_skill("凯文·罗本") or _benny_has_skill_loss(kaiwen, "你个壊货"):
+	if not _has_kaiwen_ping_skill(kaiwen):
 		return 0
 	if not kaiwen.is_alive() or not opponent.is_alive():
 		return 0
 	var generation = _dying_lifecycle_generation
 	var revision = turn_manager.get_context_revision()
-	var valid = func():
+	var context_valid = func():
 		return not _game_over and generation == _dying_lifecycle_generation and turn_manager.same_effect_context(revision) \
 			and players.has(kaiwen) and _has_character_body(opponent) \
-			and kaiwen.is_alive() and opponent.is_alive() and kaiwen.has_general_skill("凯文·罗本") \
-			and not _benny_has_skill_loss(kaiwen, "你个壊货")
+			and kaiwen.is_alive() and opponent.is_alive()
+	var valid = func(): return context_valid.call() and _has_kaiwen_ping_skill(kaiwen)
 	for i in amount:
-		if not valid.call():
-			return CHOICE_INVALID
+		if not context_valid.call(): return CHOICE_INVALID
+		if not _has_kaiwen_ping_skill(kaiwen): break
 		# 伤害效果先展示（日志 + 体力变化），稍作停顿再询问是否发动
 		if not _kaiwen_override.is_valid():
 			await get_tree().create_timer(0.8).timeout
@@ -9314,25 +9318,29 @@ func _try_kaiwen_ping(victim: Player, source: Player, amount: int, is_receive: b
 			return CHOICE_INVALID
 		if use == 0:
 			continue
-		# 拼点结果（出拳 + 胜负，按胜负着色）由 _do_ping_dian_once 输出，这里不再补日志覆盖它
-		# RPS-06：每点伤害只猜一次，平局结束本次机会，不重猜、不摸牌。
-		var lose_kw = func(t: Player) -> int:
-			if not _has_character_body(t) or not t.is_alive() or not _mountain_effect_reaches(_retained_effect_anchor(kaiwen), t): return 0
-			var kr = await _do_ping_dian_once(kaiwen, t, valid)
-			if kr == RPS_INVALID or not valid.call(): return CHOICE_INVALID
-			if kr == RPS_WIN:
-				var kb = _draw_blank_cards(kaiwen, 2)
-				if await _resolve_corruption_batch(kb) == CHOICE_INVALID: return CHOICE_INVALID
-			return 1
-		if await _check_tim_breath(kaiwen, "你个壊货", [opponent], lose_kw) == CHOICE_INVALID or not valid.call(): return CHOICE_INVALID
-		var r = await _do_ping_dian_once(kaiwen, opponent, valid)
-		if r == RPS_INVALID or not valid.call():
+		if await _run_steve_borrowed_effect(kaiwen, "你个壊货", _resolve_kaiwen_point.bind(kaiwen, opponent, valid)) == CHOICE_INVALID:
 			return CHOICE_INVALID
-		if r == RPS_WIN:
-			var batch = _draw_blank_cards(kaiwen, 2)
-			if await _resolve_corruption_batch(batch) == CHOICE_INVALID or not valid.call(): return CHOICE_INVALID
 	_sync_all_ui()
 	return 0
+
+func _resolve_kaiwen_point(kaiwen: Player, opponent: Player, valid: Callable) -> int:
+	var intercepted = await _check_confirmed_skill_ei(kaiwen, "你个壊货", valid)
+	if intercepted == CHOICE_INVALID or (intercepted == 0 and not valid.call()): return CHOICE_INVALID
+	if intercepted == 1: return 0
+	# RPS-06：每点伤害只猜一次，平局不重猜、不摸牌。
+	var contest = func(target: Player) -> int:
+		var result = await _do_ping_dian_once(kaiwen, target, valid)
+		if result == RPS_INVALID or not valid.call(): return CHOICE_INVALID
+		if result == RPS_WIN:
+			var batch = _draw_blank_cards(kaiwen, 2)
+			if await _resolve_corruption_batch(batch) == CHOICE_INVALID or not valid.call(): return CHOICE_INVALID
+		return 1
+	var lose_kw = func(target: Player) -> int:
+		if not _has_character_body(target) or not target.is_alive() or not _mountain_effect_reaches(_retained_effect_anchor(kaiwen), target): return 0
+		return await contest.call(target)
+	if await _check_tim_breath(kaiwen, "你个壊货", [opponent], lose_kw) == CHOICE_INVALID or not valid.call():
+		return CHOICE_INVALID
+	return await contest.call(opponent)
 
 # 询问是否发动【你个壊货】：玩家0弹窗，AI 默认发动（摸牌收益）
 func _ask_kaiwen(kaiwen: Player, opponent: Player, is_receive: bool, allowed: Callable = Callable()) -> int:
@@ -9343,10 +9351,6 @@ func _ask_kaiwen(kaiwen: Player, opponent: Player, is_receive: bool, allowed: Ca
 	if _is_human(kaiwen):
 		_set_input_player(kaiwen)
 		reply = await _show_kaiwen_prompt(opponent.player_name, is_receive, allowed)
-	if reply == 1:
-		var ei_kw = await _check_christine_ei(kaiwen, "你个壊货")
-		if ei_kw == CHOICE_INVALID: return CHOICE_INVALID
-		if ei_kw == 1: return 0
 	return reply
 
 func _show_kaiwen_prompt(opponent_name: String, is_receive: bool, allowed: Callable = Callable()) -> int:
