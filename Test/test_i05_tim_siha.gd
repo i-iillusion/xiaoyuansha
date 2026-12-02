@@ -97,6 +97,7 @@ func run():
 	await check_steve_cannot_learn_bare_running()
 	await check_steve_borrowed_gay()
 	await check_steve_borrowed_homophobia()
+	await check_steve_borrowed_meme()
 	await check_steve_learned_awakening()
 	await check_steve_dual_overlord_duel()
 	await check_steve_suspended_overlord()
@@ -1651,6 +1652,73 @@ func check_steve_borrowed_homophobia():
 	check(target.hp == 3, "UB both Strikes continue normally after Homophobia settles")
 	await game._replace_steve_learned_skill(steve, "预习")
 	check(game._gay_target_valid(bill, steve), "UB changing skills removes the borrowed targeting immunity")
+	bridge.queue_free()
+	await dispose_game(game)
+
+func check_steve_borrowed_meme():
+	var game: GameManager = tim_fixture(self)
+	var steve: Player = game.players[0]
+	var heinrich: Player = game.players[1]
+	steve.general_name = "史蒂夫·UB"
+	steve.steve_learning_enabled = true
+	heinrich.general_name = "海因里希·迷因"
+	heinrich.tim_breath_enabled = false
+	heinrich.heinrich_meme_enabled = true
+	heinrich.max_hp = 8
+	heinrich.hp = 8
+	steve.equip_card_to_slot("weapon", CardBase.create(CardData.CardSubType.ZHUGE_LIANNU))
+	for i in 3: heinrich.determined_cards.append(CardBase.create(CardData.CardSubType.DODGE))
+	game._dodge_override = func(): return true
+	game._aoe_override = func(): return true
+	for i in 2:
+		steve.hand.append(null)
+		await game.execute_card_on_target(heinrich, CardData.CardSubType.STRIKE)
+	check(heinrich.hp == 8 and heinrich.hand_size() == 1 and steve.heinrich_meme_counter.count(CardData.CardSubType.STRIKE) == 0,
+		"UB-Q78 two genuine Strikes before learning are never recorded for borrowed Meme")
+	var bridge = LanGameBridge.new()
+	root.add_child(bridge)
+	bridge.game = game
+	var controls = load("res://Test/i05_sally_jiegui_bridge_cases.gd").new()
+	var finished: Array = []
+	var volley = func():
+		await game.play_card(CardData.CardSubType.VOLLEY_OF_ARROWS)
+		finished.append(true)
+	steve.hand.append(null)
+	volley.call()
+	await process_frame
+	check(bridge.submit(heinrich.seat_index, controls.token(bridge, heinrich.seat_index, "发动玩烂梗")),
+		"UB-Q78 Heinrich activates through the host on the third Dodge this turn")
+	for i in 3: await process_frame
+	check(finished == [true] and heinrich.heinrich_meme_uses == 1 and steve.has_steve_borrowed_skill("玩烂梗"),
+		"UB-Q78 Steve learns from the actual confirmed native Meme reaction")
+
+	game._dodge_override = func(): return false
+	steve.hand.append(null)
+	await game.execute_card_on_target(heinrich, CardData.CardSubType.STRIKE)
+	check(steve.heinrich_meme_counter.count(CardData.CardSubType.STRIKE) == 1 and steve.heinrich_meme_uses == 0,
+		"UB-Q78 the third Strike of the turn is only the first after acquiring Meme")
+	game.turn_manager.use_card("aoe")
+	check(game._can_use_attack_aoe(steve), "UB borrowed Meme grants the existing extra AOE use")
+	await game._replace_steve_learned_skill(steve, "预习")
+	check(not game._can_use_attack_aoe(steve), "UB the extra AOE use is inactive after changing skills")
+	steve.hand.append(null)
+	await game.execute_card_on_target(heinrich, CardData.CardSubType.STRIKE)
+	await game._learn_steve_skill(heinrich, "玩烂梗")
+	check(steve.heinrich_meme_counter.count(CardData.CardSubType.STRIKE) == 1,
+		"UB learning back preserves prior eligible counts but ignores uses during inactivity")
+	steve.hand.append(null)
+	await game.execute_card_on_target(heinrich, CardData.CardSubType.FIRE_STRIKE)
+	var strike = load("res://Test/i05_heinrich_strike_cases.gd").new()
+	finished.clear()
+	steve.hand.append(null)
+	strike.attack(game, heinrich, finished)
+	await process_frame
+	check(bridge.submit(steve.seat_index, controls.token(bridge, steve.seat_index, "发动玩烂梗")),
+		"UB-Q78 the third eligible Strike has an owner-only Meme confirmation")
+	for i in 3: await process_frame
+	check(finished == [true] and steve.heinrich_meme_uses == 1
+		and steve.heinrich_meme_counter.count(CardData.CardSubType.STRIKE) == 3 and heinrich.hp == 3,
+		"UB borrowed Meme settles before the paid Strike and uses the original grouped Strike counter")
 	bridge.queue_free()
 	await dispose_game(game)
 

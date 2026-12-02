@@ -3980,6 +3980,8 @@ func _record_card_action(p: Player, card: CardBase, kind: CardActionEvent.Kind =
 			unit_targets.assign(declared_targets)
 		fire_dragon_state.record_use(event.actor_key, event.id, unit_targets)
 	_pending_card_actions[event.id] = {"event": event, "actor": p, "generation": _dying_lifecycle_generation}
+	if p.has_steve_borrowed_skill("玩烂梗") and _skill_active_for_turn(p, "玩烂梗"):
+		_pending_card_actions[event.id]["borrowed_meme_at_use"] = true
 	var name = "暗置" + card.hidden_category if card.sub_type == CardData.CardSubType.HIDDEN_EQUIPMENT else card.card_name
 	_history_event("response" if kind == CardActionEvent.Kind.RESPONSE else "use", "%s %s【%s】%s" % [p.player_name,
 		"打出" if kind == CardActionEvent.Kind.RESPONSE else "使用", name, "（虚拟）" if is_virtual else ""], p, [], {"action": event.id, "card": name, "virtual": is_virtual})
@@ -4064,6 +4066,8 @@ func _before_heinrich_card_effect(action: CardActionEvent, effective: CardData.C
 	var pending = _pending_card_actions.get(action.id, {})
 	if pending.is_empty() or pending.get("meme_counted", false):
 		return 0
+	if actor.has_steve_borrowed_skill("玩烂梗") and not pending.get("borrowed_meme_at_use", false):
+		return 0
 	var generation = _dying_lifecycle_generation
 	var revision = turn_manager.get_context_revision()
 	if pending.generation != generation or action.turn_id != turn_manager.turn_id:
@@ -4088,17 +4092,23 @@ func _before_heinrich_card_effect(action: CardActionEvent, effective: CardData.C
 	if answer != 0 or not offer_valid.call():
 		if context_valid.call(): _input_seat = previous_input
 		return 0 if context_valid.call() else CHOICE_INVALID
-	var ei_meme = await _check_christine_ei(actor, "玩烂梗")
+	return await _run_steve_borrowed_effect(actor, "玩烂梗",
+		_resolve_heinrich_meme.bind(actor, offer_valid, context_valid, human, previous_input))
+
+func _resolve_heinrich_meme(actor: Player, offer_valid: Callable, context_valid: Callable,
+		human: bool, previous_input: int) -> int:
+	var ei_meme = await _check_confirmed_skill_ei(actor, "玩烂梗", offer_valid)
 	if ei_meme == CHOICE_INVALID or not context_valid.call():
 		if context_valid.call(): _input_seat = previous_input
 		return CHOICE_INVALID
-	if ei_meme == 1:
+	if ei_meme == 1 or not offer_valid.call():
 		_input_seat = previous_input
 		return 0
 	actor.heinrich_meme_uses += 1
 	var rounds = 1
 	var level_uses = actor.heinrich_meme_uses
 	while level_uses % 3 == 0:
+		var answer := 0
 		if human:
 			answer = await _show_choice_popup("【玩烂梗】：是否追加第%d轮伤害？" % (rounds + 1), ["追加一轮"], offer_valid)
 		if answer == CHOICE_INVALID:

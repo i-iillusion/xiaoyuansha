@@ -229,7 +229,7 @@ var heinrich_meme_uses := 0
 var heinrich_meme_bonus_uses: Array[int] = []
 
 func has_heinrich_meme() -> bool:
-	return heinrich_meme_enabled and has_general_skill("海因里希·迷因")
+	return (heinrich_meme_enabled and has_general_skill("海因里希·迷因")) or has_steve_borrowed_skill("玩烂梗")
 
 func has_heinrich_homophobia() -> bool:
 	return (heinrich_homophobia_enabled and has_general_skill("海因里希·迷因")) or has_steve_borrowed_skill("恐同")
