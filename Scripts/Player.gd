@@ -232,7 +232,7 @@ func has_heinrich_meme() -> bool:
 	return heinrich_meme_enabled and has_general_skill("海因里希·迷因")
 
 func has_heinrich_homophobia() -> bool:
-	return heinrich_homophobia_enabled and has_general_skill("海因里希·迷因")
+	return (heinrich_homophobia_enabled and has_general_skill("海因里希·迷因")) or has_steve_borrowed_skill("恐同")
 
 # I05e-2a: private server capability, not a restored general-card field.
 # Public opening and the actual Jiegui action/trigger are later gates.

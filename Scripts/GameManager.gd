@@ -4684,12 +4684,14 @@ func _prepare_strike_target(p: Player, target: Player, ignore_restrictions: bool
 			invalid_out.append(true)
 			return false
 		if activate == 1:
+			var resolved: Variant
 			if homophobia:
-				if await _check_tim_breath(p, "恐同", [target]) == CHOICE_INVALID:
+				resolved = await _run_steve_borrowed_effect(p, "恐同", _resolve_homophobia.bind(p, target, choice_valid, invalid_out))
+				if resolved is int and resolved == CHOICE_INVALID:
 					invalid_out.append(true)
 					return false
-				if not hit_valid.call(): return false
-			var resolved = await _resolve_chixiong(p, target, choice_valid, invalid_out, homophobia)
+			else:
+				resolved = await _resolve_chixiong(p, target, choice_valid, invalid_out)
 			if not hit_valid.call():
 				return false
 			if p.is_dead():
@@ -4699,6 +4701,11 @@ func _prepare_strike_target(p: Player, target: Player, ignore_restrictions: bool
 				return false # Resolver owns pre-confirmation checks; committed reaction may remove the weapon.
 
 	return true
+
+func _resolve_homophobia(p: Player, target: Player, valid: Callable, invalid_out: Array) -> Variant:
+	if await _learn_steve_skill(p, "恐同") == CHOICE_INVALID or not valid.call(): return CHOICE_INVALID
+	if await _check_tim_breath(p, "恐同", [target]) == CHOICE_INVALID: return CHOICE_INVALID
+	return await _resolve_chixiong(p, target, valid, invalid_out, true)
 
 func _heinrich_strike_choice_available(source: Player, target: Player) -> bool:
 	# I05f-2-Q3: called after equipment clashes, including during revalidation.

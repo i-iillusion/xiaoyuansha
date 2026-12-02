@@ -96,6 +96,7 @@ func run():
 	await check_steve_borrowed_paixiong()
 	await check_steve_cannot_learn_bare_running()
 	await check_steve_borrowed_gay()
+	await check_steve_borrowed_homophobia()
 	await check_steve_learned_awakening()
 	await check_steve_dual_overlord_duel()
 	await check_steve_suspended_overlord()
@@ -1605,6 +1606,51 @@ func check_steve_borrowed_gay():
 	await game._execute_gay(steve, target)
 	check(steve.hand_size() == 1 and steve.hp == 4 and target.hp == 4,
 		"UB borrowing Gay still respects the once-per-play-phase quota")
+	bridge.queue_free()
+	await dispose_game(game)
+
+func check_steve_borrowed_homophobia():
+	var game: GameManager = tim_fixture(self)
+	var heinrich: Player = game.players[0]
+	var bill: Player = game.players[1]
+	var steve: Player = game.players[3]
+	var target: Player = game.players[4]
+	heinrich.general_name = "海因里希·迷因"
+	heinrich.heinrich_homophobia_enabled = true
+	bill.general_name = "比尔·盖伊"
+	bill.tim_breath_enabled = false
+	steve.general_name = "史蒂夫·UB"
+	steve.steve_learning_enabled = true
+	steve.steve_learned_skill = "预习"
+	heinrich.hp = 4
+	steve.hp = 4
+	check(not game._gay_target_valid(bill, heinrich) and game._gay_target_valid(bill, steve)
+		and steve.has_steve_borrowed_skill("预习"),
+		"UB the persistent Gay targeting immunity alone does not trigger Study")
+	var bridge = LanGameBridge.new()
+	root.add_child(bridge)
+	bridge.game = game
+	var controls = load("res://Test/i05_sally_jiegui_bridge_cases.gd").new()
+	var attack = load("res://Test/i05_heinrich_strike_cases.gd").new()
+	for actor in [heinrich, steve]:
+		var seat: int = actor.seat_index
+		game.turn_manager.current_player_idx = seat
+		game.turn_manager.play_actor_idx = seat
+		game._set_input_player(actor)
+		actor.hand.append(null)
+		var finished: Array = []
+		attack.attack(game, target, finished)
+		await process_frame
+		var token: String = controls.token(bridge, seat, "发动恐同")
+		check(not token.is_empty() and not bridge.submit(bill.seat_index, token) and bridge.submit(seat, token),
+			"UB native and borrowed Homophobia use the same actor-owned confirmation")
+		for i in 3: await process_frame
+		check(finished == [true] and actor.hand_size() == 1 and steve.has_steve_borrowed_skill("恐同")
+			and not game._gay_target_valid(bill, steve),
+			"UB accepting Homophobia draws one against an empty hand and Study gains the whole skill")
+	check(target.hp == 3, "UB both Strikes continue normally after Homophobia settles")
+	await game._replace_steve_learned_skill(steve, "预习")
+	check(game._gay_target_valid(bill, steve), "UB changing skills removes the borrowed targeting immunity")
 	bridge.queue_free()
 	await dispose_game(game)
 
