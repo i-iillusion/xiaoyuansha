@@ -94,6 +94,7 @@ func run():
 	await check_steve_borrowed_kaiwen_ping()
 	await check_steve_borrowed_bruce_passives()
 	await check_steve_borrowed_paixiong()
+	await check_steve_cannot_learn_bare_running()
 	await check_steve_learned_awakening()
 	await check_steve_dual_overlord_duel()
 	await check_steve_suspended_overlord()
@@ -1531,6 +1532,33 @@ func check_steve_borrowed_paixiong():
 	await game._replace_steve_learned_skill(steve, "无谋")
 	await game._deal_damage(source, steve, 1, PHYSICAL)
 	check(steve.hp == 1 and source.hand_size() == 1, "UB a different borrowed skill cannot offer Chest Pat")
+	await dispose_game(game)
+
+func check_steve_cannot_learn_bare_running():
+	var game: GameManager = tim_fixture(self)
+	var attacker: Player = game.players[0]
+	var kevin: Player = game.players[1]
+	var steve: Player = game.players[2]
+	var target: Player = game.players[4]
+	kevin.general_name = "凯文·罗本"
+	kevin.tim_breath_enabled = false
+	var kevin_hp = kevin.hp
+	steve.general_name = "史蒂夫·UB"
+	steve.steve_learning_enabled = true
+	steve.steve_learned_skill = "预习"
+	attacker.hand.append(null)
+	game._target_confirm_override = func(): return true
+	await game.play_card(CardData.CardSubType.STRIKE)
+	check(game._is_targeting and not game._get_strike_targets(attacker).has(kevin)
+		and game._get_strike_targets(attacker).has(target),
+		"UB-Q77 persistent Bare Running excludes Kevin in the actual Strike target picker")
+	await game._on_target_click(kevin)
+	check(attacker.hand_size() == 1 and game._is_targeting and steve.has_steve_borrowed_skill("预习"),
+		"UB-Q77 clicking the excluded target neither spends the card nor triggers Study")
+	await game._on_target_click(target)
+	check(target.hp == 4 and kevin.hp == kevin_hp and attacker.hand_size() == 0
+		and steve.has_steve_borrowed_skill("预习"),
+		"UB-Q77 striking a different legal target leaves Steve's previous skill in place")
 	await dispose_game(game)
 
 func check_steve_learned_awakening():
