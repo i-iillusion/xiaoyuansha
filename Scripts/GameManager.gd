@@ -15884,13 +15884,16 @@ func _gay_target_valid(actor: Player, target: Player) -> bool:
 		and not target.has_heinrich_homophobia() and target.gender == actor.gender and target.hp < target.max_hp and not _is_kneeling(target) \
 		and _can_target_body(actor, target) and _mountain_effect_reaches(_retained_effect_anchor(actor), target)
 
+func _has_gay_skill(p: Player) -> bool:
+	return (p.has_general_skill("比尔·盖伊") or p.has_steve_borrowed_skill("Gay")) and _skill_active_for_turn(p, "Gay")
+
 func _on_gay_skill_clicked(p: Player) -> void:
 	if _play_skill_execution_busy() or not _can_use_play_skill(p):
 		return
 	if p != _local_player() or not _is_human(p):
 		_update_debug("只能对自己使用【Gay】")
 		return
-	if p.general_name != "比尔·盖伊" or _benny_has_skill_loss(p, "Gay"):
+	if not _has_gay_skill(p):
 		return
 	if turn_manager.current_phase != TurnManager.Phase.PLAY:
 		_update_debug("【Gay】只能在出牌阶段发动")
@@ -15964,7 +15967,7 @@ func _execute_gay(p: Player, target: Player) -> void:
 func _execute_gay_pending(p: Player, target: Player, owner: int) -> void:
 	if not _can_use_play_skill(p):
 		return
-	if not p.has_general_skill("比尔·盖伊") or not p.is_alive() or not target.is_alive() or _benny_has_skill_loss(p, "Gay"):
+	if not _has_gay_skill(p) or not _gay_target_valid(p, target):
 		return
 	if _gay_used:
 		return
@@ -15974,9 +15977,7 @@ func _execute_gay_pending(p: Player, target: Player, owner: int) -> void:
 		return _gay_execution_owner == owner and _gay_execution_generation == owner \
 			and selection == _play_skill_selection_generation \
 			and _can_use_play_skill(p) and turn_manager.same_effect_context(revision) \
-			and p.has_general_skill("比尔·盖伊") and not _benny_has_skill_loss(p, "Gay") \
-			and _has_character_body(target) and target != p \
-			and target.is_alive() and target.gender == p.gender and target.hp < target.max_hp \
+			and _has_gay_skill(p) \
 			and _gay_target_valid(p, target) and (not check_unused or not _gay_used)
 	if not valid.call():
 		return
@@ -16000,12 +16001,13 @@ func _execute_gay_pending(p: Player, target: Player, owner: int) -> void:
 	# 弹窗返回后重新验证，数量不足不得部分支付或获得效果。
 	if x > mini(p.max_hp, target.max_hp) or p.hand_size() < x:
 		return
-	var ei_gay = await _check_christine_ei(p, "Gay")
-	if ei_gay != 0 or not valid.call():
-		return
-	if not await _select_hand_discard(p, x, false, func():
-		return valid.call() and x <= mini(p.max_hp, target.max_hp)):
-		return
+	await _run_steve_borrowed_effect(p, "Gay", _resolve_gay_payment.bind(p, target, x, valid))
+
+func _resolve_gay_payment(p: Player, target: Player, x: int, valid: Callable) -> void:
+	var fee_valid = func(): return valid.call() and x <= mini(p.max_hp, target.max_hp)
+	var before_payment = func(): return await _check_confirmed_skill_ei(p, "Gay", fee_valid) == 0
+	var paid = await _select_hand_discard_result(p, x, false, fee_valid, null, "", STEP_SECONDS, before_payment)
+	if paid != HandDiscardOutcome.PAID: return
 	if not valid.call() or x > mini(p.max_hp, target.max_hp):
 		return
 	_gay_used = true

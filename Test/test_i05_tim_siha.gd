@@ -95,6 +95,7 @@ func run():
 	await check_steve_borrowed_bruce_passives()
 	await check_steve_borrowed_paixiong()
 	await check_steve_cannot_learn_bare_running()
+	await check_steve_borrowed_gay()
 	await check_steve_learned_awakening()
 	await check_steve_dual_overlord_duel()
 	await check_steve_suspended_overlord()
@@ -1559,6 +1560,52 @@ func check_steve_cannot_learn_bare_running():
 	check(target.hp == 4 and kevin.hp == kevin_hp and attacker.hand_size() == 0
 		and steve.has_steve_borrowed_skill("预习"),
 		"UB-Q77 striking a different legal target leaves Steve's previous skill in place")
+	await dispose_game(game)
+
+func check_steve_borrowed_gay():
+	var game: GameManager = tim_fixture(self)
+	var bill: Player = game.players[0]
+	var steve: Player = game.players[2]
+	var target: Player = game.players[4]
+	bill.general_name = "比尔·盖伊"
+	steve.general_name = "史蒂夫·UB"
+	steve.steve_learning_enabled = true
+	steve.steve_learned_skill = "预习"
+	bill.hp = 3
+	steve.hp = 3
+	target.hp = 2
+	bill.hand.assign([null, null])
+	steve.hand.assign([null, null])
+	game._gay_x_override = func(): return 1
+	game._tim_breath_ask_override = func(_tim, _actor, _skill, _valid): return false
+	game._hand_discard_override = func(_snapshot, _count, _mandatory): return []
+	await game._execute_gay(bill, target)
+	check(steve.has_steve_borrowed_skill("预习") and bill.hp == 3 and bill.hand_size() == 2
+		and target.hp == 2 and not game._gay_used,
+		"UB cancelling the Gay fee leaves Study, hands, HP and the phase use unchanged")
+	game._hand_discard_override = func(snapshot, count, _mandatory): return snapshot.defaults(count)
+	await game._execute_gay(bill, target)
+	check(steve.has_steve_borrowed_skill("Gay") and bill.hand_size() == 1 and bill.hp == 4 and target.hp == 3,
+		"UB Bill confirms actual payment before Steve learns Gay")
+	var seat = steve.seat_index
+	game.turn_manager.current_player_idx = seat
+	game.turn_manager.play_actor_idx = seat
+	game._set_input_player(steve)
+	game._open_player_detail(steve)
+	var bridge = LanGameBridge.new()
+	root.add_child(bridge)
+	bridge.game = game
+	var actions: Array = bridge.snapshot(seat).controls.filter(func(control): return control.text.begins_with("· 【Gay】"))
+	var skill: String = actions[0].id if actions.size() == 1 else ""
+	check(not skill.is_empty() and not bridge.submit(bill.seat_index, skill) and bridge.submit(seat, skill)
+		and game._is_gay_targeting, "UB Steve has an actor-owned menu command for borrowed Gay")
+	check(bridge.submit(seat, bridge.snapshot(seat).targets.get(str(target.seat_index), ""))
+		and steve.hand_size() == 1 and steve.hp == 4 and target.hp == 4 and game._gay_used,
+		"UB borrowed Gay selects a legal target and heals both once for one paid card")
+	await game._execute_gay(steve, target)
+	check(steve.hand_size() == 1 and steve.hp == 4 and target.hp == 4,
+		"UB borrowing Gay still respects the once-per-play-phase quota")
+	bridge.queue_free()
 	await dispose_game(game)
 
 func check_steve_learned_awakening():

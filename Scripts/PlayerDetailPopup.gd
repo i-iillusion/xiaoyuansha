@@ -126,6 +126,11 @@ func _populate():
 			if skill.begins_with("【下跪】"):
 				skills.append(skill)
 				break
+	if _viewer == _player and _player.has_steve_borrowed_skill("Gay"):
+		for skill in GeneralData.get_skills("比尔·盖伊"):
+			if skill.begins_with("【Gay】"):
+				skills.append(skill)
+				break
 	if skills.is_empty():
 		var skill_label = Label.new()
 		var status = GeneralData.get_implementation_status(_player.general_name)
