@@ -15264,7 +15264,6 @@ func _learn_steve_skill(actor: Player, skill_id: String, deferred_learner: Playe
 
 func _needs_async_steve_replace(learner: Player, skill_id: String) -> bool:
 	return (learner.steve_learned_skill == "苕" and learner.has_hidden_equip()) \
-		or (learner.steve_learned_skill == "下跪" and skill_id != "下跪" and learner.is_kneeling() and learner.steve_kneel_relearn_window) \
 		or skill_id in ["觉醒", "减肥成功", "增肥"]
 
 func _apply_sync_steve_skill_swap(learner: Player, skill_id: String,
@@ -15274,6 +15273,7 @@ func _apply_sync_steve_skill_swap(learner: Player, skill_id: String,
 		return previous
 	learner.steve_learned_skill = skill_id
 	learner.steve_yingzi_version = yingzi_version
+	learner.steve_kneel_relearn_window = skill_id == "下跪" and learner.is_kneeling()
 	if previous == "篮球":
 		_clear_steve_basketball_marks()
 	elif previous == "相位俯冲":
@@ -15292,11 +15292,6 @@ func _replace_steve_learned_skill(learner: Player, skill_id: String,
 			learner.steve_kneel_relearn_window = true
 		return 0
 	var previous = _apply_sync_steve_skill_swap(learner, skill_id, yingzi_version)
-	if skill_id == "下跪" and learner.is_kneeling():
-		learner.steve_kneel_relearn_window = true
-	if previous == "下跪" and skill_id != "下跪" and learner.is_kneeling() and learner.steve_kneel_relearn_window:
-		await _force_defeat_kneeling_steve(learner)
-		return 0
 	if previous == "苕" and learner.has_hidden_equip():
 		var revision = turn_manager.get_context_revision()
 		var generation = _dying_lifecycle_generation
@@ -15315,20 +15310,6 @@ func _replace_steve_learned_skill(learner: Player, skill_id: String,
 	if skill_id in ["减肥成功", "增肥"] and await _resolve_nathaniel_form(learner) == CHOICE_INVALID:
 		return CHOICE_INVALID
 	return 0
-
-func _force_defeat_kneeling_steve(learner: Player) -> void:
-	if _game_over or not is_instance_valid(learner) or learner.is_dead():
-		return
-	learner.kneeling = false
-	learner.steve_kneel_relearn_window = false
-	learner.hp = 0
-	learner.life_state = Player.LifeState.DYING
-	_history_event("skill", "%s 在【下跪】唯一站起窗口期间更换技能且未解除下跪，直接判负" % learner.player_name, learner)
-	_public_result("%s 错过【下跪】唯一站起窗口，直接判负！" % learner.player_name)
-	await _handle_death(learner, null)
-	_check_win_condition(learner, null)
-	_sync_all_ui()
-	_refresh_detail_popup()
 
 func _check_tim_breath(actor: Player, skill_id: String, current_targets: Array = [], lose_handler: Callable = Callable(),
 		reviewable_breath_discards: Array[CardBase] = [], on_intercepted: Callable = Callable()) -> int:

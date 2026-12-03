@@ -76,7 +76,7 @@ static func steve_labels(status: Dictionary) -> Array[String]:
 	if status.get("extra_draw", false):
 		labels.append("英姿：摸牌阶段多摸一张")
 	if status.get("kneel_relearn_window", false):
-		labels.append("⚠️ 下跪唯一解除窗口（换学将判负）")
+		labels.append("已学回【下跪】，可主动解除")
 	return labels
 
 static func capture(players: Array, actor: Player, phase: int, revision: int) -> Dictionary:

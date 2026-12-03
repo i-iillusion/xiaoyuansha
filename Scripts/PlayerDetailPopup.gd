@@ -352,7 +352,7 @@ func _populate():
 		kneel_status.text = "🙇 下跪状态（不会成为任何效果的目标，无法使用或打出任何牌，手牌上限固定为 5）"
 		if _viewer == _player and _player.general_name == "史蒂夫·UB":
 			if _player.steve_kneel_relearn_window:
-				kneel_status.text += "\n⚠️ 再次学到【下跪】的唯一解除窗口：若换学将直接判负！"
+				kneel_status.text += "\n已学回【下跪】，可主动解除。"
 			elif not _player.has_kneel_skill():
 				kneel_status.text += "\n重新学到【下跪】后可解除。"
 		kneel_status.add_theme_color_override("font_color", Color(0.75, 0.85, 1.0))

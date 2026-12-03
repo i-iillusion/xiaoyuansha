@@ -435,13 +435,18 @@ func check_group_c_bruce_kneel_and_skills():
 	check(not steve.kneeling and not steve.steve_kneel_relearn_window and steve.is_alive(),
 		"I05o-C Steve un-kneeling inside the relearn window clears kneeling & survives")
 
-	# Now test missing the window: kneeling Steve re-learns 下跪, does NOT un-kneel, another player swaps Steve's skill -> instant defeat!
+	# UB-Q74 preserves Kneel through repeated swaps and restores release on relearning.
 	steve.kneeling = true
 	await game._learn_steve_skill(bruce, "下跪")
-	check(steve.steve_kneel_relearn_window, "I05o-C second relearn window opens")
+	check(steve.steve_kneel_relearn_window, "UB-Q74 a new relearn window opens")
+	var hp_before_swap := steve.hp
 	await game._learn_steve_skill(other, "女人")
-	check(steve.is_dead() and not steve.kneeling and not steve.steve_kneel_relearn_window,
-		"I05o-C failing to un-kneel before next skill swap directly defeats kneeling Steve")
+	check(steve.is_alive() and steve.hp == hp_before_swap and steve.is_kneeling()
+		and steve.kneel_used and not steve.steve_kneel_relearn_window and not game._can_release_kneel(steve),
+		"UB-Q74 repeated skill swap preserves Kneel and expires only its release window")
+	await game._learn_steve_skill(bruce, "下跪")
+	check(steve.is_kneeling() and steve.kneel_used and steve.steve_kneel_relearn_window and game._can_release_kneel(steve),
+		"UB-Q74 another relearn still allows release without resetting the limited use")
 	await dispose_game(game)
 
 	# Group C: Borrowed 装逼 works un-awakened & Peter 忽略/排除 multi-holder support & Sunny Time context check
