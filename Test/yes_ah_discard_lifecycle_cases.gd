@@ -47,6 +47,9 @@ func run(host):
 	for mode in ["accept", "close", "reset"]:
 		print("[E03e-22c] cost mode=" + mode)
 		prepare(TurnManager.Phase.PLAY)
+		game.players[0].general_name = "史蒂夫·UB"
+		game.players[0].steve_learning_enabled = true
+		game.players[0].steve_learned_skill = "是~啊~"
 		game.players[0].hp = 1
 		var action = func():
 			var pending = game._choice_prompt_stack.back()
@@ -59,6 +62,9 @@ func run(host):
 		suite.check(result == (1 if mode == "accept" else GameManager.CHOICE_INVALID) and game.players[0].hp == (10 if mode == "accept" else 0) and not game.players[0].identity_revealed, "E03e-22c：是啊费用濒死成功或失效显式结果，不回滚已流失体力：" + mode)
 		await suite.process_frame
 	prepare(TurnManager.Phase.PLAY)
+	game.players[0].general_name = "史蒂夫·UB"
+	game.players[0].steve_learning_enabled = true
+	game.players[0].steve_learned_skill = "是~啊~"
 	game.players[0].hp = 1
 	game._yes_ah_active = true
 	var close = func(): game._choice_prompt_stack.back().overlay.queue_free()

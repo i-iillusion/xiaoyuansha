@@ -200,6 +200,8 @@ func _state_changed(state: Dictionary) -> void:
 			text += "\n" + status
 		for status in PlayerObservation.nathaniel_labels(player.get("nathaniel", {})):
 			text += "\n" + status
+		for status in PlayerObservation.steve_labels(player.get("steve", {})):
+			text += "\n" + status
 		var judgments: Array[String] = []
 		for sub in player.judgments: judgments.append(CardData.get_type_name(int(sub)))
 		text += "\n判定：" + ("、".join(judgments) if not judgments.is_empty() else "无")
@@ -220,9 +222,9 @@ func _state_changed(state: Dictionary) -> void:
 		var pd_mode: int = int(player.get("phase_dive_mode", 0))
 		if pd_mode == 1: text += "\n相位俯冲：决斗不可响应/距≤3"
 		elif pd_mode == 2: text += "\n相位俯冲：决斗伤害+1"
-		if player.general == "辛巴·古德曼": text += "\n团费累计：%d" % int(player.get("tuanfei_extra_draws", 0))
-		if player.general == "克里斯·西弗": text += "\n火龙蛋：%d" % int(player.get("eggs", 0))
-		if player.general == "大卫·法米尔": text += "\n空田：%d  好田：%d" % [int(player.get("empty_fields", 0)), int(player.get("good_fields", 0))]
+		if player.general == "辛巴·古德曼" or int(player.get("tuanfei_extra_draws", 0)) > 0: text += "\n团费累计：%d" % int(player.get("tuanfei_extra_draws", 0))
+		if player.general == "克里斯·西弗" or int(player.get("eggs", 0)) > 0: text += "\n火龙蛋：%d" % int(player.get("eggs", 0))
+		if player.general == "大卫·法米尔" or int(player.get("empty_fields", 0)) > 0 or int(player.get("good_fields", 0)) > 0: text += "\n空田：%d  好田：%d" % [int(player.get("empty_fields", 0)), int(player.get("good_fields", 0))]
 		var token: String = state.targets.get(str(player.seat), "")
 		var button = _button(board, text, func(): _send(token))
 		button.set_meta("seat", int(player.seat))

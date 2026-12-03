@@ -22,7 +22,7 @@ static func capture(registry: UnitRegistry, viewer: Player = null) -> Array:
 			"equipment": body.equipment.duplicate(), "judgments": judgments, "own_cards": own_cards,
 			"facedown": body.facedown, "chained": body.chained, "wine": body.wine_attack_bonus(),
 			"gender": body.gender if entry.kind == UnitRegistry.Kind.FIRE_DRAGON else ""})
-		if body.good_deed_marks > 0: rows.back()["good_deed_marks"] = body.good_deed_marks
+		if body.total_good_deed_marks() > 0: rows.back()["good_deed_marks"] = body.total_good_deed_marks()
 		if body.total_basketball_marks() > 0: rows.back()["basketball_marks"] = body.total_basketball_marks()
 		if body.has_playing_basketball_status(): rows.back()["playing_basketball"] = true
 		if body.tim_equip_nullified: rows.back()["tim_equip_nullified"] = true

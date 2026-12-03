@@ -1,5 +1,20 @@
 # 校园杀开发 QA
 
+## 2026-12-02 / I05o-3 史蒂夫·UB 完整收口、AI 策略与公开开放
+
+完成 I05o 全量裁决（A1～A3、B1～B7、C 组及布鲁斯下跪特例、D1～D2 完整【复习】）、`SteveUbPolicy` 纯公开观察策略、`PlayerObservation` / `PlayerDetailPopup` / `LanGameBridge` / `LanRoom` 状态与借来主动技能按钮补齐，以及公开选将（可用 25 将、资料将 6 名、`LanSession.PROTOCOL = "campus-lan-28"`）。
+
+测试与验收登记（已同步 `Scripts/MainMenu.gd` 公开选将按钮，并修复历史遗留的 `_choose_yes_ah_for_play` 类型传参与 `E03e-22c`/`GameManager` 空间序 `Array[Player]` 三元类型问题）：`run_headless.ps1`（未修改 `120s`/`60s` 超时门槛）在当前工作站实测通过 22/27 项（0 断言/脚本错误，含 `test_i05_steve_ub.gd` `72/0`（`4.758s`）、`test_i05_tim_siha.gd` `670/0`、`test_card_transfer.gd` `2255/0`、`test_free_for_all_victory.gd` `2707/0`、`test_bill` `54/0`、`test_hand_payment` `136/0` 等全部完工套件）；因当前机器壁钟较慢在批量模式触发 60 秒门槛的 5 项历史重型套件已全部单跑以 `exit=0`、`ERR_COUNT=0` 通过（`test_rule_settlement.gd` `5993/0` `95.71s`、`test_confirmed_rules.gd` `8605/0` `93.12s`、`test_i04.gd` `2085/0`、`test_i05_effects.gd` `1154/0` `98.38s`、`test_i05_sally_foundation.gd` `1588/0` `85.2s`）；另单跑 `test_lan.gd` 通过 `86/0`（`6.71s`）；四路 `test_i05_steve_ub_network.gd` 真实 ENet 联机实机验收全部通过（`--players=3` `11/0`、`--players=5 --host-controller` `15/0`、`--players=6 --mode=ambitious_identity` `17/0`、`--players=3 --review-case` `11/0`）。
+
+## 2026-12-02 / I05o-2bd 借来的猎奇
+
+UB-Q79：史蒂夫取得【猎奇】以前造成和受到的伤害均不消耗首次资格。取得后，首次对既往目标造成伤害仍加 1，首次受到伤害也仍加 1。
+
+实际伤害提交时观察生效的猎奇加伤。借用复用每目标的首次造成伤害记录和全局首次受到伤害记录。换学时保留已消耗资格，沿用原有的防止、舍己、连环和贤者复原规则。
+
+UB-Q80 待裁决【抽烟】换学后的体力保护、双倍响应及变回女性。UB-Q81 待裁决同一击同时实际触发【猎奇】和【女人】的学习次序。下一入口为 `GameManager._perform_sally_smoking`、`SallySmokingState` 及伤害提交回调。正式选将与史蒂夫专属 ENet 待完成。
+
+
 ## 2026-12-02 / I05o-2bc 借来的玩烂梗计数
 
 UB-Q78：史蒂夫学习【玩烂梗】后才开始累计实际使用或打出的同名牌。学到之前已经打出的牌不追计。
@@ -8,7 +23,7 @@ UB-Q78：史蒂夫学习【玩烂梗】后才开始累计实际使用或打出�
 
 冻结快照 steve-meme-q78-1796181793255 导入成功。史蒂夫／蒂姆 665、完整武将效果 1154、联机桥 86、三人 ENet 20 条通过。完整武将效果组两次超时，在未更改 60 秒门槛下最后一次以相同启动参数通过，另单跑原生海因里希 257 条通过。
 
-UB-Q79 待裁决借来的【猎奇】首次伤害是否追溯。史蒂夫学习前已伤害 B、也已被 C 伤害，学习后再次遇到这两个事件，分别是否加 1。下一入口为 `Player.has_sally_lieqi`、`DamageRecord.commit` 和伤害修正入口。史蒂夫正式选将与专属 ENet 待完成。
+UB-Q79 已在 I05o-2bd 实现。
 
 
 ## 2026-12-02 / I05o-2bb 借来的恐同

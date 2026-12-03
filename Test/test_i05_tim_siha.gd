@@ -98,6 +98,7 @@ func run():
 	await check_steve_borrowed_gay()
 	await check_steve_borrowed_homophobia()
 	await check_steve_borrowed_meme()
+	await check_steve_borrowed_lieqi()
 	await check_steve_learned_awakening()
 	await check_steve_dual_overlord_duel()
 	await check_steve_suspended_overlord()
@@ -1722,6 +1723,43 @@ func check_steve_borrowed_meme():
 	bridge.queue_free()
 	await dispose_game(game)
 
+func check_steve_borrowed_lieqi():
+	var game: GameManager = tim_fixture(self)
+	var steve: Player = game.players[0]
+	var b: Player = game.players[1]
+	var c: Player = game.players[2]
+	var sally: Player = game.players[3]
+	var d: Player = game.players[4]
+	for p in game.players:
+		p.max_hp = 9
+		p.hp = 9
+	b.tim_breath_enabled = false
+	steve.general_name = "史蒂夫·UB"
+	steve.steve_learning_enabled = true
+	sally.general_name = "萨利·赛克斯"
+	sally.sally_lieqi_enabled = true
+	await game._deal_damage(steve, b, 1, PHYSICAL)
+	await game._deal_damage(c, steve, 1, PHYSICAL)
+	check(b.hp == 8 and steve.hp == 8 and steve.sally_first_dealt.is_empty() and not steve.sally_first_taken,
+		"UB-Q79 damage before learning does not consume either first-damage condition")
+	await game._deal_damage(sally, d, 1, PHYSICAL)
+	check(d.hp == 7 and steve.has_steve_borrowed_skill("猎奇"),
+		"UB-Q79 the native source bonus teaches Study when damage commits")
+	await game._deal_damage(steve, b, 1, PHYSICAL)
+	await game._deal_damage(c, steve, 1, PHYSICAL)
+	check(b.hp == 6 and steve.hp == 6 and steve.sally_first_taken,
+		"UB-Q79 Steve gets both first-damage bonuses after acquisition")
+	await game._replace_steve_learned_skill(steve, "预习")
+	await game._deal_damage(c, sally, 1, PHYSICAL)
+	check(sally.hp == 7 and steve.has_steve_borrowed_skill("猎奇"),
+		"UB-Q79 the native recipient bonus also teaches Study")
+	await game._deal_damage(steve, b, 1, PHYSICAL)
+	await game._deal_damage(c, steve, 1, PHYSICAL)
+	await game._deal_damage(steve, d, 1, PHYSICAL)
+	check(b.hp == 5 and steve.hp == 5 and d.hp == 5,
+		"UB-Q79 reacquisition preserves consumed conditions and keeps a separate first hit for another target")
+	await dispose_game(game)
+
 func check_steve_learned_awakening():
 	for starts_empty in [false, true]:
 		var game: GameManager = tim_fixture(self)
@@ -1785,6 +1823,7 @@ func check_steve_dual_overlord_duel():
 		for body in [steve, jackie]:
 			for i in 2: body.determined_cards.append(CardBase.create(CardData.CardSubType.STRIKE))
 		game._ai_response_override = func(_view, _kind, options): return options[0]
+		game._steve_review_override = func(_p, _card, _allowed): return -1
 		var strikes: Array[Player] = []
 		game.card_action_committed.connect(func(event: CardActionEvent):
 			if event.kind == CardActionEvent.Kind.RESPONSE and event.sub_type == CardData.CardSubType.STRIKE:
@@ -1820,6 +1859,7 @@ func check_steve_suspended_overlord():
 	game.turn_manager.current_player_idx = attacker.seat_index
 	game.turn_manager.play_actor_idx = attacker.seat_index
 	game._ai_response_override = func(_view, _kind, options): return options[0]
+	game._steve_review_override = func(_p, _card, _allowed): return -1
 	var strikes: Array[Player] = []
 	game.card_action_committed.connect(func(event: CardActionEvent):
 		if event.kind == CardActionEvent.Kind.RESPONSE and event.sub_type == CardData.CardSubType.STRIKE:

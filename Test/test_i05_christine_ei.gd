@@ -386,6 +386,12 @@ func check_ei_remote_lan_multiple_and_ai_privacy(fixture):
 	var out2: Array = []
 	_launch_paipian(game, sunny, [game.players[3], game.players[4]], out2)
 	await process_frame
+	check(bridge.submit(2, controls.token(bridge, 2, "1 · 任意牌（未具体化）")),
+		"I05k4 Sunny selects a fee before confirmed 【拍片】 reaches Ei")
+	await process_frame
+	check(bridge.submit(2, controls.token(bridge, 2, "确认弃牌")) and sunny.hand_size() == 1,
+		"I05k4 confirming Sunny's fee opens Ei before actually discarding")
+	await process_frame
 	var snap0 = bridge.snapshot(0)
 	check(not snap0.controls.any(func(c): return c.text == "弃置一张手牌")
 		and snap0.controls.any(func(c): return c.text == "失去一点体力"),

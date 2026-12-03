@@ -130,9 +130,9 @@ func _refresh_commands() -> void:
 	shape.append(labels)
 	shape.append(UnitObservation.capture(game.unit_registry, game.players[input_owner()] if input_owner() >= 0 else null))
 	for p in game.players:
-		shape.append([p.hp, p.hand_size(), p.kneeling, p.kneel_used, p.is_dead(), p.farm_empty_fields, p.farm_good_fields, p.wrestle_round, p.spy_used, p.identity, p.identity_revealed, p.good_deed_marks, p.tuanfei_extra_draws, game._can_release_kneel(p), game._kneel_conditions_met(p)])
+		shape.append([p.hp, p.hand_size(), p.kneeling, p.kneel_used, p.is_dead(), p.farm_empty_fields, p.farm_good_fields, p.wrestle_round, p.spy_used, p.identity, p.identity_revealed, p.total_good_deed_marks(), p.tuanfei_extra_draws, game._can_release_kneel(p), game._kneel_conditions_met(p)])
 		shape.append([p.gender, PlayerObservation.sally_status(p), p.philipp_han_marks, p.philipp_han_pending_marks, p.philipp_sealed, p.basketball_marks, p.steve_basketball_marks, p.has_playing_basketball_status(), p.tony_match_round])
-		shape.append([p.max_hp, PlayerObservation.nathaniel_status(p), p.wine_attack_bonus(), p.christine_yourong_turn, p.christine_ei_used_turn, p.active_ei_disabled_skills(), p.sunny_time_phase_dive_mode, p.sunny_time_phase_dive_turn, p.tim_equip_nullified, p.tim_borrowed_yourong_turn])
+		shape.append([p.max_hp, PlayerObservation.nathaniel_status(p), p.wine_attack_bonus(), p.christine_yourong_turn, p.christine_ei_used_turn, p.active_ei_disabled_skills(), p.sunny_time_phase_dive_mode, p.sunny_time_phase_dive_turn, p.tim_equip_nullified, p.tim_borrowed_yourong_turn, p.steve_learned_skill, int(p.steve_yingzi_version), p.steve_native_nathaniel_form, p.steve_kneel_relearn_window, p.steve_review_round, p.jack_prestige, p.prep_tokens, p.fire_dragon_eggs])
 	var owner = input_owner()
 	var philipp_actions: Array[String] = []
 	var tony_actions: Array[String] = []
@@ -152,7 +152,7 @@ func _refresh_commands() -> void:
 				philipp_actions.append("九莲宝灯")
 			if game._has_basketball_gift_skill(actor) and game._skill_active_for_turn(actor, "篮球") and (actor.hand_size() > 0 or (game._basketball_marks_from(actor, actor) > 0 and not game._tony_give_targets(actor).is_empty())):
 				tony_actions.append("篮球")
-			if actor.tony_match_enabled and game._can_use_basketball_match(actor):
+			if actor.has_tony_match() and game._can_use_basketball_match(actor):
 				tony_actions.append("篮球比赛")
 	shape.append(philipp_actions)
 	shape.append(tony_actions)
@@ -164,7 +164,7 @@ func _refresh_commands() -> void:
 	var benny_strike_orders: Array[int] = []
 	var has_followers = not game._benny_followers.is_empty()
 	for p in game.players:
-		if p.jack_angle_enabled and game._can_start_jack_gang(p): gang_seats.append(p.seat_index)
+		if p.has_jack_gang() and game._can_start_jack_gang(p): gang_seats.append(p.seat_index)
 		if has_followers:
 			if game._benny_dodge_order_target(p) != null: benny_dodge_orders.append(p.seat_index)
 			if game._can_open_benny_strike_order(p): benny_strike_orders.append(p.seat_index)

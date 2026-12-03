@@ -122,13 +122,13 @@ try {
     $outcomes = @(Invoke-CheckedGodot 'import' @('--editor', '--import', '--quit') 120)
     $outcomes | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $logDir 'results.json') -Encoding UTF8
     if ($outcomes[0].passed) {
-        $tests = @('test_rule_settlement', 'test_confirmed_rules', 'test_bill', 'test_hand_payment', 'test_card_transfer', 'test_identity_victory', 'test_free_for_all_victory', 'test_i04', 'test_i04_responses', 'test_i05_effects', 'test_i05_david_reactions', 'test_i05_david_opening', 'test_i05_sunny_reactions', 'test_i05_sunny_external_losses', 'test_i05_sunny_payments', 'test_i05_simba_judgment', 'test_i05_sally_foundation', 'test_i05_philipp_han', 'test_i05_nathaniel_forms', 'test_i05_tony_basketball', 'test_i05_jack_angle', 'test_i05_christine_ei', 'test_i05_sunny_time', 'test_i05_benny_slander', 'test_i05_tim_siha')
+        $tests = @('test_rule_settlement', 'test_confirmed_rules', 'test_bill', 'test_hand_payment', 'test_card_transfer', 'test_identity_victory', 'test_free_for_all_victory', 'test_i04', 'test_i04_responses', 'test_i05_effects', 'test_i05_david_reactions', 'test_i05_david_opening', 'test_i05_sunny_reactions', 'test_i05_sunny_external_losses', 'test_i05_sunny_payments', 'test_i05_simba_judgment', 'test_i05_sally_foundation', 'test_i05_philipp_han', 'test_i05_nathaniel_forms', 'test_i05_tony_basketball', 'test_i05_jack_angle', 'test_i05_christine_ei', 'test_i05_sunny_time', 'test_i05_benny_slander', 'test_i05_tim_siha', 'test_i05_steve_ub')
         foreach ($test in $tests) {
             $outcomes += Invoke-CheckedGodot $test @('--script', "Test/$test.gd") 60
             $outcomes | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $logDir 'results.json') -Encoding UTF8
         }
     }
-    if ($outcomes.Count -ne 26 -or @($outcomes | Where-Object { -not $_.passed }).Count -ne 0) { exit 1 }
+    if ($outcomes.Count -ne 27 -or @($outcomes | Where-Object { -not $_.passed }).Count -ne 0) { exit 1 }
 } finally {
     Pop-Location
 }
