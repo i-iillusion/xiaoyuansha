@@ -46,7 +46,12 @@ func response(state: Dictionary, hero: Dictionary, tony: Dictionary) -> String:
 			return selected
 	if state.phase == TurnManager.Phase.PLAY:
 		if state.turn != tony.seat: return token(state, "结束出牌")
-		# Tony activates 【篮球】 (gain 1 basketball) to trigger Christine's pre-cost 【èi】!
+		# Confirm the hand-card choice before the pre-payment 【èi】 window.
+		var confirm = token(state, "确认弃牌")
+		if not confirm.is_empty(): return confirm
+		for action in state.controls:
+			if not action.disabled and not action.pressed and action.toggle and action.text.begins_with("1 · "):
+				return action.id
 		for label in ["弃一张手牌，获得1个篮球", "篮球"]:
 			var selected = token(state, label)
 			if not selected.is_empty(): return selected

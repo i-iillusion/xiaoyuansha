@@ -405,8 +405,7 @@ func check_group_b_david_and_leo():
 	await dispose_game(game)
 
 func check_group_c_bruce_kneel_and_skills():
-	# Group C: Bruce un-kneeling triggers learning; kneeling Steve re-learning 下跪 enters sole un-kneel window,
-	# missing it by swapping skill immediately defeats Steve!
+	# Group C: Bruce's release teaches Steve Kneel. Steve can release his own Kneel whenever he relearns it.
 	var game = steve_fixture(self, 4)
 	var bruce: Player = game.players[0]
 	var steve: Player = game.players[1]
@@ -429,7 +428,7 @@ func check_group_c_bruce_kneel_and_skills():
 		"I05o-C kneeling Steve stays kneeling after swapping to 女人")
 	await game._learn_steve_skill(bruce, "下跪")
 	check(steve.steve_learned_skill == "下跪" and steve.steve_kneel_relearn_window and game._can_release_kneel(steve),
-		"I05o-C re-learning 下跪 while kneeling opens the sole un-kneel window")
+		"I05o-C re-learning 下跪 while kneeling restores release")
 	game._set_input_player(steve)
 	await game._on_kneel_skill_clicked(steve)
 	check(not steve.kneeling and not steve.steve_kneel_relearn_window and steve.is_alive(),
@@ -575,7 +574,7 @@ func check_ui_observation_bridge_and_ai_policy():
 	game.lan_enabled = false # seat 0 human, seat 1 Steve AI!
 	var p0: Player = game.players[0]
 	var steve: Player = game.players[1]
-	steve.steve_learned_skill = "装逼"
+	steve.steve_learned_skill = "下跪"
 	steve.steve_native_nathaniel_form = 1
 	steve.nathaniel_extra_draw = true
 	steve.kneeling = true
@@ -583,11 +582,14 @@ func check_ui_observation_bridge_and_ai_policy():
 	var obs = game._ai_observation(steve)
 	var steve_row = obs.players[1]
 	var labels = PlayerObservation.steve_labels(steve_row.get("steve", {}))
-	check(steve_row.has("steve") and steve_row.steve.learned == "装逼"
+	check(steve_row.has("steve") and steve_row.steve.learned == "下跪"
 		and steve_row.steve.native_nathaniel_form == 1 and steve_row.steve.kneel_relearn_window
-		and labels.any(func(s): return "装逼" in s) and labels.any(func(s): return "永久形态" in s)
-		and labels.any(func(s): return "解除窗口" in s),
-		"I05o PlayerObservation exposes learned skill, native form and kneel relearn warning")
+		and labels.any(func(s): return "下跪" in s) and labels.any(func(s): return "永久形态" in s)
+		and labels.any(func(s): return "可主动解除" in s),
+		"I05o PlayerObservation exposes learned skill, native form and available Kneel release")
+	steve.steve_learned_skill = "装逼"
+	steve.kneeling = false
+	steve.steve_kneel_relearn_window = false
 	var popup = PlayerDetailPopup.create(root, steve, 0, steve, true, true, true, true, true)
 	await process_frame
 	var btn_texts := []
