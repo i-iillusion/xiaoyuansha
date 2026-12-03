@@ -108,7 +108,7 @@ func run(suite):
 		if mode == "virtual":
 			user.general_name = "安普提·斯丢皮得"
 			game._yes_ah_override = func(): return "skill"
-			suite.check(await game._choose_yes_ah_for_play(user, "顺手牵羊"), "F02b-2b-2b virtual real confirmation")
+			suite.check(await game._choose_yes_ah_for_play(user, CardData.CardSubType.SNATCH), "F02b-2b-2b virtual real confirmation")
 			await game._play_steal_card(user, target, true)
 		else: await game.execute_card_on_target(target, CardData.CardSubType.DUEL)
 		game.card_action_committed.disconnect(collect)

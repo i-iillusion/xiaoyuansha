@@ -116,6 +116,8 @@ func _run():
 	check(game.deck._discard == [peach], "桃的原实例进入弃牌堆")
 
 	reset_case()
+	var previous_general: String = owner.general_name
+	owner.general_name = "安普提·斯丢皮得"
 	owner.hand.append(spare)
 	var hp_before := owner.hp
 	game._yes_ah_active = true
@@ -127,6 +129,7 @@ func _run():
 	await game.execute_card_on_target(other, CardData.CardSubType.BURNING_CAMP)
 	check(other.judgment_cards.size() == 1 and owner.hand == [spare], "技能延时锦囊支付后生成判定区资源")
 	check(game.deck.discard_count() == 0, "技能延时锦囊不会同时生成弃牌")
+	owner.general_name = previous_general
 
 	reset_case()
 	owner.equipment["weapon"] = CardData.CardSubType.QINGLONG_BLADE

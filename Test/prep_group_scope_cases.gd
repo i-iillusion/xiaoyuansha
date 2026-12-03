@@ -34,7 +34,7 @@ func run(suite):
 			var finish = func(e): completed.append(e)
 			game.card_action_committed.connect(commit)
 			game.card_action_completed.connect(finish)
-			suite.check(await game._choose_yes_ah_for_play(user, CardData.get_type_name(original_sub)), "F02b-3b-1b actual virtual confirmation")
+			suite.check(await game._choose_yes_ah_for_play(user, original_sub), "F02b-3b-1b actual virtual confirmation")
 			var targets: Array[Player] = [target]
 			await player._play(game, original_sub, targets)
 			game.card_action_committed.disconnect(commit)

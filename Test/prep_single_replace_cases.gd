@@ -183,7 +183,7 @@ func run(suite):
 	var events: Array[CardActionEvent] = []
 	var collect = func(event): events.append(event)
 	game.card_action_committed.connect(collect)
-	suite.check(await game._choose_yes_ah_for_play(user, "过河拆桥"), "F02b-2a：虚拟原牌经过真实技能确认入口")
+	suite.check(await game._choose_yes_ah_for_play(user, CardData.CardSubType.DISMANTLE), "F02b-2a：虚拟原牌经过真实技能确认入口")
 	await game._play_steal_card(user, target, false)
 	game.card_action_committed.disconnect(collect)
 	suite.check(user.hp == 9 and user.hand_size() == 1 and target.hp == 9 and leo.prep_tokens == 0,

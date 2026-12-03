@@ -90,7 +90,7 @@ func _populate():
 	_clear_container(_skills_container)
 	var sep = HSeparator.new()
 	_skills_container.add_child(sep)
-	var skills = GeneralData.get_skills(_player.general_name)
+	var skills = GeneralData.get_skills(_player.general_name).duplicate()
 	if skills.is_empty():
 		if _player.has_philipp_han():
 			skills.append("【下番】弃一张手牌，下次回合开始获得番。出牌阶段可弃番回复体力。")
@@ -125,6 +125,26 @@ func _populate():
 			skills.append("【数学计算】出牌阶段将X张手牌（1/1/2/2/3/4）置于非暗置坐骑并选择一项计算（加法/减法/乘法/除法/乘方/开方）。")
 		if _player.has_jack_bird_blood():
 			skills.append("【血之计算】出牌阶段失去1点体力上限，令一张非暗置坐骑获得最多3项未选【数学计算】。")
+	if skills.is_empty() and _player.general_name == "卢卡斯·托克":
+		if _player.has_lucas_interject():
+			skills.append("【等一下听我说】任意时刻（他人出牌阶段空闲或任意角色各阶段切换间隙，不中断结算且不在回合结束不屈结算期间）可在当前回合独立额度内主动出牌。")
+		if _player.has_lucas_buqu():
+			skills.append("【不屈】锁定技，你在一个回合内受到的所有伤害延至该回合结束阶段，以最后一段的来源和属性合并为一次伤害结算；当前回合角色提前最终死亡则无源结算。")
+	if _viewer == _player and _player.has_steve_borrowed_skill("没用"):
+		for skill in GeneralData.get_skills("麦克斯·欧尼斯特"):
+			if skill.begins_with("【没用】"):
+				skills.append(skill)
+				break
+	if _viewer == _player and _player.has_steve_borrowed_skill("下跪"):
+		for skill in GeneralData.get_skills("布鲁斯·萨维奇"):
+			if skill.begins_with("【下跪】"):
+				skills.append(skill)
+				break
+	if _viewer == _player and _player.has_steve_borrowed_skill("Gay"):
+		for skill in GeneralData.get_skills("比尔·盖伊"):
+			if skill.begins_with("【Gay】"):
+				skills.append(skill)
+				break
 	if skills.is_empty():
 		var skill_label = Label.new()
 		var status = GeneralData.get_implementation_status(_player.general_name)
@@ -173,7 +193,7 @@ func _populate():
 				_add_skill_btn("篮球比赛", sk)
 			elif _viewer == _player and _player.has_benny_follower_skill() and sk.begins_with("【信徒】"):
 				_add_skill_btn("信徒", sk)
-			elif _viewer == _player and _player.has_benny_follower_skill() and sk.begins_with("【科学演讲】"):
+			elif _viewer == _player and _player.has_benny_speech_skill() and sk.begins_with("【科学演讲】"):
 				_add_skill_btn("科学演讲", sk)
 			elif _viewer == _player and _player.has_tim_penalty() and sk.begins_with("【惩罚游戏】"):
 				_add_skill_btn("惩罚游戏", sk)
@@ -181,7 +201,7 @@ func _populate():
 				_add_skill_btn("数学计算", sk)
 			elif _viewer == _player and _player.has_jack_bird_blood() and sk.begins_with("【血之计算】"):
 				_add_skill_btn("血之计算", sk)
-			elif _viewer == _player and _player.simba_good_deeds_enabled and sk.begins_with("【做好事】"):
+			elif _viewer == _player and _player.has_simba_deeds() and sk.begins_with("【做好事】"):
 				_add_skill_btn("做好事", sk)
 			elif _viewer == _player and _player.has_jiegui() and sk.begins_with("【姐贵】"):
 				_add_skill_btn("姐贵", sk)
@@ -202,15 +222,59 @@ func _populate():
 		_add_skill_btn("聚山", "【聚山】出牌阶段限一次，弃置一张手牌，使较少侧玩家回复1体力，或使较多侧玩家失去1体力")
 
 	# 装备区：只显示名字，悬停浮现效果描述；顺序 = 武器 → 防具 → 坐骑
-	if skills.is_empty() and _viewer == _player and _player.has_jiegui():
+	if _viewer == _player and _player.has_steve_borrowed_skill("惩罚游戏"):
+		_add_skill_btn("惩罚游戏", "【惩罚游戏】出牌阶段限一次，选择含你在内的同区角色猜拳，唯一输家的装备效果暂停一轮")
+	if _viewer == _player and _player.has_steve_borrowed_skill("科学演讲"):
+		_add_skill_btn("科学演讲", "【科学演讲】出牌阶段限一次，只统计、选择和清除自己施加的信徒")
+	if _viewer == _player and _player.has_steve_borrowed_skill("校园霸主"):
+		_add_skill_btn("校园霸主", "【校园霸主】双方各弃一张手牌并拼点，赢家对输家造成1点伤害")
+	if _viewer == _player and _player.has_steve_borrowed_skill("装逼") \
+			and not skills.any(func(text): return String(text).begins_with("【装逼】")):
+		_add_skill_btn("装逼", "【装逼】出牌阶段，弃一张手牌并与至少一名有手牌角色拼点，赢至少一半时令输家各受1点伤害")
+	if _viewer == _player and _player.has_steve_borrowed_skill("信徒"):
+		_add_skill_btn("信徒", "【信徒】出牌阶段弃置1张手牌，使另一名合法角色成为你的信徒")
+	if _viewer == _player and _player.has_steve_borrowed_skill("苕"):
+		_add_skill_btn("苕", "【苕】暗置同类装备，或声明已有暗置装备的具体名称")
+	if _viewer == _player and _player.has_steve_borrowed_skill("篮球"):
+		_add_skill_btn("篮球", "【篮球】出牌阶段，弃置一张手牌获得标记，或将自己的篮球标记交给其他角色")
+	if _viewer == _player and _player.has_steve_borrowed_skill("下番") \
+			and not skills.any(func(text): return String(text).begins_with("【下番】")):
+		_add_skill_btn("下番", "【下番】弃一张手牌，下次回合开始获得番；或出牌阶段弃番回复体力")
+	if _viewer == _player and _player.has_steve_borrowed_skill("九莲宝灯") \
+			and not skills.any(func(text): return String(text).begins_with("【九莲宝灯】")):
+		_add_skill_btn("九莲宝灯", "【九莲宝灯】出牌阶段可支付9点体力封锁一名角色。")
+	if _spy_skills_enabled and _viewer == _player and _player.has_steve_borrowed_skill("间谍"):
+		_add_skill_btn("间谍", "【间谍】限定技，出牌阶段交换两名非主公角色的身份" + ("（已使用）" if _player.spy_used else ""))
+		_skills_container.get_child(_skills_container.get_child_count()-1).disabled = _player.spy_used
+	if _filming_skills_enabled and _viewer == _player and _player.has_steve_borrowed_skill("拍片") \
+			and not skills.any(func(text): return String(text).begins_with("【拍片】")):
+		_add_skill_btn("拍片", "【拍片】出牌阶段限一次，弃一张手牌并猜拳")
+	if _farming_skills_enabled and _viewer == _player and _player.has_steve_borrowed_skill("种田") \
+			and not skills.any(func(text): return String(text).begins_with("【种田】")):
+		_add_skill_btn("种田", "【种田】出牌阶段弃置两张手牌，将一块空田升级为好田")
+	if _mountain_skills_enabled and _viewer == _player:
+		if _player.has_steve_borrowed_skill("护山") and not skills.any(func(text): return String(text).begins_with("【护山】")):
+			_add_skill_btn("护山", "【护山】出牌阶段限一次，弃置一张手牌，使一座山恢复至体力上限")
+		if _player.has_steve_borrowed_skill("移山") and not skills.any(func(text): return String(text).begins_with("【移山】")):
+			_add_skill_btn("移山", "【移山】出牌阶段限一次，弃置一张手牌，将一座山移至另一个间隔")
+		if _player.has_steve_borrowed_skill("聚山") and not skills.any(func(text): return String(text).begins_with("【聚山】")):
+			_add_skill_btn("聚山", "【聚山】出牌阶段限一次，弃置一张手牌，使较少侧回血或较多侧失血")
+	if (skills.is_empty() or _player.has_steve_learning()) and _viewer == _player and _player.has_jiegui() \
+			and not skills.any(func(text): return String(text).begins_with("【姐贵】")):
 		_add_skill_btn("姐贵", "【姐贵】出牌阶段，主动弃置自己的一件装备；无武器牌时视为装备雌雄双股剑")
-	if skills.is_empty() and _viewer == _player and _player.has_sally_woman():
+	if _viewer == _player and _player.has_sally_woman() and (skills.is_empty() or _player.has_steve_learning()) \
+			and not skills.any(func(text): return String(text).begins_with("【女人】")):
 		_add_skill_btn("女人", "【女人】出牌阶段，弃置1张手牌，使一名其他角色变为女性")
-	if skills.is_empty() and _viewer == _player and SallySmokingState.enabled(_player):
-		_add_sally_turn_skill("抽烟", "【抽烟】女性时，本人完整回合的出牌阶段发动；获赠阶段不能发动")
-		if _player.sally_surgery_enabled:
+	if (skills.is_empty() or _player.has_steve_learning()) and _viewer == _player:
+		if SallySmokingState.has_smoking_skill(_player) \
+				and not skills.any(func(text): return String(text).begins_with("【抽烟】")):
+			_add_sally_turn_skill("抽烟", "【抽烟】女性时，本人完整回合的出牌阶段发动；获赠阶段不能发动")
+		if SallySmokingState.has_surgery_skill(_player) \
+				and not skills.any(func(text): return String(text).begins_with("【肺部手术】")):
 			_add_sally_turn_skill("肺部手术", "【肺部手术】累计抽烟三次后，本人完整回合出牌阶段弃置1手牌；获赠阶段不能发动")
-	if skills.is_empty() and _viewer == _player and _player.general_name == "辛巴·古德曼" and _player.simba_good_deeds_enabled:
+	if ((skills.is_empty() and _player.general_name == "辛巴·古德曼") or _player.has_steve_borrowed_skill("做好事")) \
+			and _viewer == _player and _player.has_simba_deeds() \
+			and not skills.any(func(text): return String(text).begins_with("【做好事】")):
 		_add_skill_btn("做好事", "【做好事】失去1体力，令另一名角色获得1额外体力及1好事标记")
 	if skills.is_empty() and _viewer == _player and _player.has_jack_bird_calc():
 		_add_skill_btn("数学计算", "【数学计算】出牌阶段将X张手牌置于非暗置坐骑上并选一项【数学计算】")
@@ -286,6 +350,11 @@ func _populate():
 	if _player.kneeling:
 		var kneel_status = Label.new()
 		kneel_status.text = "🙇 下跪状态（不会成为任何效果的目标，无法使用或打出任何牌，手牌上限固定为 5）"
+		if _viewer == _player and _player.general_name == "史蒂夫·UB":
+			if _player.steve_kneel_relearn_window:
+				kneel_status.text += "\n⚠️ 再次学到【下跪】的唯一解除窗口：若换学将直接判负！"
+			elif not _player.has_kneel_skill():
+				kneel_status.text += "\n重新学到【下跪】后可解除。"
 		kneel_status.add_theme_color_override("font_color", Color(0.75, 0.85, 1.0))
 		kneel_status.add_theme_font_size_override("font_size", 14)
 		_status_container.add_child(kneel_status)
@@ -311,13 +380,14 @@ func _populate():
 
 	var status_labels = PlayerObservation.sally_labels(PlayerObservation.sally_status(_player))
 	status_labels.append_array(PlayerObservation.nathaniel_labels(PlayerObservation.nathaniel_status(_player)))
+	status_labels.append_array(PlayerObservation.steve_labels(PlayerObservation.steve_status(_player)))
 	for text in status_labels:
 		var state_label = Label.new()
 		state_label.text = text
 		_status_container.add_child(state_label)
 		has_status = true
 
-	if _player.playing_basketball:
+	if _player.has_playing_basketball_status():
 		var ball_status = Label.new()
 		ball_status.text = "🏀 打球状态"
 		_status_container.add_child(ball_status)
@@ -336,6 +406,13 @@ func _populate():
 		sqrt2_status.add_theme_color_override("font_color", Color(0.6, 0.9, 1.0))
 		_status_container.add_child(sqrt2_status)
 		has_status = true
+	var buqu_pending := _player.pending_buqu_amount()
+	if buqu_pending > 0:
+		var buqu_status = Label.new()
+		buqu_status.text = "⚖ 不屈累计伤害：%d" % buqu_pending
+		buqu_status.add_theme_color_override("font_color", Color(1.0, 0.7, 0.45))
+		_status_container.add_child(buqu_status)
+		has_status = true
 
 	var ei_disabled = _player.active_ei_disabled_skills()
 	if not ei_disabled.is_empty():
@@ -352,29 +429,36 @@ func _populate():
 
 	# 标记：贤者标记 + 判定区延时锦囊
 	_clear_container(_marks_container)
+	var has_marks := false
 	if _player.philipp_sealed:
 		var sealed = Label.new()
 		sealed.text = "九莲宝灯封锁"
 		_marks_container.add_child(sealed)
-	if _player.has_philipp_han():
+		has_marks = true
+	if _player.has_philipp_han() or _player.philipp_han_marks > 0 or _player.philipp_han_pending_marks > 0:
 		var han = Label.new()
 		han.text = "番：%d（待到账%d）" % [_player.philipp_han_marks, _player.philipp_han_pending_marks]
 		_marks_container.add_child(han)
-	var has_marks := false
-	if _player.simba_tuanfei_enabled and _player.general_name == "辛巴·古德曼":
+		has_marks = true
+	if _player.has_simba_tuanfei() or _player.tuanfei_extra_draws > 0:
 		var fee = Label.new()
 		fee.text = "团费累计：%d（本轮保留，轮末清零）" % _player.tuanfei_extra_draws
 		_marks_container.add_child(fee)
 		has_marks = true
-	if _player.good_deed_marks > 0:
+	if _player.total_good_deed_marks() > 0:
 		var deeds = Label.new()
-		deeds.text = "好事：%d" % _player.good_deed_marks
+		deeds.text = "好事：%d" % _player.total_good_deed_marks()
 		_marks_container.add_child(deeds)
 		has_marks = true
-	if _player.basketball_marks > 0:
+	if _player.total_basketball_marks() > 0:
 		var balls = Label.new()
-		balls.text = "篮球：%d" % _player.basketball_marks
+		balls.text = "篮球：%d" % _player.total_basketball_marks()
 		_marks_container.add_child(balls)
+		has_marks = true
+	if _player.prep_tokens > 0:
+		var prep_label = Label.new()
+		prep_label.text = "预习标记：%d" % _player.prep_tokens
+		_marks_container.add_child(prep_label)
 		has_marks = true
 	if _player.sunny_time_phase_dive_mode > 0 and _player.has_sunny_time_phase_dive():
 		var pd = Label.new()
@@ -382,12 +466,14 @@ func _populate():
 		pd.add_theme_color_override("font_color", Color(0.6, 0.9, 1.0))
 		_marks_container.add_child(pd)
 		has_marks = true
-	if _player.jack_angle_enabled and _player.general_name == "杰克·安格":
+	if (_player.jack_angle_enabled and _player.general_name == "杰克·安格") \
+			or _player.has_jack_revenge() or _player.has_jack_gang() or _player.jack_prestige > 0:
 		var prestige = Label.new()
 		prestige.text = "威望：%d" % _player.jack_prestige
 		_marks_container.add_child(prestige)
 		has_marks = true
-	if _farming_skills_enabled and _player.general_name == "大卫·法米尔":
+	if (_farming_skills_enabled and _player.general_name == "大卫·法米尔") \
+			or _player.has_steve_borrowed_skill("种田") or _player.farm_empty_fields > 0 or _player.farm_good_fields > 0:
 		var fields = Label.new()
 		fields.text = "空田：%d  好田：%d" % [_player.farm_empty_fields, _player.farm_good_fields]
 		_marks_container.add_child(fields)
@@ -457,10 +543,10 @@ func _add_skill_btn(skill_key: String, sk: String):
 	btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	btn.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	btn.add_theme_font_size_override("font_size", 14)
-	if _player.general_name == "布鲁斯·萨维奇" and _player.kneel_used and not _player.kneeling:
+	if skill_key == "下跪" and _player.kneel_used and not _player.kneeling:
 		# 限定技已使用 → 灰色
 		btn.add_theme_color_override("font_color", Color(0.55, 0.55, 0.6))
-	elif _player.general_name == "布鲁斯·萨维奇" and _player.kneeling:
+	elif skill_key == "下跪" and _player.kneeling:
 		# 下跪状态中 → 高亮（点击可解除）
 		btn.add_theme_color_override("font_color", Color(0.75, 0.85, 1.0))
 	elif _player.general_name == "安普提·斯丢皮得" and _player.has_hidden_equip():

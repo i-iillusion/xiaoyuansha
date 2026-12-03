@@ -50,16 +50,23 @@ var benny_dodge_order_serial := 0
 var _benny_damage_counts: Dictionary = {}
 
 func has_benny_follower_skill() -> bool:
-	return benny_follower_enabled and has_general_skill("本尼·康绸尔") and not is_dead() and not unit_disappeared
+	return not is_dead() and not unit_disappeared \
+		and ((benny_follower_enabled and has_general_skill("本尼·康绸尔")) or has_steve_borrowed_skill("信徒"))
+
+func has_benny_speech_skill() -> bool:
+	return not is_dead() and not unit_disappeared \
+		and ((benny_follower_enabled and has_general_skill("本尼·康绸尔")) or has_steve_borrowed_skill("科学演讲"))
 
 func has_benny_slander() -> bool:
-	return benny_slander_enabled and has_general_skill("本尼·康绸尔") and not is_dead() and not unit_disappeared
+	return not is_dead() and not unit_disappeared \
+		and ((benny_slander_enabled and has_general_skill("本尼·康绸尔")) or has_steve_borrowed_skill("恶意中伤他人"))
 
 func benny_damage_count(target: Player) -> int:
 	return int(_benny_damage_counts.get(target.get_instance_id(), 0))
 
 func note_benny_damage_to(target: Player) -> void:
-	if not has_benny_slander(): return
+	var records_for_study = steve_learning_enabled and general_name == "史蒂夫·UB" and not is_dead() and not unit_disappeared
+	if not has_benny_slander() and not records_for_study: return
 	var count = benny_damage_count(target)
 	if count >= 2: return
 	# Keep the opening snapshot intact for Sage restoration.
@@ -72,17 +79,79 @@ func consume_benny_slander(target: Player) -> bool:
 	_benny_damage_counts.erase(target.get_instance_id())
 	return true
 
+func has_jack_speak_up() -> bool:
+	return not is_dead() and not unit_disappeared \
+		and ((jack_angle_enabled and has_general_skill("杰克·安格")) or has_steve_borrowed_skill("出头"))
+
+func has_jack_revenge() -> bool:
+	return not is_dead() and not unit_disappeared \
+		and ((jack_angle_enabled and has_general_skill("杰克·安格")) or has_steve_borrowed_skill("复仇"))
+
+func has_jack_gang() -> bool:
+	return not is_dead() and not unit_disappeared \
+		and ((jack_angle_enabled and has_general_skill("杰克·安格")) or has_steve_borrowed_skill("杠"))
+
 func has_jack_angle_skills() -> bool:
 	return jack_angle_enabled and has_general_skill("杰克·安格") and not is_dead() and not unit_disappeared
+
+var steve_native_nathaniel_form: int = 0
 
 func has_nathaniel_skills() -> bool:
 	return nathaniel_enabled and has_general_skill("纳撒尼尔·艾尔可霍") and not is_dead() and not unit_disappeared
 
+func has_nathaniel_diet() -> bool:
+	return not is_dead() and not unit_disappeared \
+		and ((has_nathaniel_skills() and not nathaniel_slim) \
+			or (has_steve_learning() and steve_native_nathaniel_form == 2) \
+			or has_steve_borrowed_skill("减肥"))
+
+func has_nathaniel_diet_success() -> bool:
+	return not is_dead() and not unit_disappeared \
+		and ((has_nathaniel_skills() and not nathaniel_slim) \
+			or (has_steve_learning() and steve_native_nathaniel_form == 2) \
+			or has_steve_borrowed_skill("减肥成功"))
+
+func has_nathaniel_roulin() -> bool:
+	return not is_dead() and not unit_disappeared \
+		and (has_nathaniel_skills() or has_steve_borrowed_skill("肉林"))
+
+func has_nathaniel_jiuchi() -> bool:
+	return not is_dead() and not unit_disappeared \
+		and (has_nathaniel_skills() or has_steve_borrowed_skill("酒池"))
+
+func has_nathaniel_yingzi() -> bool:
+	return not is_dead() and not unit_disappeared \
+		and ((has_nathaniel_skills() and nathaniel_slim) \
+			or (has_steve_learning() and steve_native_nathaniel_form == 1) \
+			or has_steve_yingzi(YingziVersion.NATHANIEL))
+
+func has_nathaniel_gain_weight() -> bool:
+	return not is_dead() and not unit_disappeared \
+		and ((has_nathaniel_skills() and nathaniel_slim) \
+			or (has_steve_learning() and steve_native_nathaniel_form == 1) \
+			or has_steve_borrowed_skill("增肥"))
+
+func has_nathaniel_form_or_loss_watch() -> bool:
+	return has_nathaniel_roulin() or has_nathaniel_jiuchi() or has_nathaniel_diet_success() or has_nathaniel_gain_weight()
+
 var steve_learning_enabled := false
 var steve_learned_skill := ""
+enum YingziVersion { NONE, BILL, NATHANIEL }
+var steve_yingzi_version: YingziVersion = YingziVersion.NONE
+var steve_review_round := -1
+var steve_study_suspension: Callable
 
 func has_steve_learning() -> bool:
 	return steve_learning_enabled and has_general_skill("史蒂夫·UB") and not is_dead()
+
+func is_steve_study_suspended() -> bool:
+	return steve_study_suspension.is_valid() and steve_study_suspension.call()
+
+func has_steve_borrowed_skill(skill_id: String) -> bool:
+	return has_steve_learning() and steve_learned_skill == skill_id and not is_steve_study_suspended()
+
+func has_steve_yingzi(version: YingziVersion) -> bool:
+	return has_steve_borrowed_skill("英姿") and steve_yingzi_version == version
 
 # I05q private server capabilities for 6.20 杰克·伯德; NOT in GENERAL_STATE_FIELDS.
 var jack_bird_fear_enabled := false
@@ -93,16 +162,16 @@ var jack_bird_blood_enabled := false
 var jack_bird_sqrt2_active := false
 
 func has_jack_bird_fear() -> bool:
-	return jack_bird_fear_enabled and has_general_skill("杰克·伯德") and not is_dead() and not unit_disappeared
+	return (jack_bird_fear_enabled and has_general_skill("杰克·伯德")) or has_steve_borrowed_skill("大家都怕我")
 
 func has_jack_bird_math_rep() -> bool:
 	return jack_bird_math_rep_enabled and has_general_skill("杰克·伯德") and not is_dead() and not unit_disappeared
 
 func has_jack_bird_calc() -> bool:
-	return jack_bird_calc_enabled and has_general_skill("杰克·伯德") and not is_dead() and not unit_disappeared
+	return ((jack_bird_calc_enabled and has_general_skill("杰克·伯德")) or has_steve_borrowed_skill("数学计算")) and not is_dead() and not unit_disappeared
 
 func has_jack_bird_blood() -> bool:
-	return jack_bird_blood_enabled and has_general_skill("杰克·伯德") and not is_dead() and not unit_disappeared
+	return ((jack_bird_blood_enabled and has_general_skill("杰克·伯德")) or has_steve_borrowed_skill("血之计算")) and not is_dead() and not unit_disappeared
 
 func has_active_jack_bird_sqrt2() -> bool:
 	return jack_bird_sqrt2_active and has_jack_bird_math_rep()
@@ -147,10 +216,33 @@ var tim_equip_nullified := false
 var tim_borrowed_yourong_turn := -1
 
 func has_tim_breath() -> bool:
-	return tim_breath_enabled and has_general_skill("蒂姆·斯哈") and not is_dead() and not unit_disappeared
+	return not is_dead() and not unit_disappeared \
+		and ((tim_breath_enabled and has_general_skill("蒂姆·斯哈")) or has_steve_borrowed_skill("呼吸"))
 
 func has_tim_penalty() -> bool:
-	return tim_penalty_enabled and has_general_skill("蒂姆·斯哈") and not is_dead() and not unit_disappeared
+	return not is_dead() and not unit_disappeared \
+		and ((tim_penalty_enabled and has_general_skill("蒂姆·斯哈")) or has_steve_borrowed_skill("惩罚游戏"))
+
+# I05p private server capabilities for 6.11 卢卡斯·托克; NOT in GENERAL_STATE_FIELDS.
+var lucas_interject_enabled := false
+var lucas_buqu_enabled := false
+# Per-turn 【不屈】 buffer: turn_id -> {"amount": int, "source": Player, "element": int}.
+# Cleared on settlement, Sage restoration, and death reset (not a passive cached copy).
+var buqu_records: Dictionary = {}
+
+func has_lucas_interject() -> bool:
+	return lucas_interject_enabled and has_general_skill("卢卡斯·托克") and not is_dead() and not unit_disappeared
+
+func has_lucas_buqu() -> bool:
+	return lucas_buqu_enabled and has_general_skill("卢卡斯·托克") and not is_dead() and not unit_disappeared
+
+func pending_buqu_amount(current_turn_id: int = -1) -> int:
+	if current_turn_id >= 0:
+		return int(buqu_records.get(current_turn_id, {}).get("amount", 0))
+	var total := 0
+	for rec in buqu_records.values():
+		total += int(rec.get("amount", 0))
+	return total
 
 func equipment_nullified() -> bool:
 	return philipp_sealed or tim_equip_nullified
@@ -159,13 +251,13 @@ func has_general_skill(expected_general: String) -> bool:
 	return not philipp_sealed and general_name == expected_general
 
 func has_philipp_lantern() -> bool:
-	return philipp_lantern_enabled and has_general_skill("菲利普·霓虹")
+	return (philipp_lantern_enabled and has_general_skill("菲利普·霓虹")) or has_steve_borrowed_skill("九莲宝灯")
 
 var philipp_english_enabled := false
 var philipp_english_round := -1
 
 func has_philipp_english() -> bool:
-	return philipp_english_enabled and has_general_skill("菲利普·霓虹")
+	return (philipp_english_enabled and has_general_skill("菲利普·霓虹")) or has_steve_borrowed_skill("日式英语")
 
 var philipp_han_enabled := false
 var philipp_han_marks := 0
@@ -173,13 +265,15 @@ var philipp_han_pending_marks := 0
 var philipp_han_paid_turn := -1
 
 func has_philipp_han() -> bool:
-	return philipp_han_enabled and has_general_skill("菲利普·霓虹")
+	return (philipp_han_enabled and has_general_skill("菲利普·霓虹")) or has_steve_borrowed_skill("下番")
 
 # I05h: Tony server capabilities (not general-card state) and basketball marks/status.
 var tony_basketball_enabled := false
 var tony_match_enabled := false
 var basketball_marks := 0
 var playing_basketball := false
+var steve_basketball_marks := 0
+var playing_steve_basketball := false
 var tony_match_round := -1
 
 func has_tony_basketball() -> bool:
@@ -195,6 +289,18 @@ func gain_basketball_marks(amount: int, enter_playing: bool = false) -> void:
 	if enter_playing or general_name == "托尼·巴斯基得博":
 		playing_basketball = true
 
+func gain_steve_basketball_marks(amount: int) -> void:
+	if amount <= 0 or is_dead() or unit_disappeared:
+		return
+	steve_basketball_marks += amount
+	playing_steve_basketball = true
+
+func total_basketball_marks() -> int:
+	return basketball_marks + steve_basketball_marks
+
+func has_playing_basketball_status() -> bool:
+	return playing_basketball or playing_steve_basketball
+
 # I05k: Christine server capabilities (not general-card state) and per-turn skill disable registry.
 var christine_yourong_enabled := false
 var christine_ei_enabled := false
@@ -203,10 +309,12 @@ var christine_ei_used_turn := -1
 var ei_disabled_skills: Dictionary = {}
 
 func has_christine_yourong() -> bool:
-	return christine_yourong_enabled and has_general_skill("克莉丝汀·艾") and not is_dead() and not unit_disappeared
+	return not is_dead() and not unit_disappeared \
+		and ((christine_yourong_enabled and has_general_skill("克莉丝汀·艾")) or has_steve_borrowed_skill("有容"))
 
 func has_christine_ei() -> bool:
-	return christine_ei_enabled and has_general_skill("克莉丝汀·艾") and not is_dead() and not unit_disappeared
+	return not is_dead() and not unit_disappeared \
+		and ((christine_ei_enabled and has_general_skill("克莉丝汀·艾")) or has_steve_borrowed_skill("èi"))
 
 func is_skill_disabled_by_ei(skill_id: String, current_turn_id: int) -> bool:
 	return current_turn_id >= 0 and int(ei_disabled_skills.get(skill_id, -1)) == current_turn_id
@@ -247,10 +355,10 @@ var heinrich_meme_uses := 0
 var heinrich_meme_bonus_uses: Array[int] = []
 
 func has_heinrich_meme() -> bool:
-	return heinrich_meme_enabled and has_general_skill("海因里希·迷因")
+	return (heinrich_meme_enabled and has_general_skill("海因里希·迷因")) or has_steve_borrowed_skill("玩烂梗")
 
 func has_heinrich_homophobia() -> bool:
-	return heinrich_homophobia_enabled and has_general_skill("海因里希·迷因")
+	return (heinrich_homophobia_enabled and has_general_skill("海因里希·迷因")) or has_steve_borrowed_skill("恐同")
 
 # I05e-2a: private server capability, not a restored general-card field.
 # Public opening and the actual Jiegui action/trigger are later gates.
@@ -275,16 +383,20 @@ var sally_first_dealt: Dictionary = {}
 var sally_first_taken := false
 
 func has_sally_lieqi() -> bool:
-	return sally_lieqi_enabled and has_general_skill("萨利·赛克斯") and not is_dead() and not unit_disappeared
+	return has_steve_borrowed_skill("猎奇") or (sally_lieqi_enabled and has_general_skill("萨利·赛克斯") and not is_dead() and not unit_disappeared)
 
 func has_sally_woman() -> bool:
+	if has_steve_borrowed_skill("女人"): return true
 	return sally_woman_enabled and has_general_skill("萨利·赛克斯") and not is_dead() and not unit_disappeared
 
+func sally_lieqi_bonus(target: Player) -> int:
+	return int(has_sally_lieqi() and not sally_first_dealt.has(target.get_instance_id()))
+
+func sally_woman_bonus(target: Player) -> int:
+	return int(has_sally_woman() and gender in ["male", "female"] and gender == target.gender)
+
 func sally_source_bonus(target: Player) -> int:
-	var bonus = 0
-	if has_sally_lieqi() and not sally_first_dealt.has(target.get_instance_id()): bonus += 1
-	if has_sally_woman() and gender in ["male", "female"] and gender == target.gender: bonus += 1
-	return bonus
+	return sally_woman_bonus(target) + sally_lieqi_bonus(target)
 
 func note_sally_damage_to(target: Player):
 	if not has_sally_lieqi(): return
@@ -296,8 +408,8 @@ func note_sally_damage_taken():
 	if has_sally_lieqi(): sally_first_taken = true
 
 func has_jiegui() -> bool:
-	return sally_jiegui_enabled and has_general_skill("萨利·赛克斯") \
-		and not is_dead() and not unit_disappeared
+	return not is_dead() and not unit_disappeared \
+		and ((sally_jiegui_enabled and has_general_skill("萨利·赛克斯")) or has_steve_borrowed_skill("姐贵"))
 
 # Effect qualification only: never synthesize an equipment instance, name claim,
 # attack-range bonus or Borrowed Sword target. A hidden weapon occupies the slot.
@@ -317,6 +429,38 @@ var simba_tuanfei_enabled := false
 var simba_emergency_enabled := false
 var tuanfei_extra_draws: int = 0
 var good_deed_marks: int = 0
+var steve_good_deed_marks: int = 0
+
+func total_good_deed_marks() -> int:
+	return good_deed_marks + steve_good_deed_marks
+
+func _good_deed_giver_is_steve(giver: Player) -> bool:
+	return is_instance_valid(giver) and giver.steve_learning_enabled and giver.general_name == "史蒂夫·UB"
+
+func good_deed_marks_from(giver: Player) -> int:
+	return steve_good_deed_marks if _good_deed_giver_is_steve(giver) else good_deed_marks
+
+func receive_good_deed_from(giver: Player) -> bool:
+	if is_dead() or unit_disappeared: return false
+	if _good_deed_giver_is_steve(giver):
+		steve_good_deed_marks += 1
+	else:
+		good_deed_marks += 1
+	hp += 1
+	return true
+
+func reclaim_good_deeds_from_source(giver: Player, target: Player, protect_target_hp: bool = false) -> int:
+	if is_dead() or unit_disappeared or not is_instance_valid(target) \
+			or target.is_dead() or target.unit_disappeared:
+		return 0
+	var from_steve := _good_deed_giver_is_steve(giver)
+	var amount := target.steve_good_deed_marks if from_steve else target.good_deed_marks
+	if amount <= 0: return 0
+	if from_steve: target.steve_good_deed_marks = 0
+	else: target.good_deed_marks = 0
+	if not protect_target_hp: target.lose_hp(amount)
+	heal(amount)
+	return amount
 
 # Numerical commits only. Callers authorize the skill, target and continuation;
 # no dying resolution or ordinary healing cap is hidden in the extra-HP grant.
@@ -337,7 +481,19 @@ func reclaim_good_deeds_from(target: Player, protect_target_hp: bool = false) ->
 	return amount
 
 func has_wanci() -> bool:
-	return simba_wanci_enabled and has_general_skill("辛巴·古德曼") and not is_dead()
+	return ((simba_wanci_enabled and has_general_skill("辛巴·古德曼")) or has_steve_borrowed_skill("万磁")) and not is_dead()
+
+func has_simba_deeds() -> bool:
+	return not is_dead() and not unit_disappeared \
+		and ((simba_good_deeds_enabled and has_general_skill("辛巴·古德曼")) or has_steve_borrowed_skill("做好事"))
+
+func has_simba_emergency() -> bool:
+	return not is_dead() and not unit_disappeared \
+		and ((simba_emergency_enabled and has_general_skill("辛巴·古德曼")) or has_steve_borrowed_skill("急救"))
+
+func has_simba_tuanfei() -> bool:
+	return not is_dead() \
+		and ((simba_tuanfei_enabled and has_general_skill("辛巴·古德曼")) or has_steve_borrowed_skill("团费"))
 
 func blocks_delayed_trick(sub: int) -> bool:
 	return has_wanci() and sub in [CardData.CardSubType.LIGHTNING, CardData.CardSubType.INDULGENCE,
@@ -366,13 +522,17 @@ var sunny_time_phase_dive_mode: int = 0
 var sunny_time_phase_dive_turn: int = -1
 
 func has_sunny_time_timeweave() -> bool:
-	return sunny_time_timeweave_enabled and has_general_skill("桑尼·泰姆") and not is_dead() and not unit_disappeared
+	return not is_dead() and not unit_disappeared \
+		and ((sunny_time_timeweave_enabled and has_general_skill("桑尼·泰姆")) or has_steve_borrowed_skill("时光交错"))
 
 func has_sunny_time_phase_dive() -> bool:
+	if has_steve_borrowed_skill("相位俯冲"):
+		return true
 	return sunny_time_phase_dive_enabled and has_general_skill("桑尼·泰姆") and not is_dead() and not unit_disappeared
 
 func has_sunny_time_fracture() -> bool:
-	return sunny_time_fracture_enabled and has_general_skill("桑尼·泰姆") and not is_dead() and not unit_disappeared
+	return not is_dead() and not unit_disappeared \
+		and ((sunny_time_fracture_enabled and has_general_skill("桑尼·泰姆")) or has_steve_borrowed_skill("时空断裂"))
 
 func active_phase_dive_mode(current_turn: int) -> int:
 	if not has_sunny_time_phase_dive() or sunny_time_phase_dive_turn != current_turn:
@@ -387,13 +547,14 @@ const GENERAL_STATE_FIELDS = ["general_name", "gender", "awoken", "sally_first_d
 	"sally_surgery_due_round",
 	"awake_choice", "awaken_effects_applied", "kneeling", "kneel_used", "facedown", "shensu_penalty",
 	"shensu_used_this_turn", "shensu_postponed_penalty", "prep_tokens", "fire_dragon_eggs", "jim_mountains_started", "jim_rebuild_pending",
-	"farm_empty_fields", "farm_good_fields", "farm_action_turn", "farm_hand_actions", "wrestle_round", "spy_used", "good_deed_marks", "tuanfei_extra_draws", "heinrich_meme_uses",
+	"farm_empty_fields", "farm_good_fields", "farm_action_turn", "farm_hand_actions", "wrestle_round", "spy_used", "good_deed_marks", "steve_good_deed_marks", "tuanfei_extra_draws", "heinrich_meme_uses",
 	"philipp_han_marks", "philipp_han_pending_marks", "philipp_han_paid_turn", "philipp_english_round", "nathaniel_slim", "nathaniel_extra_draw",
-	"nathaniel_wine_loss_turn", "nathaniel_wine_rescue_pending", "nathaniel_auto_wine_bonus",
+	"nathaniel_wine_loss_turn", "nathaniel_wine_rescue_pending", "nathaniel_auto_wine_bonus", "steve_native_nathaniel_form",
 	"jack_prestige", "jack_revenge_source_id", "_benny_damage_counts",
-	"basketball_marks", "playing_basketball", "tony_match_round",
+	"basketball_marks", "playing_basketball", "steve_basketball_marks", "playing_steve_basketball", "tony_match_round",
 	"christine_yourong_turn", "christine_ei_used_turn", "ei_disabled_skills",
-	"sunny_time_phase_dive_mode", "sunny_time_phase_dive_turn", "tim_borrowed_yourong_turn", "steve_learned_skill", "jack_bird_sqrt2_active"]
+	"sunny_time_phase_dive_mode", "sunny_time_phase_dive_turn", "tim_borrowed_yourong_turn", "steve_learned_skill",
+	"steve_yingzi_version", "steve_review_round", "steve_kneel_relearn_window", "jack_bird_sqrt2_active"]
 # I05c-3a: limited-skill state belongs to the general, identities do not.
 var spy_used := false
 # I05b-2a: general-card resources, restored by Sage; not physical cards.
@@ -475,6 +636,34 @@ var soul_blade_track_count: int = 0
 var kneeling: bool = false
 var kneel_used: bool = false
 
+var steve_kneel_relearn_window: bool = false
+
+func has_kneel_skill() -> bool:
+	return has_general_skill("布鲁斯·萨维奇") or has_steve_borrowed_skill("下跪")
+
+func has_zhuangbi() -> bool:
+	return not is_dead() and not unit_disappeared \
+		and (has_general_skill("史蒂芬·彼特先斯") or has_steve_borrowed_skill("装逼"))
+
+func has_paipian() -> bool:
+	return not is_dead() and not unit_disappeared \
+		and (has_general_skill("桑尼·斯派") or has_steve_borrowed_skill("拍片"))
+
+func has_corruption() -> bool:
+	return not is_dead() and not unit_disappeared \
+		and (has_general_skill("桑尼·斯派") or has_steve_borrowed_skill("贪污"))
+
+func has_peter_ignore() -> bool:
+	return not is_dead() and not unit_disappeared \
+		and (has_general_skill("彼得·伊茨·朗·欧弗·约尔·欧耳·麦·彼茨尼兹") or has_steve_borrowed_skill("关我屁事"))
+
+func has_peter_exclude() -> bool:
+	return not is_dead() and not unit_disappeared \
+		and (has_general_skill("彼得·伊茨·朗·欧弗·约尔·欧耳·麦·彼茨尼兹") or has_steve_borrowed_skill("关你屁事"))
+
+func is_kneeling() -> bool:
+	return kneeling and (general_name == "史蒂夫·UB" or has_general_skill("布鲁斯·萨维奇"))
+
 # 【贤者的加护】：贤者标记计数（3 个标记激活装备）；sage_activated = 激活后的保命能力
 var sage_tokens: int = 0
 var sage_activated: bool = false
@@ -540,7 +729,7 @@ var mount_plus: int = 0
 var _total_players: int = 5
 
 func paid_wine_strength() -> int:
-	return 2 if has_nathaniel_skills() else 1
+	return 2 if has_nathaniel_jiuchi() else 1
 
 func wine_attack_bonus() -> int:
 	if effective_weapon() == CardData.CardSubType.RAGING_AXE:
@@ -609,6 +798,7 @@ func mark_dead():
 	life_state = LifeState.DEAD
 
 func reset_death_state():
+	buqu_records.clear()
 	life_state = LifeState.DYING if hp <= 0 else LifeState.ACTIVE
 
 func capture_game_start_state():
@@ -618,6 +808,7 @@ func capture_game_start_state():
 		_game_start_state[field] = get(field)
 
 func restore_game_start_state():
+	buqu_records.clear()
 	heinrich_meme_counter.reset()
 	heinrich_meme_bonus_uses.clear()
 	general_reset_revision += 1
@@ -636,7 +827,7 @@ func restore_game_start_state():
 	hp = max_hp
 
 # 当前手牌上限（弃牌阶段用）：体力及现行技能/装备/【乘法】叠加加成。
-func hand_limit() -> int:
+func hand_limit(ignore_wumou: bool = false) -> int:
 	var bonus = 0 if equipment_nullified() else hand_limit_bonus
 	if simba_lord_skill_enabled and has_general_skill("辛巴·古德曼") and has_lord_skill_authority():
 		bonus += 2
@@ -645,10 +836,10 @@ func hand_limit() -> int:
 		bonus += 2
 	var base_limit: int
 	# 【下跪】状态（布鲁斯·萨维奇）：固定手牌上限 5（【无谋】失效）
-	if has_general_skill("布鲁斯·萨维奇") and kneeling:
+	if is_kneeling():
 		base_limit = 5
 	# 【无谋】锁定技（布鲁斯·萨维奇）：体力值小于体力上限时，手牌上限为 0
-	elif has_general_skill("布鲁斯·萨维奇") and hp < max_hp:
+	elif not ignore_wumou and has_wumou_limit():
 		base_limit = 0
 	else:
 		base_limit = hp + bonus
@@ -659,6 +850,10 @@ func hand_limit() -> int:
 			for _i in mult_count:
 				base_limit = mini(base_limit * x, 999999)
 	return base_limit
+
+func has_wumou_limit() -> bool:
+	return not is_kneeling() and hp < max_hp \
+		and (has_general_skill("布鲁斯·萨维奇") or has_steve_borrowed_skill("无谋"))
 
 # Server-only identity for physical arbitrary hand positions. Not general-card
 # state, public information, or an additional card/rule. Enabled lazily by a

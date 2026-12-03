@@ -130,9 +130,9 @@ func _refresh_commands() -> void:
 	shape.append(labels)
 	shape.append(UnitObservation.capture(game.unit_registry, game.players[input_owner()] if input_owner() >= 0 else null))
 	for p in game.players:
-		shape.append([p.hp, p.hand_size(), p.kneeling, p.kneel_used, p.is_dead(), p.farm_empty_fields, p.farm_good_fields, p.wrestle_round, p.spy_used, p.identity, p.identity_revealed, p.good_deed_marks, p.tuanfei_extra_draws])
-		shape.append([p.gender, PlayerObservation.sally_status(p), p.philipp_han_marks, p.philipp_han_pending_marks, p.philipp_sealed, p.basketball_marks, p.playing_basketball, p.tony_match_round])
-		shape.append([p.max_hp, PlayerObservation.nathaniel_status(p), p.wine_attack_bonus(), p.christine_yourong_turn, p.christine_ei_used_turn, p.active_ei_disabled_skills(), p.sunny_time_phase_dive_mode, p.sunny_time_phase_dive_turn, p.tim_equip_nullified, p.tim_borrowed_yourong_turn, p.has_active_jack_bird_sqrt2(), p.mount_enchant_summary()])
+		shape.append([p.hp, p.hand_size(), p.kneeling, p.kneel_used, p.is_dead(), p.farm_empty_fields, p.farm_good_fields, p.wrestle_round, p.spy_used, p.identity, p.identity_revealed, p.total_good_deed_marks(), p.tuanfei_extra_draws, game._can_release_kneel(p), game._kneel_conditions_met(p)])
+		shape.append([p.gender, PlayerObservation.sally_status(p), p.philipp_han_marks, p.philipp_han_pending_marks, p.philipp_sealed, p.basketball_marks, p.steve_basketball_marks, p.has_playing_basketball_status(), p.tony_match_round])
+		shape.append([p.max_hp, PlayerObservation.nathaniel_status(p), p.wine_attack_bonus(), p.christine_yourong_turn, p.christine_ei_used_turn, p.active_ei_disabled_skills(), p.sunny_time_phase_dive_mode, p.sunny_time_phase_dive_turn, p.tim_equip_nullified, p.tim_borrowed_yourong_turn, p.pending_buqu_amount(), p.steve_learned_skill, int(p.steve_yingzi_version), p.steve_native_nathaniel_form, p.steve_kneel_relearn_window, p.steve_review_round, p.jack_prestige, p.prep_tokens, p.fire_dragon_eggs, p.has_active_jack_bird_sqrt2(), p.mount_enchant_summary()])
 	var owner = input_owner()
 	var philipp_actions: Array[String] = []
 	var tony_actions: Array[String] = []
@@ -143,18 +143,17 @@ func _refresh_commands() -> void:
 	if owner >= 0 and root == null and not _targeting():
 		var actor: Player = game.players[owner]
 		if game._can_use_play_skill(actor) and not game._play_skill_execution_busy():
-			if actor.has_benny_follower_skill():
-				benny_can_place = not game._benny_follower_candidates(actor).is_empty()
-				benny_can_speak = not game._benny_speech_candidates(actor).is_empty()
-			if actor.tim_penalty_enabled:
+			benny_can_place = not game._benny_follower_candidates(actor).is_empty()
+			benny_can_speak = not game._benny_speech_candidates(actor).is_empty()
+			if actor.has_tim_penalty():
 				tim_can_penalty = game._can_use_tim_penalty(actor)
 			if actor.has_philipp_han() and game._skill_active_for_turn(actor, "下番") and (actor.hand_size() > 0 or actor.philipp_han_marks > 0):
 				philipp_actions.append("下番")
 			if actor.has_philipp_lantern() and game._skill_active_for_turn(actor, "九莲宝灯") and not game._philipp_lantern_targets(actor).is_empty():
 				philipp_actions.append("九莲宝灯")
-			if actor.has_tony_basketball() and game._skill_active_for_turn(actor, "篮球") and (actor.hand_size() > 0 or (actor.basketball_marks > 0 and not game._tony_give_targets(actor).is_empty())):
+			if game._has_basketball_gift_skill(actor) and game._skill_active_for_turn(actor, "篮球") and (actor.hand_size() > 0 or (game._basketball_marks_from(actor, actor) > 0 and not game._tony_give_targets(actor).is_empty())):
 				tony_actions.append("篮球")
-			if actor.tony_match_enabled and game._can_use_basketball_match(actor):
+			if actor.has_tony_match() and game._can_use_basketball_match(actor):
 				tony_actions.append("篮球比赛")
 			if actor.has_jack_bird_calc() and game._can_use_jack_bird_calc(actor):
 				jack_bird_actions.append("数学计算")
@@ -169,15 +168,18 @@ func _refresh_commands() -> void:
 	var gang_seats: Array[int] = []
 	var benny_dodge_orders: Array[int] = []
 	var benny_strike_orders: Array[int] = []
+	var lucas_interjects: Array[int] = []
 	var has_followers = not game._benny_followers.is_empty()
 	for p in game.players:
-		if p.jack_angle_enabled and game._can_start_jack_gang(p): gang_seats.append(p.seat_index)
+		if p.has_jack_gang() and game._can_start_jack_gang(p): gang_seats.append(p.seat_index)
+		if game._can_open_lucas_play_interject(p): lucas_interjects.append(p.seat_index)
 		if has_followers:
 			if game._benny_dodge_order_target(p) != null: benny_dodge_orders.append(p.seat_index)
 			if game._can_open_benny_strike_order(p): benny_strike_orders.append(p.seat_index)
 	shape.append(gang_seats)
 	shape.append(benny_dodge_orders)
 	shape.append(benny_strike_orders)
+	shape.append(lucas_interjects)
 	if shape == _last_shape: return
 	_last_shape = shape
 	_epoch += 1
@@ -214,7 +216,7 @@ func _refresh_commands() -> void:
 			if _declaration_target_allowed(unit): _add_command(owner, "target", game.unit_registry.id_for(unit))
 	# Out-of-turn 下跪 is not an AI decision. It gets a separate, owner-only input.
 	for p in game.players:
-		if p.general_name == "布鲁斯·萨维奇" and p.is_alive() and (p.kneeling or game._kneel_conditions_met(p)):
+		if p.is_alive() and (game._can_release_kneel(p) or game._kneel_conditions_met(p)):
 			_add_command(p.seat_index, "kneel", p.seat_index)
 	for seat in gang_seats:
 		_add_command(seat, "jack_gang", seat)
@@ -222,6 +224,8 @@ func _refresh_commands() -> void:
 		_add_command(seat, "benny_dodge", seat)
 	for seat in benny_strike_orders:
 		_add_command(seat, "benny_strike", seat)
+	for seat in lucas_interjects:
+		_add_command(seat, "lucas_interject", seat)
 
 func _add_command(seat: int, kind: String, value: Variant) -> String:
 	var token = "%d:%d" % [_epoch, _commands.size()]
@@ -257,6 +261,7 @@ func snapshot(seat: int, after_log: int = 0) -> Dictionary:
 	state["gang"] = ""
 	state["benny_dodge"] = ""
 	state["benny_strike"] = ""
+	state["lucas_interject"] = ""
 	for token in _commands:
 		var command: Dictionary = _commands[token]
 		if command.seat != seat: continue
@@ -265,6 +270,7 @@ func snapshot(seat: int, after_log: int = 0) -> Dictionary:
 		if command.kind == "jack_gang": state.gang = token
 		if command.kind == "benny_dodge": state.benny_dodge = token
 		if command.kind == "benny_strike": state.benny_strike = token
+		if command.kind == "lucas_interject": state.lucas_interject = token
 	for row in state.players:
 		var subject: Player = game.players[row.seat]
 		row["name"] = subject.player_name
@@ -286,7 +292,7 @@ func submit(seat: int, token: String) -> bool:
 	if not _commands.has(token): return false
 	var command: Dictionary = _commands[token]
 	if int(command.seat) != seat: return false
-	if command.kind not in ["kneel", "jack_gang", "benny_dodge", "benny_strike"] and seat != input_owner(): return false
+	if command.kind not in ["kneel", "jack_gang", "benny_dodge", "benny_strike", "lucas_interject"] and seat != input_owner(): return false
 	# Consume the whole view before invoking callbacks (including synchronous ones).
 	_commands.clear()
 	_last_shape.clear()
@@ -324,6 +330,8 @@ func submit(seat: int, token: String) -> bool:
 			game._perform_benny_dodge_order(game.players[seat])
 		"benny_strike":
 			game._perform_benny_strike_order(game.players[seat])
+		"lucas_interject":
+			game._perform_lucas_play_interject(game.players[seat])
 	return true
 
 func abort() -> void:

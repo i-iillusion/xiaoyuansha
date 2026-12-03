@@ -7,7 +7,9 @@ static func visible_identity(player: Player, viewer: Player = null) -> String:
 	return player.identity if player == viewer or player.identity_revealed else ""
 
 static func sally_status(player: Player) -> Dictionary:
-	if not SallySmokingState.enabled(player):
+	if not SallySmokingState._active_or_borrowed(player) \
+			and not (player.steve_learning_enabled and player.general_name == "史蒂夫·UB" \
+				and (player.sally_surgery_pending or player.sally_surgery_active)):
 		return {}
 	return {
 		"smoking": player.sally_smoke_active,
@@ -41,6 +43,42 @@ static func nathaniel_labels(status: Dictionary) -> Array[String]:
 	if status.extra_draw: labels.append("英姿：摸牌阶段多摸一张")
 	return labels
 
+static func steve_status(player: Player) -> Dictionary:
+	if not player.steve_learning_enabled and player.general_name != "史蒂夫·UB":
+		return {}
+	return {
+		"learned": player.steve_learned_skill,
+		"yingzi_version": int(player.steve_yingzi_version),
+		"native_nathaniel_form": player.steve_native_nathaniel_form,
+		"kneel_relearn_window": player.steve_kneel_relearn_window,
+		"review_round": player.steve_review_round,
+		"extra_draw": player.nathaniel_extra_draw,
+	}
+
+static func steve_labels(status: Dictionary) -> Array[String]:
+	if status.is_empty():
+		return []
+	var labels: Array[String] = []
+	var learned: String = str(status.get("learned", ""))
+	if learned.is_empty():
+		labels.append("已学习：无")
+	elif learned == "英姿":
+		var ver := int(status.get("yingzi_version", 0))
+		var suffix := "（比尔版）" if ver == int(Player.YingziVersion.BILL) else ("（纳撒尼尔版）" if ver == int(Player.YingziVersion.NATHANIEL) else "")
+		labels.append("已学习：英姿" + suffix)
+	else:
+		labels.append("已学习：" + learned)
+	var form := int(status.get("native_nathaniel_form", 0))
+	if form == 1:
+		labels.append("永久形态：英姿+增肥")
+	elif form == 2:
+		labels.append("永久形态：减肥+减肥成功")
+	if status.get("extra_draw", false):
+		labels.append("英姿：摸牌阶段多摸一张")
+	if status.get("kneel_relearn_window", false):
+		labels.append("⚠️ 下跪唯一解除窗口（换学将判负）")
+	return labels
+
 static func capture(players: Array, actor: Player, phase: int, revision: int) -> Dictionary:
 	var visible: Array = []
 	for p in players:
@@ -57,23 +95,27 @@ static func capture(players: Array, actor: Player, phase: int, revision: int) ->
 			"judgments": judgments, "chained": p.chained, "facedown": p.facedown})
 		if p.philipp_sealed: visible.back()["philipp_sealed"] = true
 		if p.tim_equip_nullified: visible.back()["tim_equip_nullified"] = true
-		if p.philipp_han_enabled and p.general_name == "菲利普·霓虹":
+		var buqu_pending: int = p.pending_buqu_amount()
+		if buqu_pending > 0: visible.back()["buqu_pending"] = buqu_pending
+		if p.has_philipp_han() or p.philipp_han_marks > 0 or p.philipp_han_pending_marks > 0:
 			visible.back()["han"] = p.philipp_han_marks
 			visible.back()["han_pending"] = p.philipp_han_pending_marks
-		if p.good_deed_marks > 0: visible.back()["good_deed_marks"] = p.good_deed_marks
+		if p.total_good_deed_marks() > 0: visible.back()["good_deed_marks"] = p.total_good_deed_marks()
 		if p.tuanfei_extra_draws > 0: visible.back()["tuanfei_extra_draws"] = p.tuanfei_extra_draws
-		if p.basketball_marks > 0: visible.back()["basketball_marks"] = p.basketball_marks
-		if p.playing_basketball: visible.back()["playing_basketball"] = true
+		if p.total_basketball_marks() > 0: visible.back()["basketball_marks"] = p.total_basketball_marks()
+		if p.has_playing_basketball_status(): visible.back()["playing_basketball"] = true
 		var disabled_skills = p.active_ei_disabled_skills()
 		if not disabled_skills.is_empty(): visible.back()["ei_disabled_skills"] = disabled_skills
 		if p.sunny_time_phase_dive_mode > 0 and p.has_sunny_time_phase_dive():
 			visible.back()["phase_dive_mode"] = p.sunny_time_phase_dive_mode
-		if p.jack_angle_enabled and p.general_name == "杰克·安格":
+		if (p.jack_angle_enabled and p.general_name == "杰克·安格") or p.has_jack_revenge() or p.has_jack_gang() or p.jack_prestige > 0:
 			visible.back()["jack_prestige"] = p.jack_prestige
 		var status = sally_status(p)
 		if not status.is_empty(): visible.back()["sally"] = status
 		var form = nathaniel_status(p)
 		if not form.is_empty(): visible.back()["nathaniel"] = form
+		var steve = steve_status(p)
+		if not steve.is_empty(): visible.back()["steve"] = steve
 		if p.has_active_jack_bird_sqrt2(): visible.back()["jack_bird_sqrt2"] = true
 		var ench: Dictionary = p.mount_enchant_summary()
 		if not ench.is_empty(): visible.back()["mount_enchants"] = ench

@@ -84,6 +84,8 @@ func run():
 	await check_math_rep_aoe_and_64_immunity()
 	await check_math_and_blood_calc_and_shield()
 	await check_mount_departures_meiyong_seal_and_tim()
+	await check_fear_revenge_preservation()
+	await check_steve_ub_q54_learning()
 	print("RESULT: %d asserts, %d failures" % [checks, failures])
 	quit(1 if failures > 0 else 0)
 
@@ -636,3 +638,118 @@ func check_mount_departures_meiyong_seal_and_tim():
 	await gt._perform_jack_bird_blood(jbt, {"slot": "mount_1", "types": ["减法"]})
 	check(timt.hp == 3, "I05q-Q4 Tim loses 1 HP if no non-hidden mount is eligible for Breath copy")
 	await dispose_game(gt)
+
+func check_fear_revenge_preservation():
+	# Case A: Jack Angle Revenge (1 -> 2) hijacked by Jack Bird still deals 2 dmg,
+	# spends Jack Angle's Revenge, and credits new Revenge attribution to Jack Bird.
+	var game := jb_fixture(self, 5)
+	var jb: Player = game.players[0]
+	var ja: Player = game.players[1]
+	var vic: Player = game.players[2]
+	var atk: Player = game.players[3]
+	var vic2: Player = game.players[4]
+	ja.general_name = "杰克·安格"
+	ja.jack_angle_enabled = true
+	ja.jack_revenge_source_id = vic.get_instance_id()
+	vic.general_name = "杰克·安格"
+	vic.jack_angle_enabled = true
+	var offered := []
+	game._jack_bird_fear_override = func(_j, victim, src, amt, _v):
+		offered.append([victim, src, amt])
+		return true
+	await game._deal_damage_result(ja, vic, 1, PHYSICAL)
+	check(offered.size() == 1 and offered[0][0] == vic and offered[0][1] == ja and offered[0][2] == 2
+		and vic.hp == 3 and ja.jack_revenge_source_id == 0 and ja.jack_prestige == 1
+		and vic.jack_revenge_source_id == jb.get_instance_id(),
+		"I05q-Q1 Fear preserves pre-hijack Jack Angle Revenge 2 dmg, consumes ja Revenge, and attributes vic Revenge to jb")
+
+	# Case B: Non-Revenge attacker hijacked by a hijacker holding Revenge still deals 1 dmg
+	# and does NOT consume or trigger the hijacker's own Revenge.
+	jb.jack_angle_enabled = true
+	jb.jack_revenge_source_id = vic2.get_instance_id()
+	vic2.general_name = "杰克·安格"
+	vic2.jack_angle_enabled = true
+	offered.clear()
+	await game._deal_damage_result(atk, vic2, 1, PHYSICAL)
+	check(offered.size() == 1 and offered[0][2] == 1 and vic2.hp == 4
+		and jb.jack_revenge_source_id == vic2.get_instance_id() and jb.jack_prestige == 0
+		and vic2.jack_revenge_source_id == jb.get_instance_id(),
+		"I05q-Q1 Fear hijack does not inject hijacker Revenge into non-Revenge base damage")
+	await dispose_game(game)
+
+func check_steve_ub_q54_learning():
+	# Part 1: Steve holding borrowed 【èi】 learns Fear / Math Calc / Blood Calc BEFORE 【èi】 check, losing 【èi】 interception.
+	var game := jb_fixture(self, 5)
+	var jb: Player = game.players[0]
+	var atk: Player = game.players[1]
+	var vic: Player = game.players[2]
+	var steve: Player = game.players[3]
+	var chris: Player = game.players[4]
+	steve.general_name = "史蒂夫·UB"
+	steve.steve_learning_enabled = true
+	steve.steve_learned_skill = "èi"
+	steve.hand.assign([CardBase.create(CardData.CardSubType.STRIKE), CardBase.create(CardData.CardSubType.DODGE)])
+	var m1 = CardBase.create(CardData.CardSubType.MOUNT_PLUS)
+	jb.equip_card_to_slot("mount_1", m1)
+	jb.hand.assign([CardBase.create(CardData.CardSubType.STRIKE), CardBase.create(CardData.CardSubType.DODGE)])
+	var ei_askers := []
+	var learned_at_ei := []
+	game._christine_ei_override = func(c, _a, sk, _v):
+		ei_askers.append([c, sk])
+		learned_at_ei.append(steve.steve_learned_skill)
+		return "hp"
+	game._jack_bird_fear_override = func(_j, _v, _s, _a, _val): return true
+
+	await game._deal_damage_result(atk, vic, 1, PHYSICAL)
+	check(ei_askers.is_empty() and steve.steve_learned_skill == "大家都怕我" and vic.hp == 4,
+		"UB-Q54 Fear teaches Steve before èi check, removing borrowed èi interception")
+
+	steve.steve_learned_skill = "èi"
+	await game._perform_jack_bird_calc(jb, {"slot": "mount_1", "type": "加法"})
+	check(ei_askers.is_empty() and steve.steve_learned_skill == "数学计算" and m1.has_math_enchant("加法"),
+		"UB-Q54 Math Calc teaches Steve before èi check, removing borrowed èi interception")
+
+	steve.steve_learned_skill = "èi"
+	await game._perform_jack_bird_blood(jb, {"slot": "mount_1", "types": ["减法"]})
+	check(ei_askers.is_empty() and steve.steve_learned_skill == "血之计算" and m1.has_math_enchant("减法"),
+		"UB-Q54 Blood Calc teaches Steve before èi check, removing borrowed èi interception")
+
+	# Part 2: Native Christine 【èi】 blocks each skill AFTER Steve already learned it; afterwards Steve learns 【èi】.
+	chris.general_name = "克莉丝汀·艾"
+	chris.christine_ei_enabled = true
+	chris.hp = 4
+	chris.hand.assign([CardBase.create(CardData.CardSubType.STRIKE), CardBase.create(CardData.CardSubType.STRIKE), CardBase.create(CardData.CardSubType.STRIKE)])
+	steve.steve_learned_skill = ""
+	ei_askers.clear()
+	learned_at_ei.clear()
+	vic.hp = 5
+	await game._deal_damage_result(atk, vic, 1, PHYSICAL)
+	check(ei_askers.size() == 1 and ei_askers[0] == [chris, "大家都怕我"]
+		and learned_at_ei[0] == "大家都怕我" and steve.steve_learned_skill == "èi",
+		"UB-Q54 native Christine èi on Fear sees Steve learned 大家都怕我 first, then teaches Steve èi")
+
+	ei_askers.clear()
+	learned_at_ei.clear()
+	jb.hand.assign([CardBase.create(CardData.CardSubType.STRIKE), CardBase.create(CardData.CardSubType.DODGE), CardBase.create(CardData.CardSubType.PEACH), CardBase.create(CardData.CardSubType.WINE)])
+	var calc_hand_before := jb.hand_size()
+	await game._perform_jack_bird_calc(jb, {"slot": "mount_1", "type": "乘法"})
+	check(ei_askers.size() == 1 and ei_askers[0] == [chris, "数学计算"]
+		and learned_at_ei[0] == "数学计算" and steve.steve_learned_skill == "èi"
+		and not m1.has_math_enchant("乘法") and jb.hand_size() == calc_hand_before,
+		"UB-Q54 native Christine èi on Math Calc sees Steve learned 数学计算 first, blocks calc cleanly, then teaches èi")
+
+	ei_askers.clear()
+	learned_at_ei.clear()
+	var max_before := jb.max_hp
+	await game._perform_jack_bird_blood(jb, {"slot": "mount_1", "types": ["除法"]})
+	check(ei_askers.size() == 1 and ei_askers[0] == [chris, "血之计算"]
+		and learned_at_ei[0] == "血之计算" and steve.steve_learned_skill == "èi"
+		and not m1.has_math_enchant("除法") and jb.max_hp == max_before,
+		"UB-Q54 native Christine èi on Blood Calc sees Steve learned 血之计算 first, blocks blood cleanly, then teaches èi")
+
+	# Part 3: 【数学课代表】 start trigger teaches same-region Steve.
+	jb.hp = 1
+	await game._run_jack_bird_start(jb, func(): return true)
+	check(jb.jack_bird_sqrt2_active and steve.steve_learned_skill == "数学课代表",
+		"UB-Q54 Math Rep turn-start activation teaches Steve 数学课代表")
+	await dispose_game(game)
