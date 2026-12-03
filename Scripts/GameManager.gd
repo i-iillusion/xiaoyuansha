@@ -50,7 +50,17 @@ const BENNY_SKILL_LOSS_TARGETS = {
 	# 肉林生效时不累计中伤，封锁时由系统直接扣上限。
 	"纳撒尼尔·艾尔可霍": [],
 	"卢卡斯·托克": ["等一下听我说"],
+	"亨利·瑟提": ["沙场豪情", "有备而来"],
 }
+var _henry_skill_owner := -1
+var _henry_skill_generation := 0
+var _henry_haoqing_override: Callable = Callable()
+var _henry_youbei_override: Callable = Callable()
+var _henry_quren_override: Callable = Callable()
+var _henry_xuyi_override: Callable = Callable()
+var _henry_qiangshou_targets_override: Callable = Callable()
+var _henry_qiangshou_strike_override: Callable = Callable()
+var _henry_borrowed_weapon_override: Callable = Callable()
 var _benny_skill_losses: Dictionary = {}
 var _benny_followers: Dictionary[Player, Player] = {}
 var _jack_bird_skill_owner := -1
@@ -1202,6 +1212,11 @@ func start_game():
 		var is_lucas = p.general_name == "卢卡斯·托克"
 		p.lucas_interject_enabled = is_lucas
 		p.lucas_buqu_enabled = is_lucas
+		var is_henry = p.general_name == "亨利·瑟提"
+		p.henry_haoqing_enabled = is_henry
+		p.henry_youbei_enabled = is_henry
+		p.henry_universal_slots_active = is_henry
+		p.henry_equip_slot_count = 6
 		p.steve_learning_enabled = p.general_name == "史蒂夫·UB"
 		p.max_hp = GeneralData.get_max_hp(p.general_name, player_count)
 		# Classic >=5 baseline: identity bonus is separate from
@@ -1446,7 +1461,7 @@ func _reset_turn_flags():
 		pl.nathaniel_auto_wine_bonus = 0
 		pl.shensu_used_this_turn = false  # 【神速】选2 标记每回合重置
 		pl.clear_expired_ei_disables(turn_manager.turn_id)
-		if pl.effective_weapon() != CardData.CardSubType.RAGING_AXE:
+		if not pl.has_effective_weapon(CardData.CardSubType.RAGING_AXE):
 			pl.consume_wine_bonus()
 
 # 判定阶段：结算判定区的延时锦囊（后放置的先判定）
@@ -2216,7 +2231,7 @@ func can_declare_basic(p: Player, sub: int) -> bool:
 		CardData.CardSubType.PEACH:
 			return p.hp < p.max_hp
 		CardData.CardSubType.WINE:
-			return turn_manager.can_play_wine(p.effective_weapon() == CardData.CardSubType.RAGING_AXE, ActorIdentity.key_for(players, unit_registry, p))
+			return turn_manager.can_play_wine(p.has_effective_weapon(CardData.CardSubType.RAGING_AXE), ActorIdentity.key_for(players, unit_registry, p))
 		CardData.CardSubType.STRIKE, CardData.CardSubType.FIRE_STRIKE, CardData.CardSubType.THUNDER_STRIKE:
 			return turn_manager.can_play_strike(p.strike_limit()) and not _get_strike_targets(p).is_empty()
 	return false
@@ -2254,9 +2269,9 @@ func get_trick_targets(p: Player, sub: int) -> Array[Player]:
 		if sub in [CardData.CardSubType.SNATCH, CardData.CardSubType.SUPPLY_SHORTAGE, CardData.CardSubType.BURNING_CAMP] and p.effective_distance_to(target) > 1.0 + 1e-9:
 			continue
 		if sub == CardData.CardSubType.DUEL and (not duel_targets.has(target)
-				or target.effective_armor() == CardData.CardSubType.ZHANQI or _awake_blocks(target, 2)):
+				or target.has_effective_armor(CardData.CardSubType.ZHANQI) or _awake_blocks(target, 2)):
 			continue
-		if sub == CardData.CardSubType.BORROWED_SWORD and (_equipment_resource_for_pick(target, "weapon") == null or _get_strike_targets(target).is_empty()):
+		if sub == CardData.CardSubType.BORROWED_SWORD and (not target.has_any_weapon() or _get_strike_targets(target).is_empty()):
 			continue
 		result.append(target)
 	return result
@@ -2413,7 +2428,8 @@ func _ai_sally_actions(owner: Player, view: Dictionary) -> Array:
 			choices.append({"skill":"sally_surgery", "priority":102})
 		if _skill_active_for_turn(owner, "抽烟") and SallySmokingState.can_smoke(owner) and own.hp > SallySmokingState.cost(owner):
 			choices.append({"skill":"sally_smoke", "priority":91, "fee":SallySmokingState.cost(owner)})
-	var armor = owner.get_equipment_card("armor")
+	var lion_slot := owner.find_equip_slot_for_sub(CardData.CardSubType.SILVER_LION)
+	var armor = owner.get_equipment_card(lion_slot) if not lion_slot.is_empty() else null
 	if owner.has_jiegui() and own.hp < own.max_hp and armor != null and armor.sub_type == CardData.CardSubType.SILVER_LION:
 		choices.append({"skill":"sally_lion", "priority":105, "resource":armor.get_instance_id()})
 	var strike_types = [CardData.CardSubType.STRIKE, CardData.CardSubType.FIRE_STRIKE, CardData.CardSubType.THUNDER_STRIKE]
@@ -2507,6 +2523,7 @@ func _ai_play_candidates(observation: Dictionary) -> Array:
 	var tim_penalty = _ai_tim_penalty_action(p, observation)
 	if not tim_penalty.is_empty(): choices.append(tim_penalty)
 	choices.append_array(_ai_jack_bird_actions(p, observation))
+	choices.append_array(_ai_henry_actions(p, observation))
 	if not _ai_simba_context.is_empty():
 		choices.append({"skill": "good_deed", "sub": -1, "target": -1, "priority": 96})
 	if _has_sunny_spy_play_skill(p):
@@ -2530,7 +2547,7 @@ func _ai_play_candidates(observation: Dictionary) -> Array:
 			elif sub == CardData.CardSubType.WINE:
 				# 保守意愿：有余牌且本阶段还能出杀时才喝一层，规则仍允许战斧继续叠酒。
 				if p.hand_size() >= 2 and p.wine_attack_bonus() == 0 \
-						and turn_manager.can_play_wine(p.effective_weapon() == CardData.CardSubType.RAGING_AXE, seat) \
+						and turn_manager.can_play_wine(p.has_effective_weapon(CardData.CardSubType.RAGING_AXE), seat) \
 						and turn_manager.can_play_strike(p.strike_limit()):
 					if not strike_targets_ready:
 						cached_strike_targets = _get_strike_targets(p)
@@ -2582,18 +2599,24 @@ func _ai_play_candidates(observation: Dictionary) -> Array:
 			if useful:
 				choices.append({"sub": sub, "target": -1, "priority": 60})
 	# 本批普通装备策略只填空槽；不反复替换装备/满槽坐骑消耗任意牌。
-	if not p.equipment.has("weapon"):
-		for sub in CardSelector.EQUIP_WEAPON:
-			if _has_play_card(p, sub) and _can_play_equipment_instance(p, sub):
-				choices.append({"sub": sub, "target": -1, "priority": 40})
-	if not p.equipment.has("armor"):
-		for sub in CardSelector.EQUIP_ARMOR:
-			if _has_play_card(p, sub) and _can_play_equipment_instance(p, sub):
-				choices.append({"sub": sub, "target": -1, "priority": 40})
-	if p.has_free_mount_slot():
-		for sub in CardSelector.EQUIP_MOUNT:
-			if _has_play_card(p, sub):
-				choices.append({"sub": sub, "target": -1, "priority": 40})
+	if p.henry_universal_slots_active:
+		if p.has_free_equip_slot():
+			for sub in CardSelector.EQUIP_WEAPON + CardSelector.EQUIP_ARMOR + CardSelector.EQUIP_MOUNT:
+				if _has_play_card(p, sub) and (Player.is_mount_sub(sub) or _can_play_equipment_instance(p, sub)):
+					choices.append({"sub": sub, "target": -1, "priority": 40})
+	else:
+		if not p.equipment.has("weapon"):
+			for sub in CardSelector.EQUIP_WEAPON:
+				if _has_play_card(p, sub) and _can_play_equipment_instance(p, sub):
+					choices.append({"sub": sub, "target": -1, "priority": 40})
+		if not p.equipment.has("armor"):
+			for sub in CardSelector.EQUIP_ARMOR:
+				if _has_play_card(p, sub) and _can_play_equipment_instance(p, sub):
+					choices.append({"sub": sub, "target": -1, "priority": 40})
+		if p.has_free_mount_slot():
+			for sub in CardSelector.EQUIP_MOUNT:
+				if _has_play_card(p, sub):
+					choices.append({"sub": sub, "target": -1, "priority": 40})
 	for action in choices:
 		action["actor"] = seat
 		action["revision"] = observation.revision
@@ -2647,6 +2670,10 @@ func _execute_ai_action(action: Dictionary):
 	if action.get("skill", "") == "jack_bird_blood":
 		if _ai_jack_bird_action_current(p, action):
 			await _perform_jack_bird_blood(p, action)
+		return
+	if action.get("skill", "") in ["henry_haoqing", "henry_youbei", "henry_qiangshou"]:
+		if _ai_henry_action_current(p, action):
+			await _execute_henry_ai_action(p, action)
 		return
 	if action.get("skill", "").begins_with("sally_"):
 		if not _ai_sally_action_current(p,action): return
@@ -2735,6 +2762,7 @@ func _run_ai_play(actor: Player):
 			if action.get("skill", "").begins_with("sally_"): return _ai_sally_action_current(actor, action)
 			if action.get("skill", "") == "tim_penalty": return _ai_tim_penalty_action_current(actor, action)
 			if action.get("skill", "") in ["jack_bird_calc", "jack_bird_blood"]: return _ai_jack_bird_action_current(actor, action)
+			if action.get("skill", "") in ["henry_haoqing", "henry_youbei", "henry_qiangshou"]: return _ai_henry_action_current(actor, action)
 			if target == null: return true
 			if not is_instance_valid(target) or not _has_damage_target_body(target) or not target.is_alive(): return false
 			if TargetIdentity.resolve_live(players, unit_registry, action.target) != target: return false
@@ -3006,7 +3034,7 @@ func _on_turn_ended(pid: int):
 		return
 	for p in players:
 		p.nathaniel_auto_wine_bonus = 0
-		if is_instance_valid(p) and p.effective_weapon() != CardData.CardSubType.RAGING_AXE:
+		if is_instance_valid(p) and not p.has_effective_weapon(CardData.CardSubType.RAGING_AXE):
 			p.consume_wine_bonus()
 	if not turn_manager._extra_frames.is_empty():
 		if await _maybe_timeweave_after_extra(pid):
@@ -3117,7 +3145,7 @@ func _run_corruption_batch(actor: Player, batch: ExtraDrawBatch, valid: Callable
 	_history_event("skill","%s 发动【贪污】"%actor.player_name,actor,[batch.owner])
 	if await _check_tim_breath(actor, "贪污", [batch.owner]) == CHOICE_INVALID or not valid.call(): return CHOICE_INVALID
 	while valid.call():
-		var result=await _do_ping_dian_once(actor,batch.owner,valid)
+		var result=await _do_ping_dian_once_with_quren(actor,batch.owner,valid)
 		if result==RPS_INVALID or not valid.call(): return CHOICE_INVALID
 		if result==RPS_LOSE:
 			_flip_character(actor)
@@ -3170,7 +3198,7 @@ func _selecting_strike_targets() -> bool:
 	return _is_multi_targeting or (_is_targeting and _targeting_card_sub in [CardData.CardSubType.STRIKE, CardData.CardSubType.FIRE_STRIKE, CardData.CardSubType.THUNDER_STRIKE])
 
 func _get_strike_targets(attacker: Player, ignore_distance: bool = false) -> Array[Player]:
-	var unlimited = ignore_distance or attacker.effective_weapon() == CardData.CardSubType.QILING_BOW
+	var unlimited = ignore_distance or attacker.has_effective_weapon(CardData.CardSubType.QILING_BOW)
 	var targets: Array[Player]
 	if unlimited:
 		targets = _get_all_alive_targets(attacker)
@@ -3186,7 +3214,7 @@ func _get_strike_targets(attacker: Player, ignore_distance: bool = false) -> Arr
 	for t in targets:
 		if not mountain_space.ids().is_empty() and ordinary_seat_distance(attacker,t) == LivingTable.UNREACHABLE:
 			continue
-		if t.effective_armor() != CardData.CardSubType.TENGJIA and not _is_bare_running(t) and not _awake_blocks(t, 1):
+		if not t.has_effective_armor(CardData.CardSubType.TENGJIA) and not _is_bare_running(t) and not _awake_blocks(t, 1):
 			filtered.append(t)
 	return filtered
 
@@ -3904,7 +3932,7 @@ func _on_multi_target_click(target: Player):
 		_update_debug("%s 处于【下跪】状态，不能成为目标！" % target.player_name)
 		return
 	# 【藤甲】：你不能成为【杀】的目标（方天画戟多目标同样生效）
-	if target.effective_armor() == CardData.CardSubType.TENGJIA:
+	if target.has_effective_armor(CardData.CardSubType.TENGJIA):
 		_update_debug("%s 的【藤甲】：不能成为【杀】的目标！" % target.player_name)
 		return
 	# 【觉醒】选择1：不能成为【杀】的目标（方天画戟多目标同样生效）
@@ -3977,7 +4005,7 @@ func _on_detail_equip_clicked(sub: CardData.CardSubType, owner_player: Player):
 	_start_sage_ping_mode(p)
 
 func _start_sage_ping_mode(p: Player):
-	if p.effective_armor() != CardData.CardSubType.SAGE_PROTECTION or p.sage_activated:
+	if not p.has_effective_armor(CardData.CardSubType.SAGE_PROTECTION) or p.sage_activated:
 		_update_debug("【贤者的加护】未装备或已激活")
 		return
 	if p.hand_size() <= 0:
@@ -4009,13 +4037,14 @@ func _on_sage_target_click(target: Player):
 
 # 核心拼点：弃一张手牌 → 与目标拼点（平局继续直到分出胜负）→ 赢则 +1 贤者标记；3 标记激活
 func _sage_ping(wearer: Player, target: Player) -> bool:
-	if wearer.effective_armor() != CardData.CardSubType.SAGE_PROTECTION or wearer.sage_activated:
+	if not wearer.has_effective_armor(CardData.CardSubType.SAGE_PROTECTION) or wearer.sage_activated:
 		return false
 	if wearer.hand_size() <= 0:
 		return false
 	if target == wearer or not target.is_alive() or _is_kneeling(target) or not _can_target_body(wearer, target):
 		return false
-	var original = wearer.get_equipment_card("armor")
+	var sage_slot := wearer.find_equip_slot_for_sub(CardData.CardSubType.SAGE_PROTECTION)
+	var original = wearer.get_equipment_card(sage_slot) if not sage_slot.is_empty() else null
 	var revision = turn_manager.get_context_revision()
 	var lifecycle = _dying_lifecycle_generation
 	var valid = func():
@@ -4023,8 +4052,8 @@ func _sage_ping(wearer: Player, target: Player) -> bool:
 			and lifecycle == _dying_lifecycle_generation and _has_character_body(wearer) and _has_character_body(target) \
 			and wearer.is_alive() and target != wearer and target.is_alive() \
 			and not _is_kneeling(target) and _can_target_body(wearer, target) \
-			and wearer.get_equipment_card("armor") == original \
-			and wearer.effective_armor() == CardData.CardSubType.SAGE_PROTECTION and not wearer.sage_activated
+			and not sage_slot.is_empty() and wearer.get_equipment_card(sage_slot) == original \
+			and wearer.has_effective_armor(CardData.CardSubType.SAGE_PROTECTION) and not wearer.sage_activated
 	if not await _select_hand_discard(wearer, 1, false, valid):
 		return false
 	_update_debug("%s 弃置一张手牌，与 %s 进行拼点（【贤者的加护】）" % [wearer.player_name, target.player_name])
@@ -4107,7 +4136,7 @@ func _prepare_heinrich_equipment(p: Player, card: CardBase, slot: String, previo
 		deck.discard(card)
 		_abandon_card_actions([action])
 		return {"proceed": false}
-	var name_conflict = not Player.MOUNT_SLOTS.has(slot) and equipment_pool.is_claimed(card.sub_type) \
+	var name_conflict = not Player.is_mount_sub(card.sub_type) and equipment_pool.is_claimed(card.sub_type) \
 		and not equipment_pool.is_claimed_original(card.sub_type, card)
 	if not p.is_alive() or name_conflict or p.equipment.get(slot, -1) != previous_sub \
 			or p.get_equipment_card(slot) != previous_card:
@@ -4153,7 +4182,7 @@ func _pay_and_place_equipment(p: Player, slot: String, sub: CardData.CardSubType
 		deck.discard(removed)
 	var action: CardActionEvent = prepared.action
 	if action == null: action = _record_card_action(p, incoming)
-	if not Player.is_mount_slot(slot): _claim_equipment_name(sub, incoming)
+	if not Player.is_mount_sub(int(sub)): _claim_equipment_name(sub, incoming)
 	if await _await_hand_awakening(p) == CHOICE_INVALID:
 		_abandon_card_actions([action])
 		return false
@@ -4474,7 +4503,7 @@ func execute_card_on_target(target: Player, sub: CardData.CardSubType):
 
 		CardData.CardSubType.BORROWED_SWORD:
 			var generation = _dying_lifecycle_generation
-			var weapon = _equipment_resource_for_pick(target, "weapon")
+			var weapon_snap := _player_weapons_snapshot(target)
 			var actions: Array[CardActionEvent] = []
 			if not await _consume_trick(p, sub, actions, [target]): return
 			# 第一目标确认时先提供预习；最终借刀才选择第二目标和计数。
@@ -4484,7 +4513,7 @@ func execute_card_on_target(target: Player, sub: CardData.CardSubType):
 					and _has_character_body(p) and _has_character_body(target) and p.is_alive() and target.is_alive() \
 					and not _is_kneeling(p) and not _is_kneeling(target)
 			var prep_valid = func():
-				return valid.call() and weapon != null and _equipment_resource_for_pick(target, "weapon") == weapon
+				return valid.call() and _player_weapons_unchanged(target, weapon_snap)
 			var replacements: Array = []
 			var roster: Array[Player] = []
 			var effect_sub = await _maybe_prep_fixed_effect(p, target, sub, prep_valid, replacements, false, roster)
@@ -4614,7 +4643,7 @@ func _steve_review_play_is_self_legal(p: Player, sub: CardData.CardSubType) -> b
 		CardData.CardSubType.PEACH:
 			return p.hp < p.max_hp
 		CardData.CardSubType.WINE:
-			return turn_manager.can_play_wine(p.effective_weapon() == CardData.CardSubType.RAGING_AXE, ActorIdentity.key_for(players, unit_registry, p))
+			return turn_manager.can_play_wine(p.has_effective_weapon(CardData.CardSubType.RAGING_AXE), ActorIdentity.key_for(players, unit_registry, p))
 		CardData.CardSubType.LIGHTNING:
 			return _trick_quota_available(p, sub) and not p.blocks_delayed_trick(sub) and not _has_delayed_card(p, sub)
 	return false
@@ -4897,7 +4926,7 @@ func _execute_single_strike(p: Player, target: Player, card: CardBase, sub: Card
 	if _is_mountain_body(target) and not _has_damage_target_body(target):
 		return false
 	# “无论是否合法”只越过选目标限制，不跳过响应和伤害防止。
-	if not ignore_target_restrictions and (target.effective_armor() == CardData.CardSubType.TENGJIA \
+	if not ignore_target_restrictions and (target.has_effective_armor(CardData.CardSubType.TENGJIA) \
 			or (not awakening_target_bound and _awake_blocks(target, 1)) or _is_bare_running(target) or _is_kneeling(target)):
 		return false
 	var imm_rev = turn_manager.get_context_revision()
@@ -4923,16 +4952,17 @@ func _execute_single_strike(p: Player, target: Player, card: CardBase, sub: Card
 	if result == EffectChain.ResponseResult.DODGED:
 		var actual = chain.target_player
 		_update_debug("%s → %s 被【闪】避" % [p.player_name, actual.player_name])
-		if p.is_alive() and actual.is_alive() and p.effective_weapon() == CardData.CardSubType.GUANSHI_AXE \
-				and p.mount_count() > 0 and actual.effective_armor() != CardData.CardSubType.QINGGANG_SHIELD:
-			var original_weapon = p.get_equipment_card("weapon")
+		if p.is_alive() and actual.is_alive() and p.has_effective_weapon(CardData.CardSubType.GUANSHI_AXE) \
+				and p.mount_count() > 0 and not actual.has_effective_armor(CardData.CardSubType.QINGGANG_SHIELD):
+			var guanshi_slot := p.find_equip_slot_for_sub(CardData.CardSubType.GUANSHI_AXE)
+			var original_weapon = p.get_equipment_card(guanshi_slot) if not guanshi_slot.is_empty() else null
 			var choice_valid = func():
 				return not _game_over and turn_manager.same_effect_context(strike_revision) \
 					and strike_generation == _dying_lifecycle_generation \
 					and _has_character_body(p) and p.is_alive() and _has_character_body(actual) and actual.is_alive() \
-					and chain.target_player == actual and p.effective_weapon() == CardData.CardSubType.GUANSHI_AXE \
-					and p.get_equipment_card("weapon") == original_weapon and p.mount_count() > 0 \
-					and actual.effective_armor() != CardData.CardSubType.QINGGANG_SHIELD
+					and chain.target_player == actual and p.has_effective_weapon(CardData.CardSubType.GUANSHI_AXE) \
+					and not guanshi_slot.is_empty() and p.get_equipment_card(guanshi_slot) == original_weapon and p.mount_count() > 0 \
+					and not actual.has_effective_armor(CardData.CardSubType.QINGGANG_SHIELD)
 			if not choice_valid.call():
 				return CHOICE_INVALID
 			_set_input_player(p)
@@ -4976,7 +5006,7 @@ func _execute_single_strike(p: Player, target: Player, card: CardBase, sub: Card
 
 func _prepare_strike_target(p: Player, target: Player, ignore_restrictions: bool, invalid_out: Array = [], awakening_target_bound: bool = false) -> bool:
 	# 【藤甲】：你不能成为【杀】的目标（目标选择已过滤，这里兜底防直调）
-	if not ignore_restrictions and target.effective_armor() == CardData.CardSubType.TENGJIA:
+	if not ignore_restrictions and target.has_effective_armor(CardData.CardSubType.TENGJIA):
 		_update_debug("%s 的【藤甲】：不能成为【杀】的目标！" % target.player_name)
 		return false
 	# 【觉醒】选择1：不能成为【杀】的目标（兜底防直调）
@@ -4993,9 +5023,11 @@ func _prepare_strike_target(p: Player, target: Player, ignore_restrictions: bool
 
 	# 【烈火盾】vs【寒冰剑】：装备寒冰剑者杀装备烈火盾者 → 双方分别弃置这两张装备，再进行之后的结算
 	# 时机在雌雄/响应/伤害之前；装备弃置后寒冰剑的「防止伤害弃两张」不再触发
-	if p.effective_weapon() == CardData.CardSubType.ICE_SWORD and target.effective_armor() == CardData.CardSubType.LIEHUO_SHIELD:
-		var ice_sword = p.remove_equipment("weapon")
-		var fire_shield = target.remove_equipment("armor")
+	if p.has_effective_weapon(CardData.CardSubType.ICE_SWORD) and target.has_effective_armor(CardData.CardSubType.LIEHUO_SHIELD):
+		var ice_slot := p.find_equip_slot_for_sub(CardData.CardSubType.ICE_SWORD)
+		var fire_slot := target.find_equip_slot_for_sub(CardData.CardSubType.LIEHUO_SHIELD)
+		var ice_sword = p.remove_equipment(ice_slot) if not ice_slot.is_empty() else null
+		var fire_shield = target.remove_equipment(fire_slot) if not fire_slot.is_empty() else null
 		if ice_sword != null:
 			deck.discard(ice_sword)
 		if fire_shield != null:
@@ -5004,9 +5036,11 @@ func _prepare_strike_target(p: Player, target: Player, ignore_restrictions: bool
 		_sync_all_ui()
 
 	# 【青釭盾】vs【青釭剑】：装备青釭剑者杀装备青釭盾者 → 双方分别弃置这两张装备，再进行之后的结算
-	if p.effective_weapon() == CardData.CardSubType.QINGGANG_SWORD and target.effective_armor() == CardData.CardSubType.QINGGANG_SHIELD:
-		var qinggang_sword = p.remove_equipment("weapon")
-		var qinggang_shield = target.remove_equipment("armor")
+	if p.has_effective_weapon(CardData.CardSubType.QINGGANG_SWORD) and target.has_effective_armor(CardData.CardSubType.QINGGANG_SHIELD):
+		var qinggang_wslot := p.find_equip_slot_for_sub(CardData.CardSubType.QINGGANG_SWORD)
+		var qinggang_aslot := target.find_equip_slot_for_sub(CardData.CardSubType.QINGGANG_SHIELD)
+		var qinggang_sword = p.remove_equipment(qinggang_wslot) if not qinggang_wslot.is_empty() else null
+		var qinggang_shield = target.remove_equipment(qinggang_aslot) if not qinggang_aslot.is_empty() else null
 		if qinggang_sword != null:
 			deck.discard(qinggang_sword)
 		if qinggang_shield != null:
@@ -5015,11 +5049,11 @@ func _prepare_strike_target(p: Player, target: Player, ignore_restrictions: bool
 		_sync_all_ui()
 
 	# 雌雄双股剑：使用【杀】指定异性目标后，可令其选择：弃一张手牌 / 令你摸一张牌
-	# 时机在目标响应（出闪）之前，先于伤害结算（与方天画戟互斥武器，正常不会同时触发）
 	var homophobia = _heinrich_strike_choice_available(p, target)
 	if homophobia or (target.is_alive() and p.has_chixiong_effect() and p.is_opposite_gender_to(target) \
-			and target.effective_armor() != CardData.CardSubType.QINGGANG_SHIELD):
-		var original_weapon = p.get_equipment_card("weapon")
+			and not target.has_effective_armor(CardData.CardSubType.QINGGANG_SHIELD)):
+		var cx_slot := p.find_equip_slot_for_sub(CardData.CardSubType.CHIXIONG_SHUANGGU)
+		var original_weapon = p.get_equipment_card(cx_slot) if not cx_slot.is_empty() else p.get_equipment_card("weapon")
 		var virtual_source = p.has_virtual_chixiong_effect()
 		var source_general = p.general_name
 		var source_reset = p.general_reset_revision
@@ -5037,9 +5071,10 @@ func _prepare_strike_target(p: Player, target: Player, ignore_restrictions: bool
 					or target.general_reset_revision != target_reset or [p.gender, target.gender] != genders:
 				return false
 			if homophobia: return _heinrich_strike_choice_available(p, target)
+			var cur_cx_card = p.get_equipment_card(cx_slot) if not cx_slot.is_empty() else p.get_equipment_card("weapon")
 			return p.has_chixiong_effect() and p.has_virtual_chixiong_effect() == virtual_source \
-				and p.get_equipment_card("weapon") == original_weapon and p.is_opposite_gender_to(target) \
-				and target.effective_armor() != CardData.CardSubType.QINGGANG_SHIELD
+				and cur_cx_card == original_weapon and p.is_opposite_gender_to(target) \
+				and not target.has_effective_armor(CardData.CardSubType.QINGGANG_SHIELD)
 		var activate = 1
 		if _is_human(p):
 			_set_input_player(p)
@@ -5090,7 +5125,7 @@ func _resolve_virtual_jiegui_chixiong(p: Player, target: Player, valid: Callable
 
 func _heinrich_strike_choice_available(source: Player, target: Player) -> bool:
 	# I05f-2-Q3: called after equipment clashes, including during revalidation.
-	return source.has_heinrich_homophobia() and source.is_alive() and not source.equipment.has("weapon") \
+	return source.has_heinrich_homophobia() and source.is_alive() and not source.has_any_weapon() \
 		and players.has(target) and target.is_alive() and source.gender in ["male", "female"] and source.gender == target.gender
 
 # 【方天画戟】多目标杀：一次打出、逐目标结算。
@@ -5303,7 +5338,7 @@ func play_card(sub: CardData.CardSubType):
 				return
 
 			# 方天画戟：进入多目标选择模式（攻击范围内任意数量角色）
-			if p.effective_weapon() == CardData.CardSubType.FANGTIAN_HALBERD:
+			if p.has_effective_weapon(CardData.CardSubType.FANGTIAN_HALBERD):
 				_enter_multi_target_mode(sub)
 			else:
 				_enter_targeting_mode(sub)
@@ -5523,6 +5558,12 @@ func play_card(sub: CardData.CardSubType):
 			_enter_targeting_mode(sub)
 
 		CardData.CardSubType.LIANNU, CardData.CardSubType.ZHUGE_LIANNU, CardData.CardSubType.QINGLONG_BLADE, CardData.CardSubType.ZHANGBA_SPEAR, CardData.CardSubType.CHIXIONG_SHUANGGU, CardData.CardSubType.ICE_SWORD, CardData.CardSubType.QINGGANG_SWORD, CardData.CardSubType.GUDING_BLADE, CardData.CardSubType.GUANSHI_AXE, CardData.CardSubType.QILING_BOW, CardData.CardSubType.POFENG_SPEAR, CardData.CardSubType.FANGTIAN_HALBERD, CardData.CardSubType.FATE_BLADE, CardData.CardSubType.GOU_LIAN_CLAW, CardData.CardSubType.BLOODTHIRSTY_BLADE, CardData.CardSubType.CALAMITY_SWORD, CardData.CardSubType.HEAL_STAFF, CardData.CardSubType.RAGING_AXE, CardData.CardSubType.SOUL_BLADE:
+			if p.henry_universal_slots_active:
+				await _play_universal_equipment(p, sub)
+				return
+			if not p.available_equip_slots().has("weapon"):
+				_update_debug("武器栏已弃置，无法装备")
+				return
 			# 装备武器（全场唯一：每种武器只有一张，装备过即永久占用）
 			if not _can_play_equipment_instance(p, sub):
 				_update_debug("【%s】名称已占用；只能再装备未弃置的同一原牌" % CardData.get_type_name(sub))
@@ -5583,6 +5624,12 @@ func play_card(sub: CardData.CardSubType):
 			_reset_play_countdown_if_p0()
 
 		CardData.CardSubType.RENWANG_DUN, CardData.CardSubType.BAIHUA_SKIRT, CardData.CardSubType.QIXING_PAO, CardData.CardSubType.SILVER_LION, CardData.CardSubType.SHENGGUANG_BAIYI, CardData.CardSubType.BAGUA_ZHEN, CardData.CardSubType.TENGJIA, CardData.CardSubType.ZHANQI, CardData.CardSubType.LIEHUO_SHIELD, CardData.CardSubType.QINGGANG_SHIELD, CardData.CardSubType.THORN_ARMOR, CardData.CardSubType.CALAMITY_ROBE, CardData.CardSubType.SAGE_PROTECTION:
+			if p.henry_universal_slots_active:
+				await _play_universal_equipment(p, sub)
+				return
+			if not p.available_equip_slots().has("armor"):
+				_update_debug("防具栏已弃置，无法装备")
+				return
 			# 装备防具（全场唯一：每种防具一局只有一张，装备过即永久占用）
 			if not _can_play_equipment_instance(p, sub):
 				_update_debug("【%s】名称已占用；只能再装备未弃置的同一原牌" % CardData.get_type_name(sub))
@@ -5643,6 +5690,9 @@ func play_card(sub: CardData.CardSubType):
 			_reset_play_countdown_if_p0()
 
 		CardData.CardSubType.MOUNT_PLUS, CardData.CardSubType.MOUNT_MINUS, CardData.CardSubType.MULE_PLUS, CardData.CardSubType.MULE_MINUS:
+			if p.henry_universal_slots_active:
+				await _play_universal_equipment(p, sub)
+				return
 			# 装备坐骑：有空槽自动装入；槽满（4/4）可选择顶掉任意一匹
 			# C-S3/E-04：普通坐骑及两种劣马均不打开抢先阻止窗口。
 			var target_slot: String = ""
@@ -5698,7 +5748,7 @@ func play_card(sub: CardData.CardSubType):
 			if _game_over or not p.is_alive() or not turn_manager.can_play_card() \
 					or _play_actor() != p \
 					or turn_manager.get_context_revision() != play_context \
-					or not Player.is_mount_slot(target_slot) or not mount_snapshot.has(target_slot) \
+					or not (Player.is_mount_slot(target_slot) or Player.is_universal_slot(target_slot)) or not mount_snapshot.has(target_slot) \
 					or not p.equipment.has(target_slot):
 				return
 			var selected_mount: Dictionary = mount_snapshot[target_slot]
@@ -5746,7 +5796,7 @@ func play_card(sub: CardData.CardSubType):
 			if not _pending_steve_prep_learners.is_empty():
 				await _flush_steve_prep_learners()
 			_update_debug("%s 用【%s】顶掉了%s的【%s】（坐骑 +%d 匹 -%d 匹，共 %d/%d）" % [
-				p.player_name, CardData.get_type_name(sub), Player.EQUIP_SLOT_NAMES[target_slot],
+				p.player_name, CardData.get_type_name(sub), Player.slot_display_name(target_slot),
 				CardData.get_type_name(old_sub), p.mount_plus, p.mount_minus, p.mount_count(), p.available_mount_slots().size()
 			])
 			_sync_all_ui()
@@ -5816,7 +5866,7 @@ func _resolve_paid_aoe(p: Player, required_sub: CardData.CardSubType, card_name:
 		if immune == 1: continue
 
 		# 【仁王盾】：南蛮入侵和万箭齐发对你无效（锁定技；判定在无懈询问之前，青釭剑只对杀生效不例外）
-		if target.effective_armor() == CardData.CardSubType.RENWANG_DUN:
+		if target.has_effective_armor(CardData.CardSubType.RENWANG_DUN):
 			_update_debug("%s 的【仁王盾】使【%s】对你无效！" % [target.player_name, card_name])
 			continue
 		# Q13: awakening was checked when the whole audience was declared.
@@ -6488,13 +6538,13 @@ func _choose_borrowed_second_target(user: Player, first: Player, allowed: Callab
 	var revision = turn_manager.get_context_revision()
 	var generation = _dying_lifecycle_generation
 	if first == null or user == null or not _has_character_body(first) or not _has_character_body(user): return CHOICE_INVALID
-	var weapon = _equipment_resource_for_pick(first, "weapon")
+	var weapon_snap := _player_weapons_snapshot(first)
 	var candidates = _get_strike_targets(first)
 	var valid = func():
 		return not _game_over and generation == _dying_lifecycle_generation \
 			and revision == turn_manager.get_context_revision() and _has_character_body(user) and _has_character_body(first) \
 			and user != first and user.is_alive() and first.is_alive() and not _is_kneeling(user) and not _is_kneeling(first) \
-			and weapon != null and _equipment_resource_for_pick(first, "weapon") == weapon \
+			and _player_weapons_unchanged(first, weapon_snap) \
 			and candidates == _get_strike_targets(first) and (not allowed.is_valid() or allowed.call())
 	if not valid.call() or candidates.is_empty(): return CHOICE_INVALID
 	var selected: int
@@ -6544,21 +6594,30 @@ func _choose_borrowed_strike(first: Player, second: Player, allowed: Callable, m
 
 # Q19/Q21：只选择本次杀的目标，不支付；固定目标不可取消。
 func _choose_borrowed_strike_targets(first: Player, second: Player, sub: int, allowed: Callable,
-		ignore_distance: bool = false, skill_name: String = "借刀", keep_extras_on_timeout: bool = true) -> Variant:
+		ignore_distance: bool = false, skill_name: String = "借刀", keep_extras_on_timeout: bool = true,
+		extra_targets_ignore_distance: bool = true) -> Variant:
 	if first == null or second == null or not _has_character_body(first): return CHOICE_INVALID
 	var revision = turn_manager.get_context_revision()
 	var generation = _dying_lifecycle_generation
-	var weapon = _equipment_resource_for_pick(first, "weapon")
+	var fang_slot := first.find_equip_slot_for_sub(CardData.CardSubType.FANGTIAN_HALBERD)
+	var weapon = _equipment_resource_for_pick(first, fang_slot) if not fang_slot.is_empty() else null
 	var snapshot = HandSelection.new(first)
-	var candidates = _get_strike_targets(first, ignore_distance)
+	var primary_legal = _get_strike_targets(first, ignore_distance)
+	var extra_legal = primary_legal if (not ignore_distance or extra_targets_ignore_distance) else _get_strike_targets(first, false)
+	var candidates: Array = [second]
+	for t in extra_legal:
+		if t != second and not candidates.has(t): candidates.append(t)
 	var valid = func():
+		var cur_fang = _equipment_resource_for_pick(first, fang_slot) if not fang_slot.is_empty() else null
+		var cur_primary = _get_strike_targets(first, ignore_distance)
+		var cur_extra = cur_primary if (not ignore_distance or extra_targets_ignore_distance) else _get_strike_targets(first, false)
 		return not _game_over and generation == _dying_lifecycle_generation and turn_manager.same_effect_context(revision) \
-			and _has_character_body(first) and first.is_alive() and candidates == _get_strike_targets(first, ignore_distance) \
-			and _equipment_resource_for_pick(first, "weapon") == weapon \
+			and _has_character_body(first) and first.is_alive() and primary_legal == cur_primary and extra_legal == cur_extra \
+			and (weapon == null or cur_fang == weapon) \
 			and first.hand == snapshot.hand and first.determined_cards == snapshot.determined \
 			and HandPayment.has_card(first, sub) and (not allowed.is_valid() or allowed.call())
-	if not valid.call() or not candidates.has(second): return CHOICE_INVALID
-	if first.effective_weapon() != CardData.CardSubType.FANGTIAN_HALBERD: return [second]
+	if not valid.call() or not primary_legal.has(second): return CHOICE_INVALID
+	if not first.has_effective_weapon(CardData.CardSubType.FANGTIAN_HALBERD): return [second]
 	var selected: Variant = [second]
 	if _borrowed_extra_targets_override.is_valid():
 		selected = await _borrowed_extra_targets_override.call(first, second, candidates.duplicate())
@@ -6631,14 +6690,17 @@ func _resolve_paid_borrowed_sword(user: Player, first: Player, actions: Array[Ca
 	if user == null or first == null or not _has_character_body(user) or not _has_character_body(first):
 		_abandon_card_actions(actions)
 		return
-	var weapon = _equipment_resource_for_pick(first, "weapon")
+	var initial_wslots := first.get_weapon_slots()
+	var initial_weapons: Dictionary = {}
+	for ws in initial_wslots:
+		initial_weapons[ws] = _equipment_resource_for_pick(first, ws)
 	var second_confirmed: Array[bool] = [false]
 	var valid = func():
+		var same_weapons := not initial_wslots.is_empty() and initial_wslots.all(func(ws): return _equipment_resource_for_pick(first, ws) == initial_weapons[ws] and initial_weapons[ws] != null)
 		return not _game_over and generation == _dying_lifecycle_generation and turn_manager.same_effect_context(revision) \
 			and _has_character_body(user) and _has_character_body(first) and user != first \
 			and (user.is_alive() or (second_confirmed[0] and user.is_dead())) and first.is_alive() \
-			and not _is_kneeling(user) and not _is_kneeling(first) and weapon != null \
-			and _equipment_resource_for_pick(first, "weapon") == weapon and (not allowed.is_valid() or allowed.call())
+			and not _is_kneeling(user) and not _is_kneeling(first) and same_weapons and (not allowed.is_valid() or allowed.call())
 	if not valid.call() or not turn_manager.can_use("borrowed_sword", -1, quota_actor):
 		_abandon_card_actions(actions)
 		return
@@ -6678,7 +6740,13 @@ func _resolve_paid_borrowed_sword(user: Player, first: Player, actions: Array[Ca
 			_complete_card_actions(actions)
 			_sync_all_ui()
 			return
-		var loss_slots: Array[String] = ["weapon"]
+		var live_wslots := first.get_weapon_slots()
+		var chosen_wslot := live_wslots[0] if live_wslots.size() == 1 else await _ask_borrowed_weapon_slot(user, first, live_wslots, valid)
+		if chosen_wslot.is_empty() or not valid.call() or not live_wslots.has(chosen_wslot):
+			_abandon_card_actions(actions)
+			return
+		var target_weapon_res = initial_weapons.get(chosen_wslot, null)
+		var loss_slots: Array[String] = [chosen_wslot]
 		var boundary = await _before_external_card_loss(user, "borrowed_weapon", _equipment_loss_atoms(first, loss_slots), valid)
 		if boundary == CardLossTransaction.Outcome.INVALIDATED:
 			_abandon_card_actions(actions)
@@ -6687,8 +6755,8 @@ func _resolve_paid_borrowed_sword(user: Player, first: Player, actions: Array[Ca
 			_complete_card_actions(actions)
 			_sync_all_ui()
 			return
-		var taken = first.remove_equipment("weapon")
-		if taken != weapon:
+		var taken = first.remove_equipment(chosen_wslot)
+		if taken != target_weapon_res:
 			_abandon_card_actions(actions)
 			return
 		user.determined_cards.append(taken)
@@ -6720,16 +6788,19 @@ func _resolve_paid_borrowed_sword(user: Player, first: Player, actions: Array[Ca
 # 借刀要求的杀：固定目标及方天附加目标共用一次支付和完整结算。
 # targets是已确认的合法目标集合，本层不决定追加选择、超时或重新选人。
 func _resolve_borrowed_strike(first: Player, targets: Array, strike_sub: int, allowed: Callable,
-		ignore_distance: bool = false, consume_ordinary_quota: bool = false, tim_breath_skill: String = "", action_out: Array = []) -> int:
+		ignore_distance: bool = false, consume_ordinary_quota: bool = false, tim_breath_skill: String = "", action_out: Array = [], extra_damage: int = 0, extra_targets_ignore_distance: bool = true) -> int:
 	var revision = turn_manager.get_context_revision()
 	var generation = _dying_lifecycle_generation
 	if first == null or not _has_character_body(first) or not first.is_alive() or _game_over: return CHOICE_INVALID
 	if not allowed.call() or targets.is_empty() or not strike_sub in [CardData.CardSubType.STRIKE, CardData.CardSubType.FIRE_STRIKE, CardData.CardSubType.THUNDER_STRIKE]: return CHOICE_INVALID
-	if targets.size() > 1 and first.effective_weapon() != CardData.CardSubType.FANGTIAN_HALBERD: return CHOICE_INVALID
+	if targets.size() > 1 and not first.has_effective_weapon(CardData.CardSubType.FANGTIAN_HALBERD): return CHOICE_INVALID
 	var seen: Array[Player] = []
-	var legal = _get_strike_targets(first, ignore_distance)
-	for target in targets:
-		if not target is Player or not legal.has(target) or seen.has(target): return CHOICE_INVALID
+	var primary_legal = _get_strike_targets(first, ignore_distance)
+	var extra_legal = primary_legal if (not ignore_distance or extra_targets_ignore_distance) else _get_strike_targets(first, false)
+	for ti in targets.size():
+		var target = targets[ti]
+		var legal_set = primary_legal if ti == 0 else extra_legal
+		if not target is Player or not legal_set.has(target) or seen.has(target): return CHOICE_INVALID
 		seen.append(target)
 	var actor_key: Variant = null
 	if consume_ordinary_quota:
@@ -6743,7 +6814,7 @@ func _resolve_borrowed_strike(first: Player, targets: Array, strike_sub: int, al
 	deck.discard(card)
 	var strike_action = _record_card_action(first, card, CardActionEvent.Kind.USE, true, false, seen)
 	var rage = _rage_bonus(first)
-	var damage = 1 + first.consume_wine_bonus() + rage
+	var damage = 1 + maxi(0, extra_damage) + first.consume_wine_bonus() + rage
 	if await _before_philipp_english(strike_action, strike_action.sub_type, seen, damage) == CHOICE_INVALID \
 			or await _before_heinrich_card_effect(strike_action, strike_action.sub_type) == CHOICE_INVALID \
 			or await _record_strike_played(first) == CHOICE_INVALID or _game_over \
@@ -7114,7 +7185,7 @@ func _wrestling_duel_legal(owner: Player, source: Player) -> bool:
 	return is_instance_valid(source) and source != owner and _has_character_body(source) and source.is_alive() \
 		and owner.is_alive() and not _is_kneeling(source) and not _is_kneeling(owner) \
 		and _can_target_body(owner, source) and _mountain_allows_single_declaration(owner, source) \
-		and source.effective_armor() != CardData.CardSubType.ZHANQI and not _awake_blocks(source, 2)
+		and not source.has_effective_armor(CardData.CardSubType.ZHANQI) and not _awake_blocks(source, 2)
 
 func _resolve_wrestling_counter(owner: Player, source: Player) -> int:
 	# Q6/Q10/Q11: prevention remains committed even without a legal Duel target.
@@ -7244,7 +7315,7 @@ func _resolve_forced_steal_pick(attacker: Player, target: Player, is_snatch: boo
 		var card = _equipment_resource_for_pick(target, slot)
 		equips[slot] = card
 		choices.append({"zone": "equip", "slot": slot})
-		labels.append("%s：%s" % [Player.EQUIP_SLOT_NAMES[slot], CardData.get_type_name(target.equipment[slot])])
+		labels.append("%s：%s" % [Player.slot_display_name(slot), CardData.get_type_name(target.equipment[slot])])
 	for i in judgments.size():
 		choices.append({"zone": "judgment", "index": i})
 		labels.append("判定：" + judgments[i].card_name)
@@ -7394,7 +7465,7 @@ func _steal_equip(attacker: Player, target: Player, is_snatch: bool, card_name: 
 		if shielded == CHOICE_INVALID: return CHOICE_INVALID
 		if shielded == 1: return 0
 	# 持久状态由原牌在卸下/装备时保存恢复；入手不授予佩戴效果。
-	var had_math_one := not is_snatch and Player.is_mount_slot(slot) and not target.equipment_nullified() \
+	var had_math_one := not is_snatch and (Player.is_mount_slot(slot) or Player.is_universal_slot(slot)) and not target.equipment_nullified() \
 		and target.get_equipment_card(slot, false) != null and target.get_equipment_card(slot, false).math_enchant_count() == 1
 	var math_one_types: Array = target.get_equipment_card(slot, false).math_enchant_types() if had_math_one else []
 	var equipment_card = target.remove_equipment(slot)
@@ -7722,7 +7793,7 @@ func _show_equip_picker(target: Player, slots: Array[String], title: String = "�
 		var slot = candidates[i]
 		var btn = Button.new()
 		var sub = target.equipment[slot]
-		btn.text = "%s：%s" % [Player.EQUIP_SLOT_NAMES[slot], CardData.get_type_name(sub)]
+		btn.text = "%s：%s" % [Player.slot_display_name(slot), CardData.get_type_name(sub)]
 		btn.custom_minimum_size = Vector2(160, 44)
 		btn.pressed.connect(func(): answer.submit(i), CONNECT_ONE_SHOT)
 		hbox.add_child(btn)
@@ -7785,7 +7856,7 @@ func _show_mount_replace_picker(p: Player, allowed: Callable = Callable()) -> St
 	for i in candidates.size():
 		var slot = candidates[i]
 		var btn = Button.new()
-		btn.text = "%s：%s" % [Player.EQUIP_SLOT_NAMES[slot], CardData.get_type_name(p.equipment[slot])]
+		btn.text = "%s：%s" % [Player.slot_display_name(slot), CardData.get_type_name(p.equipment[slot])]
 		btn.custom_minimum_size = Vector2(160, 44)
 		btn.pressed.connect(func(): answer.submit(i), CONNECT_ONE_SHOT)
 		hbox.add_child(btn)
@@ -8198,7 +8269,7 @@ func _ask_guanshi(target_name: String, allowed: Callable = Callable()) -> int:
 
 # 贯石斧：选择弃置哪张坐骑牌（锚点居中弹窗；已确认发动，必须弃一匹，无取消）
 func _guanshi_mount_card(p: Player, slot: String) -> CardBase:
-	if not Player.MOUNT_SLOTS.has(slot):
+	if not p.available_mount_slots().has(slot):
 		return null
 	return p.get_hidden_equipment_card(slot) if p.equipment.get(slot, -1) == CardData.CardSubType.HIDDEN_EQUIPMENT else p.get_equipment_card(slot)
 
@@ -8251,7 +8322,7 @@ func _show_mount_discard_picker(p: Player, allowed: Callable = Callable()) -> St
 	for index in slots.size():
 		var slot = slots[index]
 		var btn = Button.new()
-		btn.text = "%s：%s" % [Player.EQUIP_SLOT_NAMES[slot], CardData.get_type_name(p.equipment[slot])]
+		btn.text = "%s：%s" % [Player.slot_display_name(slot), CardData.get_type_name(p.equipment[slot])]
 		btn.custom_minimum_size = Vector2(160, 44)
 		btn.pressed.connect(func(): answer.submit(index))
 		hbox.add_child(btn)
@@ -8501,7 +8572,7 @@ func _play_duel(attacker: Player, target: Player, ignore_distance: bool = false,
 		_update_debug("%s 距离 %s 为 %.2f，超出决斗距离 %d，无法发起【决斗】！" % [attacker.player_name, target.player_name, attacker.effective_distance_to(target), max_dist])
 		return
 	# 【战旗】：你不能成为【决斗】的目标（目标选择已拒绝，这里兜底防直调）
-	if not ignore_target_restrictions and target.effective_armor() == CardData.CardSubType.ZHANQI:
+	if not ignore_target_restrictions and target.has_effective_armor(CardData.CardSubType.ZHANQI):
 		_update_debug("%s 的【战旗】：不能成为【决斗】的目标！" % target.player_name)
 		return
 	# 【觉醒】选择2：不能成为【决斗】的目标（兜底防直调）
@@ -9259,7 +9330,7 @@ func _record_strike_played(p: Player) -> int:
 	var first := turn_manager.record_strike_played(ActorIdentity.key_for(players, unit_registry, p))
 	if await _await_hand_awakening(p) == CHOICE_INVALID or _game_over \
 			or generation != _dying_lifecycle_generation or revision != turn_manager.get_context_revision(): return CHOICE_INVALID
-	if first and p.is_alive() and p.effective_weapon() == CardData.CardSubType.QINGLONG_BLADE:
+	if first and p.is_alive() and p.has_effective_weapon(CardData.CardSubType.QINGLONG_BLADE):
 		var batch = _draw_blank_cards(p, 1)
 		_public_result("%s 发动【青龙偃月刀】：本回合首次使用或打出【杀】，摸一张牌（手牌 %d 张）" % [p.player_name, p.hand_size()])
 		if await _resolve_corruption_batch(batch) == CHOICE_INVALID or _game_over \
@@ -9270,7 +9341,7 @@ func _record_strike_played(p: Player) -> int:
 func _try_bagua_draw(p: Player) -> int:
 	if p == null or not p.is_alive():
 		return 0
-	if p.effective_armor() != CardData.CardSubType.BAGUA_ZHEN:
+	if not p.has_effective_armor(CardData.CardSubType.BAGUA_ZHEN):
 		return 0
 	var generation = _dying_lifecycle_generation
 	var revision = turn_manager.get_context_revision()
@@ -9290,9 +9361,10 @@ func _try_liehuo_nullify(p: Player, sub: CardData.CardSubType, allowed: Callable
 
 func _try_liehuo_nullify_result(p: Player, sub: CardData.CardSubType, allowed: Callable = Callable()) -> LiehuoOutcome:
 	if sub not in [CardData.CardSubType.SNATCH, CardData.CardSubType.DISMANTLE] \
-			or p == null or not p.is_alive() or p.effective_armor() != CardData.CardSubType.LIEHUO_SHIELD:
+			or p == null or not p.is_alive() or not p.has_effective_armor(CardData.CardSubType.LIEHUO_SHIELD):
 		return LiehuoOutcome.NOT_USED
-	var shield = p.get_equipment_card("armor")
+	var lh_slot := p.find_equip_slot_for_sub(CardData.CardSubType.LIEHUO_SHIELD)
+	var shield = p.get_equipment_card(lh_slot) if not lh_slot.is_empty() else null
 	var revision = turn_manager.get_context_revision()
 	var valid = func():
 		return not _game_over and p.is_alive() and _has_character_body(p) \
@@ -9304,7 +9376,8 @@ func _try_liehuo_nullify_result(p: Player, sub: CardData.CardSubType, allowed: C
 	if use == CHOICE_INVALID or not valid.call():
 		return LiehuoOutcome.INVALIDATED
 	# 原盾离区属于未能发动，不是取消整个拆/顺；保留C02既有行为。
-	if use != 1 or p.get_equipment_card("armor") != shield:
+	var cur_shield = p.get_equipment_card(lh_slot) if not lh_slot.is_empty() else null
+	if use != 1 or shield == null or cur_shield != shield:
 		return LiehuoOutcome.NOT_USED
 	p.lose_hp(1)
 	_public_result("%s 发动【烈火盾】：失去1点体力，【%s】对其无效（%d/%d）" % [p.player_name, CardData.get_type_name(sub), p.hp, p.max_hp])
@@ -9572,90 +9645,93 @@ func _on_chain_trigger(chain: EffectChain, event_name: String, subject: Player, 
 		record.lieqi_source_bonus_applied = subject.sally_lieqi_bonus(actual) > 0
 		record.woman_source_bonus_applied = subject.sally_woman_bonus(actual) > 0
 		data["value"] += subject.sally_source_bonus(actual)
-		var weapon = subject.effective_weapon()
-		var weapon_enabled = actual.effective_armor() != CardData.CardSubType.QINGGANG_SHIELD
-		if record.from_strike and weapon_enabled:
-			if weapon == CardData.CardSubType.ICE_SWORD and actual.hand_size() > 0:
-				# E03e-6-Q1：不足两张时弃置全部现有手牌。
-				var original_weapon = subject.get_equipment_card("weapon")
-				var revision = turn_manager.get_context_revision()
-				var hit_valid = func():
-					return not _game_over and not chain.is_cancelled \
-						and revision == turn_manager.get_context_revision() \
-						and _has_damage_target_body(actual) and actual.is_alive() and chain.target_player == actual
-				var choice_valid = func():
-					return hit_valid.call() and _has_character_body(subject) and subject.is_alive() \
-						and record.source == subject and subject.effective_weapon() == CardData.CardSubType.ICE_SWORD \
-						and subject.get_equipment_card("weapon") == original_weapon \
-						and actual.effective_armor() != CardData.CardSubType.QINGGANG_SHIELD
-				_set_input_player(subject)
-				var chosen = 1 if not _is_human(subject) else await _ask_ice_sword(actual.player_name, choice_valid)
-				if not hit_valid.call():
-					chain.is_cancelled = true
-					return true
-				if subject.is_dead():
-					record.refresh_source() # TIME-04：不发动寒冰，原伤害无源继续。
-					return false
-				if chosen == CHOICE_INVALID or not choice_valid.call():
-					chain.is_cancelled = true
-					return true
-				var discard_count = mini(2, actual.hand_size())
-				if chosen == 1 and discard_count > 0:
-					var boundary = await _before_external_card_loss(subject, "ice_sword", _hand_loss_atoms(actual, discard_count), choice_valid)
-					if boundary == CardLossTransaction.Outcome.INVALIDATED:
-						chain.continuation_invalid = true
-						return true
-					if boundary == CardLossTransaction.Outcome.PREVENTED: return true
-				if chosen == 1 and discard_count > 0 and _discard_hand_cards(actual, discard_count):
-					_public_result("%s 发动【寒冰剑】：防止本次伤害，弃置 %s %d张手牌" % [subject.player_name, actual.player_name, discard_count])
-					if await _await_hand_awakening(actual) == CHOICE_INVALID or not hit_valid.call():
-						chain.continuation_invalid = true
-					_sync_all_ui()
-					return true
-			if weapon == CardData.CardSubType.ZHANGBA_SPEAR:
-				var original_weapon = subject.get_equipment_card("weapon")
-				var revision = turn_manager.get_context_revision()
-				var hit_valid = func():
-					return not _game_over and not chain.is_cancelled \
-						and revision == turn_manager.get_context_revision() \
-						and _has_damage_target_body(actual) and actual.is_alive() and chain.target_player == actual
-				var choice_valid = func():
-					return hit_valid.call() and _has_character_body(subject) and subject.is_alive() \
-						and record.source == subject and subject.effective_weapon() == CardData.CardSubType.ZHANGBA_SPEAR \
-						and subject.get_equipment_card("weapon") == original_weapon \
-						and actual.effective_armor() != CardData.CardSubType.QINGGANG_SHIELD
-				var chosen = await _ask_zhangba_extra(subject, choice_valid)
-				if not hit_valid.call():
-					chain.is_cancelled = true
-					return true
-				# TIME-04：等待中来源最终死亡，不能发动/支付丈八，原杀余伤无源继续。
-				if subject.is_dead():
-					record.refresh_source()
-					return false
-				if chosen < 0 or not choice_valid.call():
-					chain.is_cancelled = true
-					return true
-				var extra = clampi(chosen, 0, 3)
-				if extra > 0:
-					var rage_before = _rage_bonus(subject)
-					subject.lose_hp(extra)
-					_update_debug("%s 流失 %d 点体力（发动【丈八蛇矛】，尚未造成伤害）" % [subject.player_name, extra])
-					if subject.is_dying() or subject.has_nathaniel_form_or_loss_watch():
-						if await _resolve_dying(subject, null, "zhangba", chain) == CHOICE_INVALID:
-							chain.continuation_invalid = true
-							return true
-					# 已付费用不回滚；救援后来源死亡/武器离区不撤销已付加伤。
+		var weapon_enabled = not actual.has_effective_armor(CardData.CardSubType.QINGGANG_SHIELD)
+		for wslot in subject.get_weapon_slots():
+			if subject.equipment_nullified() or not weapon_enabled:
+				break
+			var weapon = subject.equipment.get(wslot, -1)
+			if record.from_strike:
+				if weapon == CardData.CardSubType.ICE_SWORD and actual.hand_size() > 0:
+					# E03e-6-Q1：不足两张时弃置全部现有手牌。
+					var original_weapon = subject.get_equipment_card(wslot)
+					var revision = turn_manager.get_context_revision()
+					var hit_valid = func():
+						return not _game_over and not chain.is_cancelled \
+							and revision == turn_manager.get_context_revision() \
+							and _has_damage_target_body(actual) and actual.is_alive() and chain.target_player == actual
+					var choice_valid = func():
+						return hit_valid.call() and _has_character_body(subject) and subject.is_alive() \
+							and record.source == subject and subject.has_effective_weapon(CardData.CardSubType.ICE_SWORD) \
+							and subject.get_equipment_card(wslot) == original_weapon \
+							and not actual.has_effective_armor(CardData.CardSubType.QINGGANG_SHIELD)
+					_set_input_player(subject)
+					var chosen = 1 if not _is_human(subject) else await _ask_ice_sword(actual.player_name, choice_valid)
 					if not hit_valid.call():
 						chain.is_cancelled = true
 						return true
-					# 原始基础值已经含暴怒；只更新差额，不能重复加整个已损失体力。
-					var rage_delta = _rage_bonus(subject) - rage_before if not subject.is_dead() else 0
-					record.rage_bonus = maxi(0, record.rage_bonus + rage_delta)
-					data["value"] += extra + rage_delta
-			if weapon == CardData.CardSubType.GUDING_BLADE and actual.hand_size() == 0:
-				data["value"] += 1
-		if weapon_enabled and weapon == CardData.CardSubType.CALAMITY_SWORD:
-			data["value"] = maxi(data["value"] - 1, 0)
+					if subject.is_dead():
+						record.refresh_source() # TIME-04：不发动寒冰，原伤害无源继续。
+						return false
+					if chosen == CHOICE_INVALID or not choice_valid.call():
+						chain.is_cancelled = true
+						return true
+					var discard_count = mini(2, actual.hand_size())
+					if chosen == 1 and discard_count > 0:
+						var boundary = await _before_external_card_loss(subject, "ice_sword", _hand_loss_atoms(actual, discard_count), choice_valid)
+						if boundary == CardLossTransaction.Outcome.INVALIDATED:
+							chain.continuation_invalid = true
+							return true
+						if boundary == CardLossTransaction.Outcome.PREVENTED: return true
+					if chosen == 1 and discard_count > 0 and _discard_hand_cards(actual, discard_count):
+						_public_result("%s 发动【寒冰剑】：防止本次伤害，弃置 %s %d张手牌" % [subject.player_name, actual.player_name, discard_count])
+						if await _await_hand_awakening(actual) == CHOICE_INVALID or not hit_valid.call():
+							chain.continuation_invalid = true
+						_sync_all_ui()
+						return true
+				if weapon == CardData.CardSubType.ZHANGBA_SPEAR:
+					var original_weapon = subject.get_equipment_card(wslot)
+					var revision = turn_manager.get_context_revision()
+					var hit_valid = func():
+						return not _game_over and not chain.is_cancelled \
+							and revision == turn_manager.get_context_revision() \
+							and _has_damage_target_body(actual) and actual.is_alive() and chain.target_player == actual
+					var choice_valid = func():
+						return hit_valid.call() and _has_character_body(subject) and subject.is_alive() \
+							and record.source == subject and subject.has_effective_weapon(CardData.CardSubType.ZHANGBA_SPEAR) \
+							and subject.get_equipment_card(wslot) == original_weapon \
+							and not actual.has_effective_armor(CardData.CardSubType.QINGGANG_SHIELD)
+					var chosen = await _ask_zhangba_extra(subject, choice_valid)
+					if not hit_valid.call():
+						chain.is_cancelled = true
+						return true
+					# TIME-04：等待中来源最终死亡，不能发动/支付丈八，原杀余伤无源继续。
+					if subject.is_dead():
+						record.refresh_source()
+						return false
+					if chosen < 0 or not choice_valid.call():
+						chain.is_cancelled = true
+						return true
+					var extra = clampi(chosen, 0, 3)
+					if extra > 0:
+						var rage_before = _rage_bonus(subject)
+						subject.lose_hp(extra)
+						_update_debug("%s 流失 %d 点体力（发动【丈八蛇矛】，尚未造成伤害）" % [subject.player_name, extra])
+						if subject.is_dying() or subject.has_nathaniel_form_or_loss_watch():
+							if await _resolve_dying(subject, null, "zhangba", chain) == CHOICE_INVALID:
+								chain.continuation_invalid = true
+								return true
+						# 已付费用不回滚；救援后来源死亡/武器离区不撤销已付加伤。
+						if not hit_valid.call():
+							chain.is_cancelled = true
+							return true
+						# 原始基础值已经含暴怒；只更新差额，不能重复加整个已损失体力。
+						var rage_delta = _rage_bonus(subject) - rage_before if not subject.is_dead() else 0
+						record.rage_bonus = maxi(0, record.rage_bonus + rage_delta)
+						data["value"] += extra + rage_delta
+				if weapon == CardData.CardSubType.GUDING_BLADE and actual.hand_size() == 0:
+					data["value"] += 1
+			if weapon == CardData.CardSubType.CALAMITY_SWORD:
+				data["value"] = maxi(data["value"] - 1, 0)
 
 	if event_name == "before_take_damage":
 		if record.target_modifiers_applied:
@@ -9690,17 +9766,16 @@ func _on_chain_trigger(chain: EffectChain, event_name: String, subject: Player, 
 		record.refresh_source()
 		source = record.source
 		var ignore_armor = record.from_strike and not record.is_chain and source != null \
-			and source.effective_weapon() == CardData.CardSubType.QINGGANG_SWORD
-		var armor = subject.effective_armor()
+			and source.has_effective_weapon(CardData.CardSubType.QINGGANG_SWORD)
 		if not ignore_armor:
-			if (armor == CardData.CardSubType.QIXING_PAO and chain.damage_element != EffectChain.DamageType.PHYSICAL) \
-					or (armor == CardData.CardSubType.BAIHUA_SKIRT and subject.hp == 1):
+			if (subject.has_effective_armor(CardData.CardSubType.QIXING_PAO) and chain.damage_element != EffectChain.DamageType.PHYSICAL) \
+					or (subject.has_effective_armor(CardData.CardSubType.BAIHUA_SKIRT) and subject.hp == 1):
 				data["value"] = 0
 				return true
-			if armor == CardData.CardSubType.SILVER_LION or (record.from_strike and armor == CardData.CardSubType.ZHANQI):
-				data["value"] = mini(data["value"], 1)
-			if armor == CardData.CardSubType.CALAMITY_ROBE and chain.damage_element == EffectChain.DamageType.FIRE:
+			if subject.has_effective_armor(CardData.CardSubType.CALAMITY_ROBE) and chain.damage_element == EffectChain.DamageType.FIRE:
 				data["value"] += 1
+			if subject.has_effective_armor(CardData.CardSubType.SILVER_LION) or (record.from_strike and subject.has_effective_armor(CardData.CardSubType.ZHANQI)):
+				data["value"] = mini(data["value"], 1)
 		var fate_revision = turn_manager.get_context_revision()
 		var fate_valid = func():
 			return not _game_over and fate_revision == turn_manager.get_context_revision() \
@@ -9803,15 +9878,16 @@ func _on_chain_trigger(chain: EffectChain, event_name: String, subject: Player, 
 		if subject.is_dead() or not chain.target_player.is_alive():
 			return false
 		# EQ-06：首次达到阈值的整次伤害只激活，从下一次伤害才按点发动。
-		var soul_original = subject.get_equipment_card("weapon")
-		var soul_was_active = subject.effective_weapon() == CardData.CardSubType.SOUL_BLADE and subject.soul_blade_activated
+		var soul_slot := subject.find_equip_slot_for_sub(CardData.CardSubType.SOUL_BLADE)
+		var soul_original = subject.get_equipment_card(soul_slot) if not soul_slot.is_empty() else null
+		var soul_was_active = subject.has_effective_weapon(CardData.CardSubType.SOUL_BLADE) and subject.soul_blade_activated
 		_update_soul_blade_count(subject, chain.target_player, data["damage"])
 		if soul_was_active and record.from_strike and not record.is_chain and not _is_mountain_body(chain.target_player):
 			for point in data["damage"]:
 				if _game_over or post_revision != turn_manager.get_context_revision() \
 						or not _has_character_body(subject) or not _has_character_body(chain.target_player) \
 						or not subject.is_alive() or not chain.target_player.is_alive() \
-						or subject.get_equipment_card("weapon") != soul_original:
+						or soul_slot.is_empty() or subject.get_equipment_card(soul_slot) != soul_original:
 					chain.continuation_invalid = true
 					return true
 				if await _try_soul_blade(subject, chain.target_player) == CHOICE_INVALID:
@@ -9831,6 +9907,9 @@ func _on_chain_trigger(chain: EffectChain, event_name: String, subject: Player, 
 				return true
 			if _game_over: return true
 			if await _try_kaiwen_receive(subject, source, data["damage"]) == CHOICE_INVALID:
+				chain.continuation_invalid = true
+				return true
+			if await _try_henry_xuyi(record) == CHOICE_INVALID:
 				chain.continuation_invalid = true
 				return true
 		if await _try_jack_speak_up(record) == CHOICE_INVALID:
@@ -9903,16 +9982,17 @@ func _try_thorn_counter(victim: Player, source: Player, amount: int) -> int:
 		return 0
 	if not victim.is_alive() or not source.is_alive():
 		return 0
-	if victim.effective_armor() != CardData.CardSubType.THORN_ARMOR:
+	if not victim.has_effective_armor(CardData.CardSubType.THORN_ARMOR):
 		return 0
-	var original = victim.get_equipment_card("armor")
+	var thorn_slot := victim.find_equip_slot_for_sub(CardData.CardSubType.THORN_ARMOR)
+	var original = victim.get_equipment_card(thorn_slot) if not thorn_slot.is_empty() else null
 	var revision = turn_manager.get_context_revision()
 	var generation = _dying_lifecycle_generation
 	var valid = func():
 		return not _game_over and revision == turn_manager.get_context_revision() \
 			and generation == _dying_lifecycle_generation \
 			and _has_character_body(victim) and _has_character_body(source) and victim.is_alive() and source.is_alive() \
-			and original != null and victim.get_equipment_card("armor") == original
+			and not thorn_slot.is_empty() and original != null and victim.get_equipment_card(thorn_slot) == original
 	for i in amount:
 		if not valid.call(): return CHOICE_INVALID
 		# 手册3.2默认平局续猜；装傻单次平局例外不适用于荆棘。
@@ -9987,7 +10067,7 @@ func _resolve_kaiwen_point(kaiwen: Player, opponent: Player, valid: Callable) ->
 	if intercepted == 1: return 0
 	# RPS-06：每点伤害只猜一次，平局不重猜、不摸牌。
 	var contest = func(target: Player) -> int:
-		var result = await _do_ping_dian_once(kaiwen, target, valid)
+		var result = await _do_ping_dian_once_with_quren(kaiwen, target, valid)
 		if result == RPS_INVALID or not valid.call(): return CHOICE_INVALID
 		if result == RPS_WIN:
 			var batch = _draw_blank_cards(kaiwen, 2)
@@ -10260,7 +10340,7 @@ func _lucas_can_declare_sub(p: Player, sub: int) -> bool:
 	if sub == CardData.CardSubType.PEACH:
 		return p.hp < p.max_hp
 	if sub == CardData.CardSubType.WINE:
-		return p.effective_weapon() == CardData.CardSubType.RAGING_AXE or turn_manager._get_turn_count("wine", actor_key) < 1
+		return p.has_effective_weapon(CardData.CardSubType.RAGING_AXE) or turn_manager._get_turn_count("wine", actor_key) < 1
 	if sub in [CardData.CardSubType.STRIKE, CardData.CardSubType.FIRE_STRIKE, CardData.CardSubType.THUNDER_STRIKE]:
 		return turn_manager.has_ordinary_strike_available(p.strike_limit(), actor_key) and not _get_strike_targets(p).is_empty()
 	if sub in TARGET_TRICKS:
@@ -10516,7 +10596,7 @@ func _perform_lucas_interject_card(lucas: Player, gap_label: String, allowed: Ca
 				var t := _lucas_resolve_target_from_spec(legal_targets, item)
 				if t != null and not selected_targets.has(t):
 					selected_targets.append(t)
-					if lucas.effective_weapon() != CardData.CardSubType.FANGTIAN_HALBERD:
+					if not lucas.has_effective_weapon(CardData.CardSubType.FANGTIAN_HALBERD):
 						break
 		elif _is_human(lucas):
 			_set_input_player(lucas)
@@ -10858,7 +10938,7 @@ func _advance_play_phase_with_lucas_gap() -> void:
 func _trigger_pofeng(source: Player, amount: int):
 	if source == null or amount <= 0:
 		return
-	if source.effective_weapon() != CardData.CardSubType.POFENG_SPEAR:
+	if not source.has_effective_weapon(CardData.CardSubType.POFENG_SPEAR):
 		return
 	source.hand_limit_bonus += amount
 	_public_result("%s 发动【破风枪】：造成 %d 点伤害，手牌上限 +%d（当前上限 %d）" % [source.player_name, amount, amount, source.hand_limit()])
@@ -10873,17 +10953,18 @@ func _trigger_pofeng(source: Player, amount: int):
 func _try_fate_blade_save(victim: Player, amount: int, allowed: Callable = Callable()) -> int:
 	if victim == null or not victim.is_alive():
 		return 0
-	if victim.effective_weapon() != CardData.CardSubType.FATE_BLADE:
+	if not victim.has_effective_weapon(CardData.CardSubType.FATE_BLADE):
 		return 0
 	if amount <= 0 or amount < victim.hp:
 		return 0  # 非致命伤害，不触发
-	var original_weapon = victim.get_equipment_card("weapon")
+	var fate_slot := victim.find_equip_slot_for_sub(CardData.CardSubType.FATE_BLADE)
+	var original_weapon = victim.get_equipment_card(fate_slot) if not fate_slot.is_empty() else null
 	var revision = turn_manager.get_context_revision()
 	var valid = func():
 		return not _game_over and revision == turn_manager.get_context_revision() \
 			and _has_character_body(victim) and victim.is_alive() and amount >= victim.hp \
-			and victim.effective_weapon() == CardData.CardSubType.FATE_BLADE \
-			and original_weapon != null and victim.get_equipment_card("weapon") == original_weapon \
+			and victim.has_effective_weapon(CardData.CardSubType.FATE_BLADE) \
+			and not fate_slot.is_empty() and original_weapon != null and victim.get_equipment_card(fate_slot) == original_weapon \
 			and (not allowed.is_valid() or allowed.call())
 	if not valid.call():
 		return CHOICE_INVALID
@@ -10895,7 +10976,7 @@ func _try_fate_blade_save(victim: Player, amount: int, allowed: Callable = Calla
 		return 0
 
 	# 弃置命运之刃（进入弃牌堆）；装备占用永久保留（唯一性规则）
-	var fate_blade = victim.remove_equipment("weapon")
+	var fate_blade = victim.remove_equipment(fate_slot)
 	deck.discard(fate_blade)
 	_update_debug("%s 弃置【命运之刃】，防止了 %d 点致命伤害！" % [victim.player_name, amount])
 	_sync_all_ui()
@@ -10968,16 +11049,17 @@ func _try_gou_lian_claw(source: Player, victim: Player) -> int:
 		return 0
 	if not source.is_alive() or not victim.is_alive():
 		return 0
-	if source.effective_weapon() != CardData.CardSubType.GOU_LIAN_CLAW:
+	if not source.has_effective_weapon(CardData.CardSubType.GOU_LIAN_CLAW):
 		return 0
 	# 【青釭盾】：目标无视使用效果者的武器
-	if victim.effective_armor() == CardData.CardSubType.QINGGANG_SHIELD:
+	if victim.has_effective_armor(CardData.CardSubType.QINGGANG_SHIELD):
 		_update_debug("%s 的【青釭盾】无视了 %s 的【勾镰爪】！" % [victim.player_name, source.player_name])
 		return 0
 	var slots = victim.get_mount_slots()
 	if slots.is_empty():
 		return 0
-	var original_weapon = source.get_equipment_card("weapon")
+	var claw_slot := source.find_equip_slot_for_sub(CardData.CardSubType.GOU_LIAN_CLAW)
+	var original_weapon = source.get_equipment_card(claw_slot) if not claw_slot.is_empty() else null
 	var originals: Dictionary = {}
 	for candidate in slots:
 		originals[candidate] = _equipment_resource_for_pick(victim, candidate)
@@ -10987,9 +11069,9 @@ func _try_gou_lian_claw(source: Player, victim: Player) -> int:
 		return not _game_over and revision == turn_manager.get_context_revision() \
 			and generation == _dying_lifecycle_generation \
 			and _has_character_body(source) and source.is_alive() and _has_character_body(victim) and victim.is_alive() \
-			and source.effective_weapon() == CardData.CardSubType.GOU_LIAN_CLAW \
-			and source.get_equipment_card("weapon") == original_weapon \
-			and victim.effective_armor() != CardData.CardSubType.QINGGANG_SHIELD
+			and source.has_effective_weapon(CardData.CardSubType.GOU_LIAN_CLAW) \
+			and not claw_slot.is_empty() and source.get_equipment_card(claw_slot) == original_weapon \
+			and not victim.has_effective_armor(CardData.CardSubType.QINGGANG_SHIELD)
 
 	var slot: String
 	if _is_human(source):
@@ -11040,7 +11122,7 @@ func _ask_gou_lian_slot(victim: Player, slots: Array[String], allowed: Callable 
 	var candidates: Array[String] = []
 	var originals: Dictionary = {}
 	for slot in slots:
-		if Player.is_mount_slot(slot):
+		if Player.is_mount_slot(slot) or Player.is_universal_slot(slot):
 			var card = _equipment_resource_for_pick(victim, slot)
 			if card != null:
 				candidates.append(slot)
@@ -11085,7 +11167,7 @@ func _ask_gou_lian_slot(victim: Player, slots: Array[String], allowed: Callable 
 	for index in candidates.size():
 		var slot = candidates[index]
 		var btn = Button.new()
-		btn.text = "%s：%s" % [Player.EQUIP_SLOT_NAMES[slot], CardData.get_type_name(victim.equipment[slot])]
+		btn.text = "%s：%s" % [Player.slot_display_name(slot), CardData.get_type_name(victim.equipment[slot])]
 		btn.custom_minimum_size = Vector2(160, 44)
 		btn.pressed.connect(func(): answer.submit(index))
 		hbox.add_child(btn)
@@ -11204,12 +11286,26 @@ func _do_ping_dian_once(challenger: Player, opponent: Player, allowed: Callable 
 	_update_debug(result_msg, result_color)
 	return r
 
-# 进行拼点（平局后继续，直到分出胜负）：返回发起者视角结果（RPS_WIN / RPS_LOSE）
+# 进行拼点（平局后继续，直到分出胜负）：返回发起者视角结果（RPS_WIN / RPS_LOSE）；接入☆【屈人之威】(·升)。
 func _do_ping_dian(challenger: Player, opponent: Player, allowed: Callable = Callable()) -> int:
+	var used_quren: Array[Player] = []
 	var r = await _do_ping_dian_once(challenger, opponent, allowed)
-	while r == RPS_DRAW:
-		_update_debug("平局，继续拼点！")
-		r = await _do_ping_dian_once(challenger, opponent, allowed)
+	while true:
+		while r == RPS_DRAW:
+			_update_debug("平局，继续拼点！")
+			r = await _do_ping_dian_once(challenger, opponent, allowed)
+		if r == RPS_INVALID:
+			return RPS_INVALID
+		var loser: Player = opponent if r == RPS_WIN else challenger
+		var winner_name: String = challenger.player_name if r == RPS_WIN else opponent.player_name
+		var rep := await _offer_henry_quren(loser, winner_name, allowed, used_quren)
+		if rep == CHOICE_INVALID:
+			return RPS_INVALID
+		if rep == 1:
+			_update_debug("%s 发动【屈人之威】，重新进行拼点！" % loser.player_name)
+			r = await _do_ping_dian_once(challenger, opponent, allowed)
+			continue
+		break
 	return r
 
 # 已支付费用不回滚；旧阶段/行动者或死去的目标不能继续拼点及其技能伤害。
@@ -11381,6 +11477,9 @@ func _do_sao_hide_effect(p: Player, replace: bool) -> void:
 	if not _can_use_play_skill(p) or not _has_sao_skill(p):
 		return
 	# 已裁定放入哪类装备位便不能改为另一类；兼容旧调用参数但不允许替换。
+	if p.henry_universal_slots_active:
+		_update_debug("通用装备栏暂不支持暗置装备")
+		return
 	if replace or p.has_hidden_equip():
 		_update_debug("已暗置的装备不能更换类别")
 		return
@@ -12119,6 +12218,9 @@ func _perform_jack_gang_effect(jack: Player) -> void:
 	_finish_jack_gang(frame)
 
 func _pay_jack_gang_equipment(jack: Player, sub: int, current: Callable, remaining: float) -> void:
+	if jack.henry_universal_slots_active:
+		await _pay_jack_gang_universal_equipment(jack, sub, current, remaining)
+		return
 	var kind = CardData.get_equipment_slot_type(sub)
 	var slot: String = kind
 	var equipped: Dictionary = jack.equipment.duplicate()
@@ -12136,7 +12238,7 @@ func _pay_jack_gang_equipment(jack: Player, sub: int, current: Callable, remaini
 		if slot.is_empty():
 			var slots = jack.get_mount_slots()
 			var labels = slots.map(func(occupied): return "%s：【%s】" % [
-				Player.EQUIP_SLOT_NAMES[occupied], CardData.get_type_name(equipped[occupied])])
+				Player.slot_display_name(occupied), CardData.get_type_name(equipped[occupied])])
 			_set_input_player(jack)
 			var pick = await _show_choice_popup("【杠】选择替换的坐骑", labels, current, true, remaining)
 			if pick < 0: return
@@ -12230,10 +12332,10 @@ func _pay_jack_gang_delayed_trick(jack: Player, target: Player, sub: int, curren
 
 func _pay_jack_gang_strike(jack: Player, target: Player, sub: int, current: Callable, remaining: float) -> void:
 	var targets: Variant = [target]
-	if jack.effective_weapon() == CardData.CardSubType.FANGTIAN_HALBERD:
+	if jack.has_effective_weapon(CardData.CardSubType.FANGTIAN_HALBERD):
 		var candidates = _get_strike_targets(jack)
 		var valid = func():
-			return current.call() and jack.effective_weapon() == CardData.CardSubType.FANGTIAN_HALBERD \
+			return current.call() and jack.has_effective_weapon(CardData.CardSubType.FANGTIAN_HALBERD) \
 				and HandPayment.has_card(jack, sub) and candidates == _get_strike_targets(jack)
 		_set_input_player(jack)
 		targets = await _show_borrowed_extra_targets(target, candidates, valid, "杠", false, true, remaining)
@@ -12256,7 +12358,7 @@ func _pay_jack_gang_self_card(jack: Player, sub: int, current: Callable) -> void
 
 func _apply_wine_attack_bonus(p: Player) -> void:
 	var bonus = p.paid_wine_strength()
-	if p.effective_weapon() == CardData.CardSubType.RAGING_AXE:
+	if p.has_effective_weapon(CardData.CardSubType.RAGING_AXE):
 		p.wine_stacks += bonus
 		p.raging_wine_stacks += bonus
 	else:
@@ -12434,7 +12536,7 @@ func _resolve_zhuangsha(dying: Player) -> int:
 		if immune == 1:
 			excluded += 1
 			continue
-		var r = await _do_ping_dian_once(dying, opp, opponent_valid)
+		var r = await _do_ping_dian_once_with_quren(dying, opp, opponent_valid)
 		if r == RPS_INVALID or not opponent_valid.call():
 			return CHOICE_INVALID
 		if r == RPS_WIN:
@@ -12735,7 +12837,7 @@ func _play_skill_execution_busy(continuing_zhuangbi: int = -1) -> bool:
 	if not _jim_mountain_skill_pending.is_empty() or not _tim_penalty_pending.is_empty(): return true
 	if not _lucas_interject_pending.is_empty() or _lucas_phase_gap_pending: return true
 	if _egg_heal_pending or _roar_pending or not _summon_dragon_pending.is_empty(): return true
-	if _gay_execution_owner != -1 or _campus_execution_owner != -1 or _lanzhonghou_execution_owner != -1 or _jack_bird_skill_owner != -1:
+	if _gay_execution_owner != -1 or _campus_execution_owner != -1 or _lanzhonghou_execution_owner != -1 or _jack_bird_skill_owner != -1 or _henry_skill_owner != -1:
 		return true
 	if _zhuangbi_execution_owner != -1 and _zhuangbi_execution_owner != continuing_zhuangbi:
 		return true
@@ -13025,7 +13127,7 @@ func _perform_jiegui_discard_effect(p: Player, ai_slot: String = "") -> int:
 		var prompt = JieguiDiscardPrompt.new()
 		var names: Array[String] = []
 		for slot in slots:
-			names.append("%s：%s" % [Player.EQUIP_SLOT_NAMES[slot], CardData.get_type_name(p.equipment[slot])])
+			names.append("%s：%s" % [Player.slot_display_name(slot), CardData.get_type_name(p.equipment[slot])])
 		prompt.setup(names)
 		var answer = ChoicePromptAnswer.new()
 		prompt.answered.connect(answer.submit)
@@ -13385,7 +13487,7 @@ func _get_basketball_strike_targets(attacker: Player) -> Array[Player]:
 	for t in targets:
 		if not mountain_space.ids().is_empty() and ordinary_seat_distance(attacker, t) == LivingTable.UNREACHABLE:
 			continue
-		if t.effective_armor() != CardData.CardSubType.TENGJIA and not _is_bare_running(t) and not _awake_blocks(t, 1):
+		if not t.has_effective_armor(CardData.CardSubType.TENGJIA) and not _is_bare_running(t) and not _awake_blocks(t, 1):
 			filtered.append(t)
 	return filtered
 
@@ -13708,7 +13810,7 @@ func _perform_basketball_strike_effect(actor: Player, preset_targets: Array = []
 	var chosen_targets: Array[Player] = []
 	var result = 0
 	if not preset_targets.is_empty():
-		var multi = actor.effective_weapon() == CardData.CardSubType.FANGTIAN_HALBERD
+		var multi = actor.has_effective_weapon(CardData.CardSubType.FANGTIAN_HALBERD)
 		if not multi and preset_targets.size() > 1:
 			if is_same(_tony_skill_pending, lease): _tony_skill_pending = {}
 			return 0
@@ -13720,7 +13822,7 @@ func _perform_basketball_strike_effect(actor: Player, preset_targets: Array = []
 			return 0
 	elif _is_human(actor):
 		var pick_valid = func(): return current.call() and candidates == _get_basketball_strike_targets(actor)
-		if actor.effective_weapon() == CardData.CardSubType.FANGTIAN_HALBERD:
+		if actor.has_effective_weapon(CardData.CardSubType.FANGTIAN_HALBERD):
 			var picked = await _choose_basketball_fangtian_targets(actor, candidates, pick_valid)
 			if picked.size() == 1 and picked[0] == null:
 				result = CHOICE_INVALID
@@ -14061,7 +14163,7 @@ func _ai_tony_actions(p: Player, observation: Dictionary) -> Array:
 	if _can_use_basketball_strike(p):
 		var strike_targets = _get_basketball_strike_targets(p)
 		var keys = strike_targets.map(func(body): return TargetIdentity.key_for(players, unit_registry, body))
-		var multi = p.effective_weapon() == CardData.CardSubType.FANGTIAN_HALBERD
+		var multi = p.has_effective_weapon(CardData.CardSubType.FANGTIAN_HALBERD)
 		var chosen = TonyPolicy.choose_strike_targets(observation, keys, multi)
 		if not chosen.is_empty():
 			choices.append({"skill": "basketball_strike", "targets": chosen, "sub": -1, "target": -1,
@@ -14159,6 +14261,9 @@ func _benny_supported_skill_losses(target: Player) -> Array[String]:
 	candidates.assign(BENNY_SKILL_LOSS_TARGETS.get(target.general_name, []))
 	if target.general_name == "史蒂芬·彼特先斯" and target.awoken and STEPHEN_AWAKENED_IMMUNITIES.has(target.awake_choice):
 		candidates.append(STEPHEN_AWAKENED_IMMUNITIES[target.awake_choice])
+	for hsk in target.henry_skills:
+		if hsk != "叹为观止" and not candidates.has(hsk):
+			candidates.append(hsk)
 	return candidates.filter(func(skill_id): return not _benny_has_skill_loss(target, skill_id))
 
 func _commit_benny_slander_choice(source: Player, target: Player, lost_skill: String) -> bool:
@@ -14579,18 +14684,44 @@ func _benny_swap_targets(body: Player, first: Player = null) -> Array[Player]:
 				break
 	return available
 
+func _meiyong_slot_matches_zone(holder: Player, slot: String, zone: String) -> bool:
+	if not holder.available_equip_slots().has(slot):
+		return false
+	if not holder.henry_universal_slots_active:
+		return (zone == "mount" and Player.is_mount_slot(slot)) or slot == zone
+	if not holder.equipment.has(slot):
+		return true
+	var sub: int = int(holder.equipment[slot])
+	return sub != CardData.CardSubType.HIDDEN_EQUIPMENT and CardData.get_equipment_slot_type(sub) == zone
+
+func _meiyong_pair_transferable(a: Player, slot_a: String, b: Player, slot_b: String) -> bool:
+	var card_a := _equipment_resource_for_pick(a, slot_a)
+	var card_b := _equipment_resource_for_pick(b, slot_b)
+	if card_a == null and card_b == null:
+		return false
+	if a.henry_universal_slots_active and b.equipment.get(slot_b, -1) == CardData.CardSubType.HIDDEN_EQUIPMENT:
+		return false
+	if b.henry_universal_slots_active and a.equipment.get(slot_a, -1) == CardData.CardSubType.HIDDEN_EQUIPMENT:
+		return false
+	if card_a != null and card_a.sub_type != CardData.CardSubType.HIDDEN_EQUIPMENT and not b.can_accept_equip_card_in_slot(slot_b, card_a):
+		return false
+	if card_b != null and card_b.sub_type != CardData.CardSubType.HIDDEN_EQUIPMENT and not a.can_accept_equip_card_in_slot(slot_a, card_b):
+		return false
+	return true
+
 func _benny_swap_pairs(a: Player, b: Player, picked: Array) -> Array[Dictionary]:
 	var pairs: Array[Dictionary] = []
-	for slot_a in a.available_equip_slots():
-		for slot_b in b.available_equip_slots():
-			var zone = "mount" if Player.is_mount_slot(slot_a) else slot_a
-			if slot_a != slot_b and (zone != "mount" or not Player.is_mount_slot(slot_b)): continue
-			if picked.any(func(entry): return entry.slot_a == slot_a or entry.slot_b == slot_b): continue
-			if not a.equipment.has(slot_a) and not b.equipment.has(slot_b): continue
-			if zone == "mount" and a.equipment.get(slot_a) == CardData.CardSubType.HIDDEN_EQUIPMENT \
-					and b.equipment.get(slot_b) == CardData.CardSubType.HIDDEN_EQUIPMENT: continue
-			pairs.append({"zone": zone, "a": a, "slot_a": slot_a, "b": b, "slot_b": slot_b,
-				"card_a": _equipment_resource_for_pick(a, slot_a), "card_b": _equipment_resource_for_pick(b, slot_b), "ok": true})
+	for zone in ["weapon", "armor", "mount"]:
+		for slot_a in a.available_equip_slots():
+			if not _meiyong_slot_matches_zone(a, slot_a, zone): continue
+			for slot_b in b.available_equip_slots():
+				if not _meiyong_slot_matches_zone(b, slot_b, zone): continue
+				if picked.any(func(entry): return entry.slot_a == slot_a or entry.slot_b == slot_b): continue
+				if not _meiyong_pair_transferable(a, slot_a, b, slot_b): continue
+				if a.equipment.get(slot_a) == CardData.CardSubType.HIDDEN_EQUIPMENT \
+						and b.equipment.get(slot_b) == CardData.CardSubType.HIDDEN_EQUIPMENT: continue
+				pairs.append({"zone": zone, "a": a, "slot_a": slot_a, "b": b, "slot_b": slot_b,
+					"card_a": _equipment_resource_for_pick(a, slot_a), "card_b": _equipment_resource_for_pick(b, slot_b), "ok": true})
 	return pairs
 
 func _resolve_benny_swap(body: Player, same_play: Callable) -> void:
@@ -15107,11 +15238,14 @@ func _perform_tim_penalty_effect(actor: Player, preset_targets: Array = []) -> i
 	for body in participants:
 		if is_instance_valid(body) and body.is_alive() and not _is_kneeling(body) and not body.philipp_sealed:
 			active_pool.append(body)
+	var last_round_pool: Array[Player] = []
+	var penalty_quren_used: Array[Player] = []
 	while active_pool.size() > 1:
 		if not current.call():
 			if is_same(_tim_penalty_pending, lease): _tim_penalty_pending = {}
 			_restore_input_owner()
 			return CHOICE_INVALID
+		last_round_pool = active_pool.duplicate()
 		var gestures: Dictionary = {}
 		var distinct: Array[int] = []
 		for body in active_pool:
@@ -15136,6 +15270,20 @@ func _perform_tim_penalty_effect(actor: Player, preset_targets: Array = []) -> i
 				next_pool.append(body)
 		_public_result("【惩罚游戏】胜者退出（%s），剩余 %d 人继续" % ["、".join(exited_names), next_pool.size()])
 		active_pool = next_pool
+		if active_pool.size() == 1 and current.call():
+			var sole_loser: Player = active_pool[0]
+			var rep := await _offer_henry_quren(sole_loser, "惩罚游戏", current, penalty_quren_used)
+			if rep == CHOICE_INVALID:
+				if is_same(_tim_penalty_pending, lease): _tim_penalty_pending = {}
+				_restore_input_owner()
+				return CHOICE_INVALID
+			if rep == 1:
+				var replay_pool: Array[Player] = []
+				for body in last_round_pool:
+					if is_instance_valid(body) and body.is_alive() and not _is_kneeling(body) and not body.philipp_sealed:
+						replay_pool.append(body)
+				active_pool = replay_pool
+				_public_result("%s 发动【屈人之威】，最后一轮参与者重新猜拳！" % sole_loser.player_name)
 	if active_pool.size() == 1 and current.call():
 		var loser: Player = active_pool[0]
 		var sources: Dictionary = _tim_penalties.get(loser, {})
@@ -15264,7 +15412,8 @@ func _learn_steve_skill(actor: Player, skill_id: String, deferred_learner: Playe
 
 func _needs_async_steve_replace(learner: Player, skill_id: String) -> bool:
 	return (learner.steve_learned_skill == "苕" and learner.has_hidden_equip()) \
-		or skill_id in ["觉醒", "减肥成功", "增肥"]
+		or (skill_id == "沙场豪情" and learner.has_hidden_equip()) \
+		or skill_id in ["觉醒", "减肥成功", "增肥", "叹为观止"]
 
 func _apply_sync_steve_skill_swap(learner: Player, skill_id: String,
 		yingzi_version: Player.YingziVersion = Player.YingziVersion.NONE) -> String:
@@ -15292,7 +15441,7 @@ func _replace_steve_learned_skill(learner: Player, skill_id: String,
 			learner.steve_kneel_relearn_window = true
 		return 0
 	var previous = _apply_sync_steve_skill_swap(learner, skill_id, yingzi_version)
-	if previous == "苕" and learner.has_hidden_equip():
+	if (previous == "苕" or skill_id == "沙场豪情") and learner.has_hidden_equip():
 		var revision = turn_manager.get_context_revision()
 		var generation = _dying_lifecycle_generation
 		var reset = learner.general_reset_revision
@@ -15305,6 +15454,11 @@ func _replace_steve_learned_skill(learner: Player, skill_id: String,
 		if not _game_over and generation == _dying_lifecycle_generation:
 			_input_seat = input
 		if declaration == CHOICE_INVALID or not valid.call(): return CHOICE_INVALID
+	if skill_id == "沙场豪情" and not learner.henry_universal_slots_active:
+		learner.migrate_to_universal_slots()
+	if skill_id == "叹为观止":
+		if await _check_henry_tanwei_trigger(learner) == CHOICE_INVALID:
+			return CHOICE_INVALID
 	if skill_id == "觉醒" and await _await_hand_awakening(learner) == CHOICE_INVALID:
 		return CHOICE_INVALID
 	if skill_id in ["减肥成功", "增肥"] and await _resolve_nathaniel_form(learner) == CHOICE_INVALID:
@@ -15551,8 +15705,37 @@ func _resolve_tim_breath_win(tim: Player, actor: Player, reviewable_breath_disca
 	var slot_kind = CardData.get_equipment_slot_type(chosen_sub)
 	var settled_breath_action: CardActionEvent = null
 	if not slot_kind.is_empty():
+		if actor.henry_universal_slots_active and actor.henry_equip_slot_count <= 0:
+			var zero_eq_action = _record_card_action(tim, used_card, CardActionEvent.Kind.USE, true, false, [actor])
+			if await _before_heinrich_card_effect(zero_eq_action, chosen_sub) == CHOICE_INVALID or not win_valid.call():
+				deck.discard(used_card)
+				_abandon_card_actions([zero_eq_action])
+				return CHOICE_INVALID
+			deck.discard(used_card)
+			_public_result("%s 没有可用装备栏，【%s】空发入弃" % [actor.player_name, used_card.card_name])
+			_complete_card_actions([zero_eq_action])
+			_sync_all_ui()
+			return 0
 		var target_slot: String = slot_kind
-		if slot_kind == "mount":
+		if actor.henry_universal_slots_active:
+			var free_u := actor.get_free_equip_slot()
+			if not free_u.is_empty():
+				target_slot = free_u
+			else:
+				var u_slots := actor.available_equip_slots()
+				if preset_mount_slot != "" and u_slots.has(preset_mount_slot):
+					target_slot = preset_mount_slot
+				elif _is_human(tim):
+					var u_labels = u_slots.map(func(s): return "%s：%s" % [Player.slot_display_name(s), CardData.get_type_name(actor.equipment[s])])
+					_set_input_player(tim)
+					var up = await _show_sao_reveal_picker(u_labels, win_valid, "【呼吸】%s 装备栏已满，选择要顶替的装备：" % actor.player_name, false)
+					if up == CHOICE_INVALID or not win_valid.call():
+						deck.discard(used_card)
+						return CHOICE_INVALID
+					target_slot = u_slots[0] if up < 0 or up >= u_slots.size() else u_slots[up]
+				else:
+					target_slot = u_slots[0]
+		elif slot_kind == "mount":
 			var free_slot = actor.get_free_mount_slot()
 			if not free_slot.is_empty():
 				target_slot = free_slot
@@ -15561,7 +15744,7 @@ func _resolve_tim_breath_win(tim: Player, actor: Player, reviewable_breath_disca
 				if preset_mount_slot != "" and m_slots.has(preset_mount_slot):
 					target_slot = preset_mount_slot
 				elif _is_human(tim):
-					var m_labels = m_slots.map(func(s): return "%s：%s" % [Player.EQUIP_SLOT_NAMES[s], "暗置装备" if actor.equipment.get(s, -1) == CardData.CardSubType.HIDDEN_EQUIPMENT else CardData.get_type_name(actor.equipment[s])])
+					var m_labels = m_slots.map(func(s): return "%s：%s" % [Player.slot_display_name(s), "暗置装备" if actor.equipment.get(s, -1) == CardData.CardSubType.HIDDEN_EQUIPMENT else CardData.get_type_name(actor.equipment[s])])
 					_set_input_player(tim)
 					var mp = await _show_sao_reveal_picker(m_labels, win_valid, "【呼吸】%s 坐骑槽已满，选择要顶替的一匹坐骑：" % actor.player_name, false)
 					if mp == CHOICE_INVALID or not win_valid.call():
@@ -15736,7 +15919,7 @@ func _resolve_tim_breath_win(tim: Player, actor: Player, reviewable_breath_disca
 		CardData.CardSubType.IRON_CHAIN:
 			await _resolve_paid_iron_chain(tim, [actor], t_actions)
 		CardData.CardSubType.BORROWED_SWORD:
-			if not action_valid.call() or _equipment_resource_for_pick(actor, "weapon") == null or _get_strike_targets(actor).is_empty():
+			if not action_valid.call() or not actor.has_any_weapon() or _get_strike_targets(actor).is_empty():
 				turn_manager.use_card("borrowed_sword", TurnManager.INDEPENDENT_CARD_USE)
 				_public_result("%s 对 %s 使用【借刀杀人】无合法武器或杀目标，空发入弃" % [tim.player_name, actor.player_name])
 				_complete_card_actions(t_actions)
@@ -15935,7 +16118,11 @@ func _tim_rotate_meiyong_entries(p: Player, a: Player, b: Player, pending: Array
 		if not entry.ok:
 			continue
 		var tim_slot: String = entry.slot_a if entry.zone == "mount" else entry.zone
-		if entry.zone == "mount" and not tim.available_mount_slots().has(tim_slot):
+		if tim.henry_universal_slots_active:
+			if tim.henry_equip_slot_count <= 0: continue
+			var free_u := tim.get_free_equip_slot()
+			tim_slot = free_u if not free_u.is_empty() else tim.available_equip_slots()[0]
+		elif entry.zone == "mount" and not tim.available_mount_slots().has(tim_slot):
 			tim_slot = entry.slot_b if tim.available_mount_slots().has(entry.slot_b) else "mount_1"
 		var slot_map: Dictionary = {a: entry.slot_a, b: entry.slot_b, tim: tim_slot}
 		var slots: Array[String] = [slot_map[order[0]], slot_map[order[1]], slot_map[order[2]]]
@@ -17061,7 +17248,7 @@ func _pick_shensu_strike_target(p: Player, allowed: Callable = Callable()):
 func _shensu_strike_target_valid(p: Player, target: Player) -> bool:
 	return target != null and _has_character_body(target) and target != p and target.is_alive() and not _is_kneeling(target) \
 		and _can_target_body(p, target) \
-		and target.effective_armor() != CardData.CardSubType.TENGJIA and not _is_bare_running(target) and not _awake_blocks(target, 1)
+		and not target.has_effective_armor(CardData.CardSubType.TENGJIA) and not _is_bare_running(target) and not _awake_blocks(target, 1)
 
 # 神速杀目标点击（分发器在 _on_player_panel_click）
 func _on_shensu_target_click(target: Player):
@@ -17077,7 +17264,7 @@ func _on_shensu_target_click(target: Player):
 		_update_debug("%s 处于【下跪】状态，不能成为目标！" % target.player_name)
 		return
 	# 杀的目标免疫与正常杀一致（藤甲/裸奔/觉醒1）
-	if target.effective_armor() == CardData.CardSubType.TENGJIA or _is_bare_running(target) or _awake_blocks(target, 1):
+	if target.has_effective_armor(CardData.CardSubType.TENGJIA) or _is_bare_running(target) or _awake_blocks(target, 1):
 		_update_debug("%s 不能成为【杀】的目标！" % target.player_name)
 		return
 	if _shensu_target_answer != null and _shensu_strike_target_valid(p, target) and _shensu_target_bodies.has(target):
@@ -17859,10 +18046,54 @@ func _run_lanzhonghou_pending(a: Player, b: Player, owner: int) -> void:
 			break
 		match zone:
 			"weapon", "armor":
-				if _lanzhonghou_zone_picked(pending, zone) or (not a.equipment.has(zone) and not b.equipment.has(zone)):
+				if _lanzhonghou_zone_picked(pending, zone) or not _lanzhonghou_has_swappable_zone(a, b, zone, pending):
 					continue
-				pending.append({"zone": zone, "a": a, "slot_a": zone, "b": b, "slot_b": zone,
-					"card_a": _equipment_resource_for_pick(a, zone), "card_b": _equipment_resource_for_pick(b, zone), "ok": true})
+				var used_za := {}
+				var used_zb := {}
+				for entry in pending:
+					used_za[entry.slot_a] = true
+					used_zb[entry.slot_b] = true
+				var zslots_a: Array[String] = []
+				for s in a.available_equip_slots():
+					if not used_za.has(s) and _meiyong_slot_matches_zone(a, s, zone):
+						zslots_a.append(s)
+				var zslots_b: Array[String] = []
+				for s in b.available_equip_slots():
+					if not used_zb.has(s) and _meiyong_slot_matches_zone(b, s, zone):
+						zslots_b.append(s)
+				if zslots_a.is_empty() or zslots_b.is_empty():
+					continue
+				var zlabel := "武器" if zone == "weapon" else "防具"
+				var slot_a := zslots_a[0]
+				if zslots_a.size() > 1:
+					slot_a = await _ask_lanzhonghou_mount_slot(a, zslots_a, "选择 %s 的%s栏位：" % [a.player_name, zlabel], action_valid)
+					if slot_a == "invalid" or not action_valid.call():
+						pending.clear()
+						return
+					if slot_a == "cancel" or not zslots_a.has(slot_a):
+						continue
+				if not a.equipment.has(slot_a):
+					for s in zslots_b.duplicate():
+						if not b.equipment.has(s):
+							zslots_b.erase(s)
+				if zslots_b.is_empty():
+					continue
+				var orig_za = _equipment_resource_for_pick(a, slot_a)
+				var type_za = a.equipment.get(slot_a, -1)
+				var zpair_valid = func():
+					return action_valid.call() and _equipment_resource_for_pick(a, slot_a) == orig_za and a.equipment.get(slot_a, -1) == type_za
+				var slot_b := zslots_b[0]
+				if zslots_b.size() > 1:
+					slot_b = await _ask_lanzhonghou_mount_slot(b, zslots_b, "选择 %s 的%s栏位：" % [b.player_name, zlabel], zpair_valid)
+					if slot_b == "invalid" or not zpair_valid.call():
+						pending.clear()
+						return
+					if slot_b == "cancel" or not zslots_b.has(slot_b):
+						continue
+				if not _meiyong_pair_transferable(a, slot_a, b, slot_b):
+					continue
+				pending.append({"zone": zone, "a": a, "slot_a": slot_a, "b": b, "slot_b": slot_b,
+					"card_a": _equipment_resource_for_pick(a, slot_a), "card_b": _equipment_resource_for_pick(b, slot_b), "ok": true})
 			"mount":
 				# 坐骑最多 4 对（防御：UI 已禁用，直调时也拦）
 				if _lanzhonghou_count(pending, "mount") >= 4:
@@ -17872,16 +18103,15 @@ func _run_lanzhonghou_pending(a: Player, b: Player, owner: int) -> void:
 				var used_a := {}
 				var used_b := {}
 				for entry in pending:
-					if entry.zone == "mount":
-						used_a[entry.slot_a] = true
-						used_b[entry.slot_b] = true
+					used_a[entry.slot_a] = true
+					used_b[entry.slot_b] = true
 				var slots_a: Array[String] = []
 				for s in a.available_mount_slots():
-					if not used_a.has(s):
+					if not used_a.has(s) and _meiyong_slot_matches_zone(a, s, "mount"):
 						slots_a.append(s)
 				var slots_b: Array[String] = []
 				for s in b.available_mount_slots():
-					if not used_b.has(s):
+					if not used_b.has(s) and _meiyong_slot_matches_zone(b, s, "mount"):
 						slots_b.append(s)
 				if slots_a.is_empty() or slots_b.is_empty() or not _lanzhonghou_has_swappable_mount(a, pending, true) and not _lanzhonghou_has_swappable_mount(b, pending, false):
 					continue
@@ -17930,10 +18160,12 @@ func _commit_lanzhonghou_swap_effect(p: Player, a: Player, b: Player, pending: A
 			return
 		var hidden_a = entry.a.equipment.get(entry.slot_a, -1) == CardData.CardSubType.HIDDEN_EQUIPMENT
 		var hidden_b = entry.b.equipment.get(entry.slot_b, -1) == CardData.CardSubType.HIDDEN_EQUIPMENT
-		if (hidden_a or hidden_b) and (entry.zone == "mount" and hidden_a and hidden_b \
+		if (hidden_a and entry.b.henry_universal_slots_active) or (hidden_b and entry.a.henry_universal_slots_active) \
+				or not _meiyong_pair_transferable(entry.a, entry.slot_a, entry.b, entry.slot_b) \
+				or ((hidden_a or hidden_b) and (entry.zone == "mount" and hidden_a and hidden_b \
 				or (hidden_a and entry.card_a == null) \
-				or (hidden_b and entry.card_b == null)):
-			_update_debug("所选暗置交换组合尚未支持，未支付费用")
+				or (hidden_b and entry.card_b == null))):
+			_update_debug("所选交换组合尚未支持，未支付费用")
 			pending.clear()
 			return
 	# 多次选择期间牌可能离手，必须一次完整支付才开始交换。
@@ -18042,11 +18274,29 @@ func _lanzhonghou_zone_picked(picked: Array, zone: String) -> bool:
 	return _lanzhonghou_count(picked, zone) > 0
 
 # 该角色是否还有未使用的坐骑（含暗置）；另一侧可选择空槽接牌。
+func _lanzhonghou_has_swappable_zone(a: Player, b: Player, zone: String, picked: Array = []) -> bool:
+	var used_a := {}
+	var used_b := {}
+	for entry in picked:
+		used_a[entry.slot_a] = true
+		used_b[entry.slot_b] = true
+	var has_occ := false
+	var can_pair_a := false
+	var can_pair_b := false
+	for s in a.available_equip_slots():
+		if not used_a.has(s) and _meiyong_slot_matches_zone(a, s, zone):
+			can_pair_a = true
+			if a.equipment.has(s): has_occ = true
+	for s in b.available_equip_slots():
+		if not used_b.has(s) and _meiyong_slot_matches_zone(b, s, zone):
+			can_pair_b = true
+			if b.equipment.has(s): has_occ = true
+	return has_occ and can_pair_a and can_pair_b
+
 func _lanzhonghou_has_swappable_mount(p: Player, picked: Array = [], is_a: bool = true) -> bool:
 	var used := {}
 	for entry in picked:
-		if entry.zone == "mount":
-			used[entry.slot_a if is_a else entry.slot_b] = true
+		used[entry.slot_a if is_a else entry.slot_b] = true
 	for s in p.get_mount_slots():
 		if not used.has(s):
 			return true
@@ -18104,7 +18354,7 @@ func _ask_lanzhonghou_zone(a: Player, b: Player, picked: Array, max_pick: int, a
 	weapon_btn.text = "武器"
 	weapon_btn.custom_minimum_size = Vector2(120, 44)
 	weapon_btn.disabled = _lanzhonghou_zone_picked(picked, "weapon") or picked.size() >= max_pick \
-			or (not a.equipment.has("weapon") and not b.equipment.has("weapon"))
+			or not _lanzhonghou_has_swappable_zone(a, b, "weapon", picked)
 	weapon_btn.pressed.connect(func():
 		if not weapon_btn.disabled: answer.submit(0)
 	, CONNECT_ONE_SHOT)
@@ -18114,7 +18364,7 @@ func _ask_lanzhonghou_zone(a: Player, b: Player, picked: Array, max_pick: int, a
 	armor_btn.text = "防具"
 	armor_btn.custom_minimum_size = Vector2(120, 44)
 	armor_btn.disabled = _lanzhonghou_zone_picked(picked, "armor") or picked.size() >= max_pick \
-			or (not a.equipment.has("armor") and not b.equipment.has("armor"))
+			or not _lanzhonghou_has_swappable_zone(a, b, "armor", picked)
 	armor_btn.pressed.connect(func():
 		if not armor_btn.disabled: answer.submit(1)
 	, CONNECT_ONE_SHOT)
@@ -18157,7 +18407,7 @@ func _ask_lanzhonghou_mount_slot(target: Player, slots: Array[String], title: St
 	var options: Array[String] = []
 	var originals: Dictionary = {}
 	for slot in slots:
-		if Player.is_mount_slot(slot) and not options.has(slot):
+		if target.available_equip_slots().has(slot) and not options.has(slot):
 			options.append(slot)
 			originals[slot] = [target.equipment.get(slot, -1), _equipment_resource_for_pick(target, slot)]
 	var valid = func():
@@ -18200,7 +18450,7 @@ func _ask_lanzhonghou_mount_slot(target: Player, slots: Array[String], title: St
 	for index in options.size():
 		var slot = options[index]
 		var btn = Button.new()
-		btn.text = "%s：%s" % [Player.EQUIP_SLOT_NAMES[slot], CardData.get_type_name(target.equipment[slot]) if target.equipment.has(slot) else "空槽"]
+		btn.text = "%s：%s" % [Player.slot_display_name(slot), CardData.get_type_name(target.equipment[slot]) if target.equipment.has(slot) else "空槽"]
 		btn.custom_minimum_size = Vector2(140, 44)
 		btn.pressed.connect(func(): answer.submit(index), CONNECT_ONE_SHOT)
 		hbox.add_child(btn)
@@ -18289,6 +18539,9 @@ func _swap_equip_slot(pA: Player, slot_a: String, pB: Player, slot_b: String) ->
 		var source_slot = slot_a if has_a else slot_b
 		var dest = pB if has_a else pA
 		var dest_slot = slot_b if has_a else slot_a
+		var src_card = _equipment_resource_for_pick(source, source_slot)
+		if not dest.can_accept_equip_card_in_slot(dest_slot, src_card):
+			return false
 		var moved = source.remove_equipment(source_slot, true, true)
 		if moved == null:
 			return false
@@ -18297,6 +18550,9 @@ func _swap_equip_slot(pA: Player, slot_a: String, pB: Player, slot_b: String) ->
 			return false
 		_public_result("%s 的【%s】交换至 %s 的空装备槽" % [source.player_name, moved.card_name, dest.player_name])
 		return true
+	if not pA.can_accept_equip_card_in_slot(slot_a, _equipment_resource_for_pick(pB, slot_b)) \
+			or not pB.can_accept_equip_card_in_slot(slot_b, _equipment_resource_for_pick(pA, slot_a)):
+		return false
 	var card_a = pA.detach_equipment_quiet(slot_a)
 	var card_b = pB.detach_equipment_quiet(slot_b)
 	if card_a == null or card_b == null:
@@ -18658,22 +18914,23 @@ func _try_bloodthirsty(source: Player, victim: Player, amount: int) -> int:
 		return 0 # I04-Q14: do not open a choice or convert no gesture to a loss.
 	if not source.is_alive() or not victim.is_alive():
 		return 0
-	if source.effective_weapon() != CardData.CardSubType.BLOODTHIRSTY_BLADE:
+	if not source.has_effective_weapon(CardData.CardSubType.BLOODTHIRSTY_BLADE):
 		return 0
 	# 【青釭盾】：目标无视使用效果者的武器
-	if victim.effective_armor() == CardData.CardSubType.QINGGANG_SHIELD:
+	if victim.has_effective_armor(CardData.CardSubType.QINGGANG_SHIELD):
 		_update_debug("%s 的【青釭盾】无视了 %s 的【噬血之刃】！" % [victim.player_name, source.player_name])
 		return 0
-	var original = source.get_equipment_card("weapon")
+	var bt_slot := source.find_equip_slot_for_sub(CardData.CardSubType.BLOODTHIRSTY_BLADE)
+	var original = source.get_equipment_card(bt_slot) if not bt_slot.is_empty() else null
 	var revision = turn_manager.get_context_revision()
 	var generation = _dying_lifecycle_generation
 	var valid = func():
 		return not _game_over and revision == turn_manager.get_context_revision() \
 			and generation == _dying_lifecycle_generation \
 			and _has_character_body(source) and _has_character_body(victim) \
-			and source.is_alive() and victim.is_alive() and original != null \
-			and source.get_equipment_card("weapon") == original \
-			and victim.effective_armor() != CardData.CardSubType.QINGGANG_SHIELD
+			and source.is_alive() and victim.is_alive() and not bt_slot.is_empty() and original != null \
+			and source.get_equipment_card(bt_slot) == original \
+			and not victim.has_effective_armor(CardData.CardSubType.QINGGANG_SHIELD)
 	for i in amount:
 		if not valid.call():
 			return CHOICE_INVALID
@@ -18757,27 +19014,47 @@ func _show_bloodthirsty_prompt(source: Player, victim: Player, allowed: Callable
 # 【灾厄剑】锁定被动：你造成的所有伤害-1（最低 0；减至 0 = 未造成伤害，不触发任何效果）
 func _calamity_adjust(source: Player, target: Player, amount: int) -> int:
 	# 【青釭盾】：成为效果目标时无视使用效果者的武器（灾厄剑的减伤不生效，全额伤害）
-	if target != null and target.effective_armor() == CardData.CardSubType.QINGGANG_SHIELD:
+	if target != null and target.has_effective_armor(CardData.CardSubType.QINGGANG_SHIELD):
 		return amount
-	if source != null and source.effective_weapon() == CardData.CardSubType.CALAMITY_SWORD and amount > 0:
+	if source != null and source.has_effective_weapon(CardData.CardSubType.CALAMITY_SWORD) and amount > 0:
 		return maxi(amount - 1, 0)
 	return amount
+
+func _place_transferred_equipment(target: Player, card: CardBase, legacy_slot: String) -> void:
+	if target.henry_universal_slots_active:
+		if target.henry_equip_slot_count <= 0:
+			deck.discard(card)
+			return
+		var dest_slot := target.get_free_equip_slot()
+		if dest_slot.is_empty():
+			dest_slot = target.available_equip_slots()[0]
+			var old_u = target.remove_equipment(dest_slot)
+			if old_u != null:
+				deck.discard(old_u)
+		target.equip_card_to_slot(dest_slot, card)
+	else:
+		if target.equipment.has(legacy_slot):
+			var old_card = target.remove_equipment(legacy_slot)
+			if old_card != null:
+				deck.discard(old_card)
+		target.equip_card_to_slot(legacy_slot, card)
 
 # 【灾厄剑】转移：造成一次伤害后，可将本装备移至一名其他角色的装备区
 # 目标已有武器则替换（旧武器进弃牌堆）；EquipmentPool 占用永久保留（不解除）
 func _try_calamity_transfer(source: Player) -> int:
 	if _game_over or source == null or not source.is_alive():
 		return 0
-	if source.effective_weapon() != CardData.CardSubType.CALAMITY_SWORD:
+	if not source.has_effective_weapon(CardData.CardSubType.CALAMITY_SWORD):
 		return 0
-	var original_card = source.get_equipment_card("weapon")
+	var cs_slot := source.find_equip_slot_for_sub(CardData.CardSubType.CALAMITY_SWORD)
+	var original_card = source.get_equipment_card(cs_slot) if not cs_slot.is_empty() else null
 	if original_card == null:
 		return 0
 	var revision = turn_manager.get_context_revision()
 	var valid = func():
 		return not _game_over and revision == turn_manager.get_context_revision() \
 			and _has_character_body(source) and source.is_alive() \
-			and source.get_equipment_card("weapon") == original_card
+			and not cs_slot.is_empty() and source.get_equipment_card(cs_slot) == original_card
 	var target = await _ask_calamity_target(source, valid)
 	if (target is int and target == CHOICE_INVALID) or not valid.call():
 		return CHOICE_INVALID
@@ -18787,18 +19064,13 @@ func _try_calamity_transfer(source: Player) -> int:
 	if not target is Player or not _has_character_body(target) or target == source or not target.is_alive():
 		return CHOICE_INVALID
 	# 等待目标选择期间若原剑离区或同槽换牌，不得先弃掉目标原装备。
-	if source.equipment.get("weapon", -1) != CardData.CardSubType.CALAMITY_SWORD \
-			or source.equipment_cards.get("weapon", null) != original_card:
+	if source.equipment.get(cs_slot, -1) != CardData.CardSubType.CALAMITY_SWORD \
+			or source.equipment_cards.get(cs_slot, null) != original_card:
 		return CHOICE_INVALID
-	# 目标武器槽：已有武器则替换（旧武器进弃牌堆）
-	if target.equipment.has("weapon"):
-		var old_card = target.remove_equipment("weapon")
-		if old_card != null:
-			deck.discard(old_card)
-	var calamity_sword = source.remove_equipment("weapon")
+	var calamity_sword = source.remove_equipment(cs_slot)
 	if calamity_sword == null:
 		return CHOICE_INVALID
-	target.equip_card_to_slot("weapon", calamity_sword)
+	_place_transferred_equipment(target, calamity_sword, "weapon")
 	_public_result("%s 将【灾厄剑】移至 %s 的装备区（%s 造成的伤害-1）" % [source.player_name, target.player_name, target.player_name])
 	_sync_all_ui()
 	return 0
@@ -18891,17 +19163,18 @@ func _emit_calamity_target(overlay: ColorRect, target: Player):
 func _try_calamity_robe_transfer(victim: Player) -> int:
 	if victim == null or not victim.is_alive():
 		return 0
-	if victim.effective_armor() != CardData.CardSubType.CALAMITY_ROBE:
+	if not victim.has_effective_armor(CardData.CardSubType.CALAMITY_ROBE):
 		return 0
-	var original_card = victim.get_equipment_card("armor")
+	var cr_slot := victim.find_equip_slot_for_sub(CardData.CardSubType.CALAMITY_ROBE)
+	var original_card = victim.get_equipment_card(cr_slot) if not cr_slot.is_empty() else null
 	if original_card == null:
 		return 0
 	var revision = turn_manager.get_context_revision()
 	var allowed = func():
 		return not _game_over and revision == turn_manager.get_context_revision() \
 			and _has_character_body(victim) and victim.is_alive() \
-			and victim.effective_armor() == CardData.CardSubType.CALAMITY_ROBE \
-			and victim.get_equipment_card("armor") == original_card
+			and victim.has_effective_armor(CardData.CardSubType.CALAMITY_ROBE) \
+			and not cr_slot.is_empty() and victim.get_equipment_card(cr_slot) == original_card
 	var target = await _ask_calamity_robe_target(victim, allowed)
 	if target is int or not allowed.call():
 		return CHOICE_INVALID
@@ -18910,15 +19183,10 @@ func _try_calamity_robe_transfer(victim: Player) -> int:
 		return 0
 	if not target is Player or not _has_character_body(target) or target == victim or not target.is_alive():
 		return CHOICE_INVALID
-	# 目标防具槽：已有防具则替换（旧防具进弃牌堆）
-	if target.equipment.has("armor"):
-		var old_card = target.remove_equipment("armor")
-		if old_card != null:
-			deck.discard(old_card)
-	var calamity_robe = victim.remove_equipment("armor")
+	var calamity_robe = victim.remove_equipment(cr_slot)
 	if calamity_robe == null:
 		return CHOICE_INVALID
-	target.equip_card_to_slot("armor", calamity_robe)
+	_place_transferred_equipment(target, calamity_robe, "armor")
 	_public_result("%s 将【灾厄袍】移至 %s 的装备区（%s 受到的火焰伤害+1）" % [victim.player_name, target.player_name, target.player_name])
 	_sync_all_ui()
 	return 0
@@ -19038,19 +19306,27 @@ func _try_mule_transfer(p: Player, mule_sub: CardData.CardSubType, is_minus: boo
 	if not target is Player or not _has_character_body(target) or target == p or not target.is_alive():
 		return CHOICE_INVALID
 	var replace_slot := ""
-	if target.mount_count() == target.available_mount_slots().size():
+	if target.henry_universal_slots_active and target.henry_equip_slot_count <= 0:
+		var drop_mule = p.remove_equipment(source_slot)
+		if drop_mule != null:
+			deck.discard(drop_mule)
+		_public_result("%s 没有可用装备栏，【%s】进入弃牌堆" % [target.player_name, "-1劣马" if is_minus else "+1劣马"])
+		_sync_all_ui()
+		return 0
+	if not target.has_free_mount_slot():
 		# I05-D-Q13: forced minus-mule reception/replacement cannot be prevented
 		# by Wrestle. Keep the transferor's mandatory selection; no loss reaction.
+		var full_slots: Array[String] = target.available_equip_slots() if target.henry_universal_slots_active else target.available_mount_slots()
 		var originals: Dictionary = {}
-		for slot in target.available_mount_slots():
+		for slot in full_slots:
 			originals[slot] = _equipment_resource_for_pick(target, slot)
 		var replacement_valid = func():
 			return allowed.call() and _has_character_body(target) and target.is_alive() \
-				and target.mount_count() == target.available_mount_slots().size() \
-				and target.available_mount_slots().all(func(slot): return originals[slot] != null and _equipment_resource_for_pick(target, slot) == originals[slot])
+				and not target.has_free_mount_slot() \
+				and full_slots.all(func(slot): return originals[slot] != null and _equipment_resource_for_pick(target, slot) == originals[slot])
 		# 最新Q1：选择权属于转移者；AI沿用第一槽策略，非固定规则。
 		_set_input_player(p)
-		replace_slot = await _show_mule_replace_picker(target, replacement_valid) if _is_human(p) else target.get_mount_slots()[0]
+		replace_slot = await _show_mule_replace_picker(target, replacement_valid) if _is_human(p) else full_slots[0]
 		if not replacement_valid.call() or not originals.has(replace_slot):
 			return CHOICE_INVALID
 	var mule_card = p.remove_equipment(source_slot)
@@ -19154,7 +19430,7 @@ func _show_mule_replace_picker(target: Player, allowed: Callable) -> String:
 	if not allowed.call():
 		return ""
 	var answer = ChoicePromptAnswer.new()
-	var slots = target.get_mount_slots()
+	var slots = target.available_equip_slots() if target.henry_universal_slots_active else target.get_mount_slots()
 	var overlay = ColorRect.new()
 	overlay.color = Color(0, 0, 0, 0.55)
 	overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -19173,7 +19449,7 @@ func _show_mule_replace_picker(target: Player, allowed: Callable) -> String:
 	for index in slots.size():
 		var slot = slots[index]
 		var button = Button.new()
-		button.text = "%s：%s" % [Player.EQUIP_SLOT_NAMES[slot], CardData.get_type_name(target.equipment[slot])]
+		button.text = "%s：%s" % [Player.slot_display_name(slot), CardData.get_type_name(target.equipment[slot])]
 		button.custom_minimum_size = Vector2(220, 44)
 		button.pressed.connect(func(): answer.submit(index), CONNECT_ONE_SHOT)
 		vbox.add_child(button)
@@ -19184,7 +19460,7 @@ func _show_mule_replace_picker(target: Player, allowed: Callable) -> String:
 func _place_mount_for(target: Player, card: CardBase, replace_slot: String = "") -> bool:
 	if target.equip_mount_card(card):
 		return true
-	if not Player.is_mount_slot(replace_slot) or not target.equipment.has(replace_slot):
+	if not (Player.is_mount_slot(replace_slot) or (target.henry_universal_slots_active and target.available_equip_slots().has(replace_slot))) or not target.equipment.has(replace_slot):
 		return false
 	var result = target.replace_mount_card_result(replace_slot, card)
 	if result.success and result.replaced_card != null:
@@ -19201,7 +19477,7 @@ func _update_soul_blade_count(source: Player, victim: Player, amount: int):
 		return
 	if _is_mountain_body(victim):
 		return # I04-Q15: neither accumulate nor interrupt the previous player.
-	if source.effective_weapon() != CardData.CardSubType.SOUL_BLADE:
+	if not source.has_effective_weapon(CardData.CardSubType.SOUL_BLADE):
 		return
 	if source.soul_blade_activated:
 		return
@@ -19223,23 +19499,24 @@ func _try_soul_blade(source: Player, victim: Player) -> int:
 		return 0 # I04-Q14: ordinary mountains never participate in RPS.
 	if not source.is_alive() or not victim.is_alive():
 		return 0
-	if source.effective_weapon() != CardData.CardSubType.SOUL_BLADE:
+	if not source.has_effective_weapon(CardData.CardSubType.SOUL_BLADE):
 		return 0
 	# 【青釭盾】：目标无视使用效果者的武器
-	if victim.effective_armor() == CardData.CardSubType.QINGGANG_SHIELD:
+	if victim.has_effective_armor(CardData.CardSubType.QINGGANG_SHIELD):
 		_update_debug("%s 的【青釭盾】无视了 %s 的【摄魂刀】！" % [victim.player_name, source.player_name])
 		return 0
 	if not source.soul_blade_activated:
 		return 0
-	var original = source.get_equipment_card("weapon")
+	var sb_slot := source.find_equip_slot_for_sub(CardData.CardSubType.SOUL_BLADE)
+	var original = source.get_equipment_card(sb_slot) if not sb_slot.is_empty() else null
 	var revision = turn_manager.get_context_revision()
 	var valid = func():
 		return not _game_over and revision == turn_manager.get_context_revision() \
 			and _has_character_body(source) and _has_character_body(victim) and original != null \
 			and source.is_alive() and victim.is_alive() \
-			and source.get_equipment_card("weapon") == original \
-			and source.effective_weapon() == CardData.CardSubType.SOUL_BLADE \
-			and source.soul_blade_activated and victim.effective_armor() != CardData.CardSubType.QINGGANG_SHIELD
+			and not sb_slot.is_empty() and source.get_equipment_card(sb_slot) == original \
+			and source.has_effective_weapon(CardData.CardSubType.SOUL_BLADE) \
+			and source.soul_blade_activated and not victim.has_effective_armor(CardData.CardSubType.QINGGANG_SHIELD)
 
 	# 是否发动拼点（玩家0弹窗 / AI 默认发动）
 	if _is_human(source):
@@ -19651,8 +19928,8 @@ func _heal_with_staff(p: Player, recipient: Player = null) -> int:
 	if recipient == null:
 		recipient = p
 	var amount = 1
-	if p.effective_weapon() == CardData.CardSubType.HEAL_STAFF and not p.heal_staff_peach_used \
-			and recipient.effective_armor() != CardData.CardSubType.QINGGANG_SHIELD:
+	if p.has_effective_weapon(CardData.CardSubType.HEAL_STAFF) and not p.heal_staff_peach_used \
+			and not recipient.has_effective_armor(CardData.CardSubType.QINGGANG_SHIELD):
 		amount = 2
 		_public_result("%s 发动【治疗权杖】：本回合第一张【桃】额外回复 1 点体力" % p.player_name)
 	# 记录出桃者的首次使用；中途装备或解除目标青釭盾不能补触发。
@@ -19994,7 +20271,7 @@ func _check_dying(dying: Player, sage_only := false) -> int:
 				_sync_all_ui()
 
 	# 桃/酒自救/装傻后仍处于濒死 → 阵亡效果·【贤者的加护】（激活后）：即将死亡时可弃置所有牌，复原武将牌至游戏开始时的状态，摸四张牌
-	if dying.is_dying() and dying.effective_armor() == CardData.CardSubType.SAGE_PROTECTION and dying.sage_activated:
+	if dying.is_dying() and dying.has_effective_armor(CardData.CardSubType.SAGE_PROTECTION) and dying.sage_activated:
 		var use_save = await _ask_sage_save(dying)
 		if use_save == CHOICE_INVALID or not valid.call(): return CHOICE_INVALID
 		if use_save == 1:
@@ -20455,6 +20732,8 @@ func reset_game_over_state():
 	_lanzhonghou_execution_owner = -1
 	_jack_bird_skill_generation += 1
 	_jack_bird_skill_owner = -1
+	_henry_skill_generation += 1
+	_henry_skill_owner = -1
 	_kneel_execution_generation += 1
 	_kneel_execution_owner = -1
 	_shensu_execution_generation += 1
@@ -20484,11 +20763,12 @@ func _ask_sage_save(dying: Player) -> int:
 	var generation = _dying_lifecycle_generation
 	var revision = turn_manager.get_context_revision()
 	var context = _dying_contexts.get(dying)
-	var original = dying.get_equipment_card("armor")
+	var sage_slot := dying.find_equip_slot_for_sub(CardData.CardSubType.SAGE_PROTECTION)
+	var original = dying.get_equipment_card(sage_slot) if not sage_slot.is_empty() else null
 	var valid = func():
 		return not _game_over and generation == _dying_lifecycle_generation and _has_character_body(dying) \
 			and dying.is_dying() and dying.sage_activated and original != null \
-			and dying.effective_armor() == CardData.CardSubType.SAGE_PROTECTION and dying.get_equipment_card("armor") == original \
+			and dying.has_effective_armor(CardData.CardSubType.SAGE_PROTECTION) and not sage_slot.is_empty() and dying.get_equipment_card(sage_slot) == original \
 			and turn_manager.get_context_revision() == revision and _dying_contexts.get(dying) == context \
 			and _sage_save_pending.get(dying) == owner
 	var result = await _ask_sage_save_pending(dying, valid)
@@ -21427,7 +21707,7 @@ func _on_target_click(target: Player):
 	var is_strike_target = _targeting_card_sub == CardData.CardSubType.STRIKE \
 			or _targeting_card_sub == CardData.CardSubType.FIRE_STRIKE \
 			or _targeting_card_sub == CardData.CardSubType.THUNDER_STRIKE
-	if is_strike_target and target.effective_armor() == CardData.CardSubType.TENGJIA:
+	if is_strike_target and target.has_effective_armor(CardData.CardSubType.TENGJIA):
 		_update_debug("%s 的【藤甲】：不能成为【杀】的目标！" % target.player_name)
 		return
 	# 【觉醒】选择1：不能成为【杀】的目标（目标选择层面免疫，青釭剑不例外）
@@ -21440,7 +21720,7 @@ func _on_target_click(target: Player):
 		return
 
 	# 【战旗】：你不能成为【决斗】的目标
-	if _targeting_card_sub == CardData.CardSubType.DUEL and target.effective_armor() == CardData.CardSubType.ZHANQI:
+	if _targeting_card_sub == CardData.CardSubType.DUEL and target.has_effective_armor(CardData.CardSubType.ZHANQI):
 		_update_debug("%s 的【战旗】：不能成为【决斗】的目标！" % target.player_name)
 		return
 	# 【觉醒】选择2：不能成为【决斗】的目标
@@ -21454,7 +21734,7 @@ func _on_target_click(target: Player):
 		CardData.CardSubType.INDULGENCE,
 		CardData.CardSubType.BORROWED_SWORD,
 	]
-	var qiling_bow = is_strike_target and attacker.effective_weapon() == CardData.CardSubType.QILING_BOW
+	var qiling_bow = is_strike_target and attacker.has_effective_weapon(CardData.CardSubType.QILING_BOW)
 	# 【决斗】距离限制 2（含马修正）：与杀的距离规则一致，只是上限为 2
 	var duel_in_range = _targeting_card_sub == CardData.CardSubType.DUEL and attacker.effective_distance_to(target) <= float(_duel_max_distance(attacker)) + 1e-9
 	# 【霸王】（杰基·斯特朗）：你的【决斗】无距离限制
@@ -21474,7 +21754,7 @@ func _on_target_click(target: Player):
 	var revision = turn_manager.get_context_revision()
 	var selected_sub = _targeting_card_sub
 	var pending_card = _pending_determined_card
-	var borrowed_weapon = _equipment_resource_for_pick(target, "weapon") if selected_sub == CardData.CardSubType.BORROWED_SWORD else null
+	var borrowed_weapon_snap := _player_weapons_snapshot(target) if selected_sub == CardData.CardSubType.BORROWED_SWORD else {}
 	var valid = func():
 		return _can_use_play_skill(attacker) and generation == _card_target_generation \
 			and revision == turn_manager.get_context_revision() and _is_targeting \
@@ -21482,7 +21762,7 @@ func _on_target_click(target: Player):
 			and (_has_damage_target_body(target) if is_strike_target else _has_character_body(target)) and target.is_alive() and not _is_kneeling(target) \
 			and (not is_strike_target or _get_strike_targets(attacker).has(target)) \
 			and (selected_sub not in TARGET_TRICKS or get_trick_targets(attacker, selected_sub).has(target)) \
-			and (selected_sub != CardData.CardSubType.BORROWED_SWORD or _equipment_resource_for_pick(target, "weapon") == borrowed_weapon)
+			and (selected_sub != CardData.CardSubType.BORROWED_SWORD or _player_weapons_unchanged(target, borrowed_weapon_snap))
 	_card_target_confirm_owner = generation
 	_set_input_player(attacker)
 	var confirmed = await _show_target_confirm(attacker.player_name, target.player_name, selected_sub, valid)
@@ -21617,6 +21897,15 @@ func _on_detail_skill_clicked(skill_key: String, owner_player: Player):
 		return
 	if skill_key == "血之计算":
 		await _perform_jack_bird_blood(owner_player)
+		return
+	if skill_key == "沙场豪情":
+		await _perform_henry_haoqing(owner_player)
+		return
+	if skill_key == "有备而来":
+		await _perform_henry_youbei(owner_player)
+		return
+	if skill_key == "强首裂颅":
+		await _perform_henry_qiangshou(owner_player)
 		return
 	if skill_key != "下跪":
 		return
@@ -22083,7 +22372,7 @@ func _check_jack_bird_distance_immunity(source: Player, target: Player, card_sub
 	if card_sub == CardData.CardSubType.DISMANTLE:
 		return 0
 	if card_sub in [CardData.CardSubType.STRIKE, CardData.CardSubType.FIRE_STRIKE, CardData.CardSubType.THUNDER_STRIKE] \
-			and source.effective_weapon() == CardData.CardSubType.QILING_BOW:
+			and source.has_effective_weapon(CardData.CardSubType.QILING_BOW):
 		return 0
 	var dist := source.effective_distance_to(target)
 	if dist >= float(LivingTable.UNREACHABLE) - 1.0:
@@ -22125,7 +22414,7 @@ func _check_jack_bird_distance_immunity(source: Player, target: Player, card_sub
 	return 0
 
 func _try_jack_bird_dismantle_shield(attacker: Player, target: Player, slot: String, valid: Callable) -> int:
-	if not Player.is_mount_slot(slot) or target.equipment_nullified():
+	if not (Player.is_mount_slot(slot) or Player.is_universal_slot(slot)) or target.equipment_nullified():
 		return 0
 	var mcard := target.get_equipment_card(slot, false)
 	if mcard == null or mcard.math_enchant_count() < 2:
@@ -22161,7 +22450,7 @@ func _try_jack_bird_dismantle_shield(attacker: Player, target: Player, slot: Str
 					and remaining.all(func(k): return mcard.has_math_enchant(k))
 			_set_input_player(attacker)
 			var idx := await _show_sao_reveal_picker(remaining, step_valid,
-				"【过河拆桥】防拆生效，选择弃置 %s 上第 %d 项【数学计算】：" % [Player.EQUIP_SLOT_NAMES[slot], step_num + 1], true)
+				"【过河拆桥】防拆生效，选择弃置 %s 上第 %d 项【数学计算】：" % [Player.slot_display_name(slot), step_num + 1], true)
 			if idx == CHOICE_INVALID or not step_valid.call():
 				return CHOICE_INVALID
 			var chosen_idx := clampi(idx if idx >= 0 else 0, 0, remaining.size() - 1)
@@ -22175,7 +22464,7 @@ func _try_jack_bird_dismantle_shield(attacker: Player, target: Player, slot: Str
 			if c != null:
 				deck.discard(c)
 	_history_event("skill", "%s 的【过河拆桥】触发防拆，弃置 %s %s 上的计算：%s" % [
-		attacker.player_name, target.player_name, Player.EQUIP_SLOT_NAMES[slot], "、".join(picked)
+		attacker.player_name, target.player_name, Player.slot_display_name(slot), "、".join(picked)
 	], attacker, [target])
 	_public_result("%s 防止了【过河拆桥】，%s 选择弃置两项【数学计算】：%s！" % [
 		target.player_name, attacker.player_name, "、".join(picked)
@@ -22302,7 +22591,7 @@ func _tim_apply_math_calc_copy(tim: Player, chosen_types: Array[String], _outer_
 		elif _is_human(tim):
 			var labels := eligible_slots.map(func(s):
 				var c := tim.get_equipment_card(s, false)
-				return "%s：%s（已附 %d 项）" % [Player.EQUIP_SLOT_NAMES[s], c.card_name, c.math_enchant_count()])
+				return "%s：%s（已附 %d 项）" % [Player.slot_display_name(s), c.card_name, c.math_enchant_count()])
 			_set_input_player(tim)
 			var idx := await _show_sao_reveal_picker(labels, valid,
 				"【呼吸】拼点失败：选择一匹坐骑获得附魔（%s）：" % "、".join(chosen_types), true)
@@ -22319,8 +22608,8 @@ func _tim_apply_math_calc_copy(tim: Player, chosen_types: Array[String], _outer_
 			added.append(k)
 	if added.is_empty():
 		return 0
-	_history_event("skill", "%s 因【呼吸】在 %s 获得【%s】" % [tim.player_name, Player.EQUIP_SLOT_NAMES[picked_slot], "、".join(added)], tim)
-	_public_result("%s 拼点失败，%s 获得【数学计算】：%s！" % [tim.player_name, Player.EQUIP_SLOT_NAMES[picked_slot], "、".join(added)])
+	_history_event("skill", "%s 因【呼吸】在 %s 获得【%s】" % [tim.player_name, Player.slot_display_name(picked_slot), "、".join(added)], tim)
+	_public_result("%s 拼点失败，%s 获得【数学计算】：%s！" % [tim.player_name, Player.slot_display_name(picked_slot), "、".join(added)])
 	_sync_all_ui()
 	return 1
 
@@ -22373,7 +22662,7 @@ func _perform_jack_bird_calc_pending(p: Player, owner: int, preset: Dictionary) 
 		if slot_list.size() > 1:
 			var s_labels := slot_list.map(func(s):
 				var c := p.get_equipment_card(s, false)
-				return "%s：%s（需%d张牌）" % [Player.EQUIP_SLOT_NAMES[s], c.card_name, _jack_bird_calc_cost(p, c)])
+				return "%s：%s（需%d张牌）" % [Player.slot_display_name(s), c.card_name, _jack_bird_calc_cost(p, c)])
 			_set_input_player(p)
 			var s_idx := await _show_sao_reveal_picker(s_labels, valid, "【数学计算】选择要附魔的坐骑（可取消）：", true)
 			if s_idx == CHOICE_INVALID or not valid.call() or s_idx < 0 or s_idx >= slot_list.size():
@@ -22430,8 +22719,8 @@ func _perform_jack_bird_calc_pending(p: Player, owner: int, preset: Dictionary) 
 		_sync_all_ui()
 		return
 	mount_card.add_math_enchant(kind, paid_cards)
-	_history_event("skill", "%s 发动【数学计算】：将 %d 张手牌置于 %s，获得【%s】" % [p.player_name, cost, Player.EQUIP_SLOT_NAMES[slot], kind], p)
-	_public_result("%s 发动【数学计算】：%s 获得【%s】！" % [p.player_name, Player.EQUIP_SLOT_NAMES[slot], kind])
+	_history_event("skill", "%s 发动【数学计算】：将 %d 张手牌置于 %s，获得【%s】" % [p.player_name, cost, Player.slot_display_name(slot), kind], p)
+	_public_result("%s 发动【数学计算】：%s 获得【%s】！" % [p.player_name, Player.slot_display_name(slot), kind])
 	_sync_all_ui()
 	_refresh_detail_popup()
 
@@ -22484,7 +22773,7 @@ func _perform_jack_bird_blood_pending(p: Player, owner: int, preset: Dictionary)
 		if slot_list.size() > 1:
 			var s_labels := slot_list.map(func(s):
 				var c := p.get_equipment_card(s, false)
-				return "%s：%s（已附 %d 项）" % [Player.EQUIP_SLOT_NAMES[s], c.card_name, c.math_enchant_count()])
+				return "%s：%s（已附 %d 项）" % [Player.slot_display_name(s), c.card_name, c.math_enchant_count()])
 			_set_input_player(p)
 			var s_idx := await _show_sao_reveal_picker(s_labels, valid, "【血之计算】选择目标坐骑（失去1点体力上限，可取消）：", true)
 			if s_idx == CHOICE_INVALID or not valid.call() or s_idx < 0 or s_idx >= slot_list.size():
@@ -22529,7 +22818,7 @@ func _perform_jack_bird_blood_pending(p: Player, owner: int, preset: Dictionary)
 		return
 	p.max_hp -= 1
 	p.hp = mini(p.hp, p.max_hp)
-	_history_event("skill", "%s 发动【血之计算】：失去1点体力上限，选定 %s 获得【%s】" % [p.player_name, Player.EQUIP_SLOT_NAMES[slot], "、".join(chosen_types)], p)
+	_history_event("skill", "%s 发动【血之计算】：失去1点体力上限，选定 %s 获得【%s】" % [p.player_name, Player.slot_display_name(slot), "、".join(chosen_types)], p)
 	_public_result("%s 发动【血之计算】：失去1点体力上限（%d/%d）" % [p.player_name, p.hp, p.max_hp])
 	_sync_all_ui()
 	if p.max_hp <= 0:
@@ -22555,6 +22844,902 @@ func _perform_jack_bird_blood_pending(p: Player, owner: int, preset: Dictionary)
 		return
 	for k in chosen_types:
 		mount_card.add_math_enchant(k, [])
-	_public_result("%s 的 %s 经【血之计算】获得：%s！" % [p.player_name, Player.EQUIP_SLOT_NAMES[slot], "、".join(chosen_types)])
+	_public_result("%s 的 %s 经【血之计算】获得：%s！" % [p.player_name, Player.slot_display_name(slot), "、".join(chosen_types)])
 	_sync_all_ui()
 	_refresh_detail_popup()
+
+
+# ============================
+#  I05s：6.27 亨利·瑟提（「腕豪」）
+# ============================
+
+func _play_universal_equipment(p: Player, sub: CardData.CardSubType) -> void:
+	var slot_kind := CardData.get_equipment_slot_type(sub)
+	var is_mount := Player.is_mount_sub(int(sub))
+	if not is_mount and not _can_play_equipment_instance(p, sub):
+		_update_debug("【%s】名称已占用；只能再装备未弃置的同一原牌" % CardData.get_type_name(sub))
+		return
+	if p.henry_equip_slot_count <= 0:
+		_update_debug("没有可用装备栏，无法装备【%s】" % CardData.get_type_name(sub))
+		return
+	if not is_mount and not equipment_pool.is_claimed(sub) and p.has_free_equip_slot():
+		if await _try_sao_preempt(p, sub, slot_kind):
+			return
+		if not _can_play_equipment_instance(p, sub):
+			return
+	if p.has_free_equip_slot():
+		var free_slot := p.get_free_equip_slot()
+		var receipt = _equipment_payment_receipt(p, sub)
+		if receipt.is_empty():
+			return
+		var equipped_card = _take_play_card(p, sub)
+		if equipped_card == null:
+			_update_debug("所选装备已不在牌区，取消装备")
+			return
+		var prepared = await _prepare_heinrich_equipment(p, equipped_card, free_slot)
+		if not prepared.proceed:
+			return
+		if not p.equip_card_to_slot(free_slot, equipped_card):
+			_restore_equipment_payment(receipt, equipped_card)
+			_abandon_card_actions([prepared.action])
+			return
+		var action: CardActionEvent = prepared.action
+		if action == null: action = _record_card_action(p, equipped_card)
+		if not is_mount:
+			_claim_equipment_name(sub, equipped_card)
+		if await _await_hand_awakening(p) == CHOICE_INVALID:
+			_abandon_card_actions([action])
+			return
+		_complete_card_actions([action])
+		if not _pending_steve_prep_learners.is_empty():
+			await _flush_steve_prep_learners()
+		_public_result("%s 装备了【%s】（%s）" % [p.player_name, CardData.get_type_name(sub), Player.slot_display_name(free_slot)])
+		_sync_all_ui()
+		_reset_play_countdown_if_p0()
+		if not _steve_review_in_progress and not action.is_virtual and p.has_steve_learning() and _can_use_play_skill(p):
+			await _maybe_steve_review_play_card(p, action)
+		return
+	var u_slots := p.available_equip_slots()
+	var snapshot := {}
+	for s in u_slots:
+		snapshot[s] = {"sub": p.equipment.get(s, -1), "card": _equipment_resource_for_pick(p, s)}
+	var play_context := turn_manager.get_context_revision()
+	var target_slot := ""
+	if _is_human(p):
+		var valid = func(): return _can_use_play_skill(p) and play_context == turn_manager.get_context_revision()
+		_set_input_player(p)
+		target_slot = await _show_universal_equip_replace_picker(p, u_slots, valid)
+		if target_slot == "cancel" or target_slot.is_empty():
+			_update_debug("取消替换装备，手牌未消耗")
+			return
+	else:
+		target_slot = u_slots[ai_driver.rng.randi_range(0, u_slots.size() - 1)]
+	if _game_over or not p.is_alive() or not turn_manager.can_play_card() or _play_actor() != p \
+			or turn_manager.get_context_revision() != play_context or not snapshot.has(target_slot) or not p.equipment.has(target_slot):
+		return
+	var old_info: Dictionary = snapshot[target_slot]
+	if p.equipment.get(target_slot, -1) != old_info.sub or _equipment_resource_for_pick(p, target_slot) != old_info.card:
+		return
+	if not await _replace_play_equipment_if_current(p, target_slot, sub, old_info.sub, old_info.card, play_context):
+		return
+	_public_result("%s 用【%s】顶掉了%s的【%s】" % [
+		p.player_name, CardData.get_type_name(sub), Player.slot_display_name(target_slot), CardData.get_type_name(old_info.sub)
+	])
+	_sync_all_ui()
+	_reset_play_countdown_if_p0()
+
+func _show_universal_equip_replace_picker(p: Player, slots: Array[String], allowed: Callable = Callable()) -> String:
+	var candidates: Array[String] = []
+	var originals: Dictionary = {}
+	for s in slots:
+		if p.equipment.has(s):
+			candidates.append(s)
+			originals[s] = _equipment_resource_for_pick(p, s)
+	if candidates.is_empty():
+		return "cancel"
+	if is_mount_slot_or_override_ready() and _mount_replace_override.is_valid():
+		var m_reply = await _mount_replace_override.call()
+		if typeof(m_reply) == TYPE_STRING and (m_reply == "cancel" or candidates.has(m_reply)):
+			return m_reply
+	var labels := candidates.map(func(s): return "%s：%s" % [Player.slot_display_name(s), CardData.get_type_name(p.equipment[s])])
+	_set_input_player(p)
+	var idx := await _show_sao_reveal_picker(labels, allowed, "装备栏已满（%d/%d），选择要顶替的装备：" % [candidates.size(), slots.size()], true)
+	if idx == CHOICE_INVALID or not allowed.call():
+		return ""
+	if idx < 0 or idx >= candidates.size():
+		return "cancel"
+	return candidates[idx]
+
+func is_mount_slot_or_override_ready() -> bool:
+	return _mount_replace_override.is_valid()
+
+func _pay_jack_gang_universal_equipment(jack: Player, sub: int, current: Callable, remaining: float) -> void:
+	if jack.henry_equip_slot_count <= 0:
+		return
+	var is_mount := Player.is_mount_sub(int(sub))
+	if not is_mount and not _can_play_equipment_instance(jack, sub, false):
+		return
+	var slot := jack.get_free_equip_slot()
+	var old_sub: int = -1
+	var old_card: CardBase = null
+	if slot.is_empty():
+		var slots := jack.available_equip_slots()
+		var labels := slots.map(func(s): return "%s：【%s】" % [Player.slot_display_name(s), CardData.get_type_name(jack.equipment[s])])
+		_set_input_player(jack)
+		var pick := await _show_choice_popup("【杠】选择替换的装备", labels, current, true, remaining)
+		if pick < 0 or pick >= slots.size():
+			return
+		slot = slots[pick]
+		old_sub = jack.equipment.get(slot, -1)
+		old_card = _equipment_resource_for_pick(jack, slot)
+	if not current.call() or jack.equipment.get(slot, -1) != old_sub or _equipment_resource_for_pick(jack, slot) != old_card:
+		return
+	if await _pay_and_place_equipment(jack, slot, sub, old_sub, old_card, false):
+		_public_result("%s 装备了【%s】" % [jack.player_name, CardData.get_type_name(sub)])
+		_sync_all_ui()
+
+func _player_weapons_snapshot(holder: Player) -> Dictionary:
+	var snap := {}
+	if is_instance_valid(holder):
+		for ws in holder.get_weapon_slots():
+			var res = _equipment_resource_for_pick(holder, ws)
+			if res != null:
+				snap[ws] = res
+	return snap
+
+func _player_weapons_unchanged(holder: Player, snap: Dictionary) -> bool:
+	if not is_instance_valid(holder) or snap.is_empty():
+		return false
+	for ws in snap:
+		if _equipment_resource_for_pick(holder, str(ws)) != snap[ws]:
+			return false
+	return true
+
+func _ask_borrowed_weapon_slot(user: Player, victim: Player, wslots: Array[String], allowed: Callable) -> String:
+	if wslots.is_empty() or not allowed.call():
+		return ""
+	if wslots.size() == 1:
+		return wslots[0]
+	if _henry_borrowed_weapon_override.is_valid():
+		var reply = await _henry_borrowed_weapon_override.call(user, victim, wslots.duplicate(), allowed)
+		if not allowed.call() or not (reply is String) or not wslots.has(reply):
+			return ""
+		return reply
+	if not _is_human(user):
+		return HenryPolicy.choose_borrowed_weapon(_ai_observation(user), wslots)
+	var labels := wslots.map(func(s): return "%s：%s" % [Player.slot_display_name(s), CardData.get_type_name(victim.equipment[s])])
+	_set_input_player(user)
+	var idx := await _show_sao_reveal_picker(labels, allowed, "【借刀杀人】选择要获得 %s 的哪把武器：" % victim.player_name, false)
+	if idx == CHOICE_INVALID or not allowed.call():
+		return ""
+	return wslots[clampi(idx if idx >= 0 else 0, 0, wslots.size() - 1)]
+
+func _resolve_direct_defeat(p: Player, reason: String) -> void:
+	if _game_over or not is_instance_valid(p) or p.is_dead() or _dead_processed.has(p):
+		return
+	var generation := _dying_lifecycle_generation
+	_public_result("%s 因【沙场豪情】体力上限降至 0，直接判负！" % p.player_name)
+	_history_event("death", "%s 因【沙场豪情】（%s）直接判负" % [p.player_name, reason], p)
+	p.hp = 0
+	var fracture_actors := _sunny_time_fracture_actors(p)
+	await _handle_death(p, null)
+	_check_win_condition(null, null)
+	if p.is_dead() and not _game_over and not fracture_actors.is_empty():
+		for st in fracture_actors:
+			if _game_over or generation != _dying_lifecycle_generation:
+				break
+			if is_instance_valid(st) and st.is_alive() and st.has_sunny_time_fracture() and _skill_active_for_turn(st, "时空断裂"):
+				await _run_sunny_time_extra_turn(st)
+
+func _check_henry_tanwei_trigger(p: Player) -> int:
+	if _game_over or not is_instance_valid(p) or not p.is_alive() or p.henry_tanwei_active:
+		return 0
+	if not p.has_henry_tanwei_skill() or p.available_equip_slot_count() > 0:
+		return 0
+	var tw_res = await _run_steve_borrowed_effect(p, "叹为观止", func() -> int:
+		if _game_over or not is_instance_valid(p) or not p.is_alive() or p.henry_tanwei_active:
+			return 0
+		if not p.has_henry_tanwei_skill() or p.available_equip_slot_count() > 0:
+			return 0
+		p.henry_tanwei_active = true
+		var batch := _draw_blank_cards(p, 2)
+		_history_event("skill", "%s 觉醒【叹为观止】：摸 2 张牌并进入【叹为观止】状态" % p.player_name, p)
+		_public_result("%s 的【叹为观止】觉醒：摸 2 张牌并进入【叹为观止】状态！" % p.player_name)
+		if await _resolve_corruption_batch(batch) == CHOICE_INVALID or _game_over:
+			return CHOICE_INVALID
+		if await _learn_steve_skill(p, "叹为观止") == CHOICE_INVALID:
+			return CHOICE_INVALID
+		if await _check_tim_breath(p, "叹为观止") == CHOICE_INVALID:
+			return CHOICE_INVALID
+		_sync_all_ui()
+		_refresh_detail_popup()
+		return 1
+	)
+	return int(tw_res)
+
+func _can_use_henry_haoqing(p: Player) -> bool:
+	return _can_use_play_skill(p) and p.has_henry_haoqing() and _skill_active_for_turn(p, "沙场豪情") \
+		and not turn_manager.phase_skill_used("henry_haoqing", p.seat_index) \
+		and (p.max_hp >= 1 or p.available_equip_slot_count() >= 1)
+
+func _perform_henry_haoqing(p: Player, preset: Dictionary = {}) -> void:
+	if _play_skill_execution_busy() or not _can_use_henry_haoqing(p):
+		return
+	for child in _detail_popup_root.get_children():
+		child.queue_free()
+	_detail_popup_root.visible = false
+	_henry_skill_generation += 1
+	var owner := _henry_skill_generation
+	_henry_skill_owner = owner
+	await _run_steve_borrowed_effect(p, "沙场豪情", func():
+		await _perform_henry_haoqing_pending(p, owner, preset)
+	)
+	if _henry_skill_owner == owner:
+		_henry_skill_owner = -1
+
+func _perform_henry_haoqing_pending(p: Player, owner: int, preset: Dictionary) -> void:
+	var rev := turn_manager.get_context_revision()
+	var gen := _dying_lifecycle_generation
+	var reset := p.general_reset_revision
+	var valid := func():
+		return not _game_over and _henry_skill_owner == owner and gen == _dying_lifecycle_generation \
+			and turn_manager.same_effect_context(rev) and _can_use_play_skill(p) \
+			and p.has_henry_haoqing() and _skill_active_for_turn(p, "沙场豪情") \
+			and not turn_manager.phase_skill_used("henry_haoqing", p.seat_index) and p.general_reset_revision == reset
+	var dir := ""
+	var amount := 0
+	var preset_discards: Array = []
+	if _henry_haoqing_override.is_valid():
+		var reply = await _henry_haoqing_override.call(p, valid)
+		if not valid.call() or (typeof(reply) == TYPE_INT and reply == CHOICE_INVALID):
+			return
+		if reply is Dictionary and not reply.is_empty():
+			dir = str(reply.get("dir", ""))
+			amount = int(reply.get("amount", 0))
+			preset_discards = reply.get("discard_slots", [])
+	elif not preset.is_empty():
+		dir = str(preset.get("dir", ""))
+		amount = int(preset.get("amount", 0))
+		preset_discards = preset.get("discard_slots", [])
+	elif not _is_human(p):
+		var ai_pick := HenryPolicy.choose_haoqing(_ai_observation(p))
+		dir = str(ai_pick.get("dir", ""))
+		amount = int(ai_pick.get("amount", 0))
+	else:
+		var dir_opts: Array[String] = []
+		var dir_keys: Array[String] = []
+		if p.max_hp >= 1:
+			dir_opts.append("体力上限 → 装备栏（当前 %d 点上限）" % p.max_hp)
+			dir_keys.append("hp_to_slot")
+		var cur_slots := p.available_equip_slot_count()
+		if cur_slots >= 1:
+			dir_opts.append("装备栏 → 体力上限（当前 %d 装备栏）" % cur_slots)
+			dir_keys.append("slot_to_hp")
+		if dir_opts.is_empty():
+			return
+		_set_input_player(p)
+		var d_idx := await _show_sao_reveal_picker(dir_opts, valid, "【沙场豪情】选择交换方向（出牌阶段限一次，可取消）：", true)
+		if d_idx == CHOICE_INVALID or not valid.call() or d_idx < 0 or d_idx >= dir_keys.size():
+			return
+		dir = dir_keys[d_idx]
+		var max_k := p.max_hp if dir == "hp_to_slot" else cur_slots
+		var k_labels: Array[String] = []
+		for k in range(1, max_k + 1):
+			if dir == "hp_to_slot":
+				var warn := "（⚠️ 体力上限归零直接判负）" if p.max_hp - k == 0 else ""
+				k_labels.append("%d 点体力上限 → %d 装备栏%s" % [k, k, warn])
+			else:
+				k_labels.append("%d 装备栏 → %d 点体力上限" % [k, k])
+		_set_input_player(p)
+		var k_idx := await _show_sao_reveal_picker(k_labels, valid, "【沙场豪情】选择交换数量：", true)
+		if k_idx == CHOICE_INVALID or not valid.call() or k_idx < 0 or k_idx >= max_k:
+			return
+		amount = k_idx + 1
+	if not valid.call() or amount <= 0:
+		return
+	if dir == "hp_to_slot":
+		if amount > p.max_hp:
+			return
+	elif dir == "slot_to_hp":
+		if amount > p.available_equip_slot_count():
+			return
+	else:
+		return
+	var ei := await _check_confirmed_skill_ei(p, "沙场豪情", valid)
+	if ei != 0 or not valid.call():
+		return
+	turn_manager.set_phase_skill_used("henry_haoqing", true, p.seat_index)
+	if not p.henry_universal_slots_active:
+		p.migrate_to_universal_slots()
+	if dir == "hp_to_slot":
+		p.max_hp -= amount
+		p.henry_equip_slot_count += amount
+		if p.max_hp <= 0:
+			p.max_hp = 0
+			_sync_all_ui()
+			await _resolve_direct_defeat(p, "沙场豪情体力上限归零")
+			return
+		p.hp = mini(p.hp, p.max_hp)
+		_history_event("skill", "%s 发动【沙场豪情】：%d 点体力上限 → %d 个装备栏（体力 %d/%d，栏位 %d）" % [
+			p.player_name, amount, amount, p.hp, p.max_hp, p.henry_equip_slot_count], p)
+		_public_result("%s 发动【沙场豪情】：体力上限 -%d，装备栏 +%d（%d/%d，%d栏）" % [
+			p.player_name, amount, amount, p.hp, p.max_hp, p.henry_equip_slot_count])
+	else:
+		p.henry_equip_slot_count -= amount
+		p.max_hp += amount
+		_history_event("skill", "%s 发动【沙场豪情】：%d 个装备栏 → %d 点体力上限（体力 %d/%d，栏位 %d）" % [
+			p.player_name, amount, amount, p.hp, p.max_hp, p.henry_equip_slot_count], p)
+		_public_result("%s 发动【沙场豪情】：装备栏 -%d，体力上限 +%d（%d/%d，%d栏）" % [
+			p.player_name, amount, amount, p.hp, p.max_hp, p.henry_equip_slot_count])
+		if p.equipment.size() > p.henry_equip_slot_count:
+			var excess := p.equipment.size() - p.henry_equip_slot_count
+			var occupied: Array[String] = []
+			for s in p.equipment.keys():
+				occupied.append(str(s))
+			occupied.sort_custom(func(a_s, b_s): return Player._slot_sort_key(a_s) < Player._slot_sort_key(b_s))
+			var to_drop: Array[String] = []
+			if excess >= occupied.size():
+				to_drop = occupied.duplicate()
+			elif not preset_discards.is_empty():
+				for ps in preset_discards:
+					var ss := str(ps)
+					if occupied.has(ss) and not to_drop.has(ss):
+						to_drop.append(ss)
+						if to_drop.size() == excess: break
+			elif _is_human(p):
+				var rem := occupied.duplicate()
+				for step_i in excess:
+					var drop_labels := rem.map(func(s): return "%s：%s" % [Player.slot_display_name(s), CardData.get_type_name(p.equipment[s])])
+					_set_input_player(p)
+					var didx := await _show_sao_reveal_picker(drop_labels, func(): return not _game_over and gen == _dying_lifecycle_generation,
+						"装备超出现有栏位（%d），选择弃置第 %d/%d 件装备：" % [p.henry_equip_slot_count, step_i + 1, excess], false)
+					if didx == CHOICE_INVALID: return
+					var chosen_drop: String = rem[clampi(didx if didx >= 0 else 0, 0, rem.size() - 1)]
+					to_drop.append(chosen_drop)
+					rem.erase(chosen_drop)
+			else:
+				to_drop = HenryPolicy.choose_excess_equip_discards(_ai_observation(p), occupied, excess)
+			while to_drop.size() < excess:
+				for os in occupied:
+					if not to_drop.has(os):
+						to_drop.append(os)
+						if to_drop.size() == excess: break
+			for ds in to_drop:
+				var dc := p.remove_equipment(ds)
+				if dc != null:
+					deck.discard(dc)
+			p.compact_universal_slots()
+	_sync_all_ui()
+	if await _check_tim_breath(p, "沙场豪情") == CHOICE_INVALID:
+		return
+	if p.is_alive() and p.available_equip_slot_count() <= 0:
+		await _check_henry_tanwei_trigger(p)
+	_sync_all_ui()
+	_refresh_detail_popup()
+
+func _henry_youbei_options(p: Player) -> Array[Dictionary]:
+	var opts: Array[Dictionary] = []
+	var total := p.available_equip_slot_count()
+	if not p.henry_skills.has("屈人之威") and not p.henry_skills.has("屈人之威·升") and total >= 1:
+		opts.append({"opt": 1, "cost": 1, "skill": "屈人之威", "replaces": "", "label": "1. 弃1个装备位 → 【屈人之威】"})
+	if not p.henry_skills.has("蓄意轰拳") and not p.henry_skills.has("蓄意轰拳·升") and total >= 1:
+		opts.append({"opt": 2, "cost": 1, "skill": "蓄意轰拳", "replaces": "", "label": "2. 弃1个装备位 → 【蓄意轰拳】"})
+	if not p.henry_skills.has("强首裂颅") and total >= 3:
+		opts.append({"opt": 3, "cost": 3, "skill": "强首裂颅", "replaces": "", "label": "3. 弃3个装备位 → 【强首裂颅】"})
+	if not p.henry_skills.has("叹为观止") and total >= 1:
+		opts.append({"opt": 4, "cost": 1, "skill": "叹为观止", "replaces": "", "label": "4. 弃1个装备位 → 【叹为观止】"})
+	if p.henry_tanwei_active and p.henry_skills.has("屈人之威") and not p.henry_skills.has("屈人之威·升") and total >= 1:
+		opts.append({"opt": 5, "cost": 1, "skill": "屈人之威·升", "replaces": "屈人之威", "label": "5. 弃1个装备位 → 【屈人之威·升】（代替【屈人之威】）"})
+	if p.henry_tanwei_active and p.henry_skills.has("蓄意轰拳") and not p.henry_skills.has("蓄意轰拳·升") and total >= 1:
+		opts.append({"opt": 6, "cost": 1, "skill": "蓄意轰拳·升", "replaces": "蓄意轰拳", "label": "6. 弃1个装备位 → 【蓄意轰拳·升】（代替【蓄意轰拳】）"})
+	return opts
+
+func _can_use_henry_youbei(p: Player) -> bool:
+	return _can_use_play_skill(p) and p.has_henry_youbei() and _skill_active_for_turn(p, "有备而来") \
+		and not _henry_youbei_options(p).is_empty()
+
+func _perform_henry_youbei(p: Player, preset: Dictionary = {}) -> void:
+	if _play_skill_execution_busy() or not _can_use_henry_youbei(p):
+		return
+	for child in _detail_popup_root.get_children():
+		child.queue_free()
+	_detail_popup_root.visible = false
+	_henry_skill_generation += 1
+	var owner := _henry_skill_generation
+	_henry_skill_owner = owner
+	await _run_steve_borrowed_effect(p, "有备而来", func():
+		await _perform_henry_youbei_pending(p, owner, preset)
+	)
+	if _henry_skill_owner == owner:
+		_henry_skill_owner = -1
+
+func _perform_henry_youbei_pending(p: Player, owner: int, preset: Dictionary) -> void:
+	var rev := turn_manager.get_context_revision()
+	var gen := _dying_lifecycle_generation
+	var reset := p.general_reset_revision
+	var valid := func():
+		return not _game_over and _henry_skill_owner == owner and gen == _dying_lifecycle_generation \
+			and turn_manager.same_effect_context(rev) and _can_use_play_skill(p) \
+			and p.has_henry_youbei() and _skill_active_for_turn(p, "有备而来") and p.general_reset_revision == reset
+	var opts := _henry_youbei_options(p)
+	if opts.is_empty():
+		return
+	var chosen_opt: Dictionary = {}
+	var picked_slots: Array[String] = []
+	var apply_choice := func(reply: Variant) -> bool:
+		if not (reply is Dictionary) or reply.is_empty(): return false
+		var sk_name := str(reply.get("skill", ""))
+		var req_opt := int(reply.get("opt", -1))
+		for o in opts:
+			if (not sk_name.is_empty() and str(o.skill) == sk_name) or (req_opt > 0 and int(o.opt) == req_opt):
+				chosen_opt.merge(o, true)
+				break
+		if chosen_opt.is_empty(): return false
+		for s in reply.get("slots", []):
+			var ss := str(s)
+			if p.available_equip_slots().has(ss) and not picked_slots.has(ss):
+				picked_slots.append(ss)
+		if picked_slots.is_empty() and reply.get("slots", []).is_empty():
+			for s in p.available_equip_slots():
+				picked_slots.append(s)
+				if picked_slots.size() >= int(chosen_opt.cost): break
+		return picked_slots.size() == int(chosen_opt.cost)
+	if _henry_youbei_override.is_valid():
+		var reply = await _henry_youbei_override.call(p, opts.duplicate(true), p.available_equip_slots(), valid)
+		if not valid.call() or (typeof(reply) == TYPE_INT and reply == CHOICE_INVALID):
+			return
+		if not apply_choice.call(reply): return
+	elif not preset.is_empty():
+		if not apply_choice.call(preset): return
+	elif not _is_human(p):
+		var empty_slots: Array[String] = []
+		var occ_slots: Array[String] = []
+		for s in p.available_equip_slots():
+			if p.equipment.has(s): occ_slots.append(s)
+			else: empty_slots.append(s)
+		var ai_pick := HenryPolicy.choose_youbei(_ai_observation(p), opts, empty_slots, occ_slots)
+		if not apply_choice.call(ai_pick): return
+	else:
+		var labels := opts.map(func(o): return str(o.label))
+		_set_input_player(p)
+		var o_idx := await _show_sao_reveal_picker(labels, valid, "【有备而来】选择要获得的技能（可取消）：", true)
+		if o_idx == CHOICE_INVALID or not valid.call() or o_idx < 0 or o_idx >= opts.size():
+			return
+		chosen_opt = opts[o_idx]
+		var cost := int(chosen_opt.cost)
+		var pool_slots := p.available_equip_slots()
+		if cost >= pool_slots.size():
+			picked_slots = pool_slots.duplicate()
+		else:
+			var rem := pool_slots.duplicate()
+			for step_i in cost:
+				var s_labels := rem.map(func(s): return "%s（%s）" % [
+					Player.slot_display_name(s),
+					CardData.get_type_name(p.equipment[s]) if p.equipment.has(s) else "空栏"
+				])
+				_set_input_player(p)
+				var s_idx := await _show_sao_reveal_picker(s_labels, valid, "【有备而来】选择弃置第 %d/%d 个装备位（含其上装备）：" % [step_i + 1, cost], true)
+				if s_idx == CHOICE_INVALID or not valid.call() or s_idx < 0 or s_idx >= rem.size():
+					return
+				picked_slots.append(rem[s_idx])
+				rem.remove_at(s_idx)
+	if chosen_opt.is_empty() or picked_slots.size() != int(chosen_opt.cost) or not valid.call():
+		return
+	var slot_cost := int(chosen_opt.cost)
+	var new_skill := str(chosen_opt.skill)
+	var replaces_skill := str(chosen_opt.get("replaces", ""))
+	var ei := await _check_confirmed_skill_ei(p, "有备而来", valid)
+	if ei != 0 or not valid.call():
+		return
+	if p.available_equip_slot_count() < slot_cost:
+		return
+	for s in picked_slots:
+		if p.equipment.has(s):
+			var removed := p.remove_equipment(s)
+			if removed != null:
+				deck.discard(removed)
+	if p.henry_universal_slots_active:
+		p.henry_equip_slot_count -= slot_cost
+		p.compact_universal_slots()
+	else:
+		var next_disabled: Array[String] = []
+		next_disabled.assign(p.henry_disabled_standard_slots)
+		for s in picked_slots:
+			if not next_disabled.has(s):
+				next_disabled.append(s)
+		p.henry_disabled_standard_slots = next_disabled
+	var next_skills: Array[String] = []
+	next_skills.assign(p.henry_skills)
+	if not replaces_skill.is_empty():
+		next_skills.erase(replaces_skill)
+	if not next_skills.has(new_skill):
+		next_skills.append(new_skill)
+	p.henry_skills = next_skills
+	_history_event("skill", "%s 发动【有备而来】：弃置 %d 个装备位，获得☆【%s】" % [p.player_name, slot_cost, new_skill], p)
+	_public_result("%s 发动【有备而来】：弃置 %d 个装备位，获得【%s】！" % [p.player_name, slot_cost, new_skill])
+	_sync_all_ui()
+	if await _check_tim_breath(p, "有备而来") == CHOICE_INVALID:
+		return
+	if p.is_alive() and p.available_equip_slot_count() <= 0:
+		await _check_henry_tanwei_trigger(p)
+	_sync_all_ui()
+	_refresh_detail_popup()
+
+func _do_ping_dian_once_with_quren(challenger: Player, opponent: Player, allowed: Callable = Callable()) -> int:
+	var used_quren: Array[Player] = []
+	var r = await _do_ping_dian_once(challenger, opponent, allowed)
+	while true:
+		if r == RPS_INVALID or r == RPS_DRAW:
+			return r
+		var loser: Player = opponent if r == RPS_WIN else challenger
+		var winner_name: String = challenger.player_name if r == RPS_WIN else opponent.player_name
+		var rep := await _offer_henry_quren(loser, winner_name, allowed, used_quren)
+		if rep == CHOICE_INVALID:
+			return RPS_INVALID
+		if rep == 1:
+			_update_debug("%s 发动【屈人之威】，重新进行拼点！" % loser.player_name)
+			r = await _do_ping_dian_once(challenger, opponent, allowed)
+			continue
+		break
+	return r
+
+func _offer_henry_quren(loser: Player, opponent_label: String, allowed: Callable, used_holders: Array) -> int:
+	if _game_over or not is_instance_valid(loser) or not loser.is_alive() or used_holders.has(loser) or not loser.has_henry_quren():
+		return 0
+	var is_up := loser.has_henry_quren_up()
+	var sk_name := "屈人之威·升" if is_up else "屈人之威"
+	if not _skill_active_for_turn(loser, sk_name):
+		return 0
+	var rev := turn_manager.get_context_revision()
+	var gen := _dying_lifecycle_generation
+	var reset := loser.general_reset_revision
+	var valid := func():
+		return not _game_over and gen == _dying_lifecycle_generation and turn_manager.same_effect_context(rev) \
+			and _has_character_body(loser) and loser.is_alive() and loser.general_reset_revision == reset \
+			and loser.has_henry_quren() and _skill_active_for_turn(loser, sk_name) and (not allowed.is_valid() or allowed.call())
+	if not valid.call():
+		return 0
+	var want := 0
+	if _henry_quren_override.is_valid():
+		var reply = await _henry_quren_override.call(loser, sk_name, opponent_label, valid)
+		if not valid.call() or (typeof(reply) == TYPE_INT and reply == CHOICE_INVALID):
+			return CHOICE_INVALID
+		want = 1 if bool(reply) else 0
+	elif not _is_human(loser):
+		want = 1 if HenryPolicy.should_replay_pindian(_ai_observation(loser), sk_name) else 0
+	else:
+		var desc := "摸 1 张牌并重新与 %s 拼点？" % opponent_label if is_up else "要求重新与 %s 进行一次拼点？" % opponent_label
+		_set_input_player(loser)
+		var idx := await _show_choice_popup("【%s】你拼点失败，是否%s" % [sk_name, desc], ["重新拼点"], valid, true)
+		if idx == CHOICE_INVALID or not valid.call():
+			return CHOICE_INVALID
+		want = 1 if idx == 0 else 0
+	if want != 1:
+		return 0
+	used_holders.append(loser)
+	var quren_res = await _run_steve_borrowed_effect(loser, sk_name, func() -> int:
+		var ei := await _check_confirmed_skill_ei(loser, sk_name, valid)
+		if ei == CHOICE_INVALID or not valid.call():
+			return CHOICE_INVALID
+		if ei != 0:
+			return 0
+		if is_up:
+			var batch := _draw_blank_cards(loser, 1)
+			_history_event("skill", "%s 发动【屈人之威·升】：摸 1 张牌并重新拼点" % loser.player_name, loser)
+			_public_result("%s 发动【屈人之威·升】：摸 1 张牌并要求重新拼点！" % loser.player_name)
+			if await _resolve_corruption_batch(batch) == CHOICE_INVALID or not valid.call():
+				return CHOICE_INVALID
+		else:
+			_history_event("skill", "%s 发动【屈人之威】：要求重新拼点" % loser.player_name, loser)
+			_public_result("%s 发动【屈人之威】：要求重新拼点！" % loser.player_name)
+		if await _check_tim_breath(loser, sk_name) == CHOICE_INVALID or not valid.call():
+			return CHOICE_INVALID
+		return 1
+	)
+	return int(quren_res)
+
+func _try_henry_xuyi(record: DamageRecord) -> int:
+	var victim := record.target
+	record.refresh_source()
+	var source := record.source
+	if _game_over or not record.dealt_damage() or record.smoking_hp_protected:
+		return 0
+	if not is_instance_valid(victim) or not players.has(victim) or not victim.is_alive() or not victim.has_henry_xuyi() or _is_kneeling(victim):
+		return 0
+	var is_up := victim.has_henry_xuyi_up()
+	var sk_name := "蓄意轰拳·升" if is_up else "蓄意轰拳"
+	if not _skill_active_for_turn(victim, sk_name):
+		return 0
+	if not is_instance_valid(source) or source == victim or not _has_character_body(source) or not source.is_alive():
+		return 0
+	if not _get_strike_targets(victim, true).has(source):
+		return 0
+	var choices: Array[int] = []
+	for sub in [CardData.CardSubType.STRIKE, CardData.CardSubType.FIRE_STRIKE, CardData.CardSubType.THUNDER_STRIKE]:
+		if HandPayment.has_card(victim, sub):
+			choices.append(sub)
+	if choices.is_empty():
+		return 0
+	var bonus_dmg := record.applied_amount if is_up else 0
+	var rev := turn_manager.get_context_revision()
+	var gen := _dying_lifecycle_generation
+	var reset := victim.general_reset_revision
+	var hand := HandSelection.new(victim)
+	var valid := func():
+		return not _game_over and gen == _dying_lifecycle_generation and turn_manager.same_effect_context(rev) \
+			and _has_character_body(victim) and victim.is_alive() and victim.general_reset_revision == reset \
+			and victim.has_henry_xuyi() and _skill_active_for_turn(victim, sk_name) and not _is_kneeling(victim) \
+			and hand.hand == victim.hand and hand.determined == victim.determined_cards \
+			and _has_character_body(source) and source.is_alive() and _get_strike_targets(victim, true).has(source) \
+			and choices.any(func(s): return HandPayment.has_card(victim, s))
+	var selected := -1
+	if _henry_xuyi_override.is_valid():
+		var reply = await _henry_xuyi_override.call(victim, source, choices.duplicate(), bonus_dmg, valid)
+		if not valid.call() or (typeof(reply) == TYPE_INT and reply == CHOICE_INVALID):
+			return CHOICE_INVALID
+		selected = int(reply) if choices.has(int(reply)) else -1
+	elif not _is_human(victim):
+		var src_key = ActorIdentity.key_for(players, unit_registry, source)
+		var src_seat := int(src_key) if typeof(src_key) == TYPE_INT else -1
+		selected = HenryPolicy.choose_xuyi_strike(_ai_observation(victim), src_seat, choices, bonus_dmg) if src_seat >= 0 else -1
+	else:
+		var labels := choices.map(func(s): return "使用【%s】%s" % [CardData.get_type_name(s), ("（伤害+%d）" % bonus_dmg) if bonus_dmg > 0 else ""])
+		_set_input_player(victim)
+		var pick := await _show_choice_popup("【%s】是否立刻对 %s 使用无视距离的【杀】？" % [sk_name, source.player_name], labels, valid, true)
+		if pick == CHOICE_INVALID or not valid.call():
+			return CHOICE_INVALID
+		selected = choices[pick] if pick >= 0 and pick < choices.size() else -1
+	if selected == -1 or not choices.has(selected):
+		return 0
+	var xuyi_actions: Array = []
+	var res = await _run_steve_borrowed_effect(victim, sk_name, func() -> int:
+		var ei := await _check_confirmed_skill_ei(victim, sk_name, valid)
+		if ei == CHOICE_INVALID: return CHOICE_INVALID
+		if ei != 0 or not valid.call(): return 0
+		var targets = await _choose_borrowed_strike_targets(victim, source, selected, valid, true, sk_name, false, false)
+		if not (targets is Array) or not valid.call(): return CHOICE_INVALID
+		_history_event("skill", "%s 发动【%s】：对 %s 使用无视距离的【%s】" % [victim.player_name, sk_name, source.player_name, CardData.get_type_name(selected)], victim, targets)
+		_public_result("%s 发动【%s】：立刻对 %s 使用【%s】！" % [victim.player_name, sk_name, source.player_name, CardData.get_type_name(selected)])
+		return await _resolve_borrowed_strike(victim, targets, selected, valid, true, false, sk_name, xuyi_actions, bonus_dmg, false)
+	)
+	if res == CHOICE_INVALID:
+		return CHOICE_INVALID
+	if not xuyi_actions.is_empty() and not _steve_review_in_progress:
+		var play_actor := _play_actor()
+		if is_instance_valid(play_actor) and play_actor.has_steve_learning() and _can_use_play_skill(play_actor):
+			await _maybe_steve_review_play_card(play_actor, xuyi_actions.back())
+	return res
+
+func _henry_qiangshou_candidates(actor: Player) -> Array[Player]:
+	var cands: Array[Player] = []
+	if not is_instance_valid(actor) or not actor.is_alive():
+		return cands
+	for body in _character_targets(actor):
+		if body != actor and _has_character_body(body) and body.is_alive() and not _is_kneeling(body) and body.hand_size() > 0:
+			cands.append(body)
+	return cands
+
+func _can_use_henry_qiangshou(p: Player) -> bool:
+	return _can_use_play_skill(p) and p.has_henry_qiangshou() and _skill_active_for_turn(p, "强首裂颅") \
+		and not turn_manager.phase_skill_used("henry_qiangshou", p.seat_index) \
+		and _henry_qiangshou_candidates(p).size() >= 2
+
+func _perform_henry_qiangshou(p: Player, preset_targets: Array = []) -> void:
+	if _play_skill_execution_busy() or not _can_use_henry_qiangshou(p):
+		return
+	for child in _detail_popup_root.get_children():
+		child.queue_free()
+	_detail_popup_root.visible = false
+	_henry_skill_generation += 1
+	var owner := _henry_skill_generation
+	_henry_skill_owner = owner
+	await _run_steve_borrowed_effect(p, "强首裂颅", func():
+		await _perform_henry_qiangshou_pending(p, owner, preset_targets)
+	)
+	if _henry_skill_owner == owner:
+		_henry_skill_owner = -1
+
+func _perform_henry_qiangshou_pending(p: Player, owner: int, preset_targets: Array) -> void:
+	var rev := turn_manager.get_context_revision()
+	var gen := _dying_lifecycle_generation
+	var reset := p.general_reset_revision
+	var cands := _henry_qiangshou_candidates(p)
+	if cands.size() < 2:
+		return
+	var valid := func():
+		return not _game_over and _henry_skill_owner == owner and gen == _dying_lifecycle_generation \
+			and turn_manager.same_effect_context(rev) and _can_use_play_skill(p) \
+			and p.has_henry_qiangshou() and _skill_active_for_turn(p, "强首裂颅") \
+			and not turn_manager.phase_skill_used("henry_qiangshou", p.seat_index) and p.general_reset_revision == reset
+	var picked: Array[Player] = []
+	if not preset_targets.is_empty():
+		for t in preset_targets:
+			if t is Player and cands.has(t) and not picked.has(t):
+				picked.append(t)
+	elif _henry_qiangshou_targets_override.is_valid():
+		var reply = await _henry_qiangshou_targets_override.call(p, cands.duplicate(), valid)
+		if not valid.call() or (typeof(reply) == TYPE_INT and reply == CHOICE_INVALID):
+			return
+		if reply is Array:
+			for t in reply:
+				if t is Player and cands.has(t) and not picked.has(t):
+					picked.append(t)
+	elif not _is_human(p):
+		var cseats: Array[int] = []
+		var by_seat := {}
+		for c in cands:
+			var key = ActorIdentity.key_for(players, unit_registry, c)
+			if typeof(key) == TYPE_INT:
+				cseats.append(int(key))
+				by_seat[int(key)] = c
+		var ai_seats := HenryPolicy.choose_qiangshou_targets(_ai_observation(p), cseats)
+		for s in ai_seats:
+			if by_seat.has(s) and not picked.has(by_seat[s]):
+				picked.append(by_seat[s])
+	else:
+		var rem := cands.duplicate()
+		for step_i in 2:
+			var t_labels := rem.map(func(c): return "%s（手牌 %d）" % [c.player_name, c.hand_size()])
+			_set_input_player(p)
+			var idx := await _show_sao_reveal_picker(t_labels, valid, "【强首裂颅】选择第 %d/2 名角色（不含自己，可取消）：" % (step_i + 1), true)
+			if idx == CHOICE_INVALID or not valid.call() or idx < 0 or idx >= rem.size():
+				return
+			picked.append(rem[idx])
+			rem.remove_at(idx)
+	if picked.size() != 2 or not valid.call():
+		return
+	var t1: Player = picked[0]
+	var t2: Player = picked[1]
+	var ei := await _check_confirmed_skill_ei(p, "强首裂颅", valid)
+	if ei != 0 or not valid.call():
+		return
+	turn_manager.set_phase_skill_used("henry_qiangshou", true, p.seat_index)
+	_history_event("skill", "%s 发动【强首裂颅】：指定 %s 与 %s" % [p.player_name, t1.player_name, t2.player_name], p, [t1, t2])
+	_public_result("%s 对 %s 与 %s 发动【强首裂颅】！" % [p.player_name, t1.player_name, t2.player_name])
+	if await _check_tim_breath(p, "强首裂颅", [t1, t2]) == CHOICE_INVALID:
+		return
+	if _game_over or gen != _dying_lifecycle_generation or not turn_manager.same_effect_context(rev):
+		return
+	if not _has_character_body(t1) or not t1.is_alive() or not _has_character_body(t2) or not t2.is_alive():
+		return
+	var sub1 := await _ask_henry_qiangshou_strike(p, t1, t2, rev, gen)
+	if sub1 == CHOICE_INVALID:
+		return
+	var sub2 := await _ask_henry_qiangshou_strike(p, t2, t1, rev, gen)
+	if sub2 == CHOICE_INVALID:
+		return
+	if _game_over or gen != _dying_lifecycle_generation or not turn_manager.same_effect_context(rev):
+		return
+	var played_actions: Array[CardActionEvent] = []
+	var played_1 := false
+	var played_2 := false
+	if sub1 >= 0 and _has_character_body(t1) and t1.is_alive():
+		var c1 := HandPayment.take_card(t1, sub1)
+		if c1 != null:
+			deck.discard(c1)
+			played_1 = true
+			played_actions.append(_record_card_action(t1, c1, CardActionEvent.Kind.RESPONSE, true, false, [t2]))
+	if sub2 >= 0 and _has_character_body(t2) and t2.is_alive():
+		var c2 := HandPayment.take_card(t2, sub2)
+		if c2 != null:
+			deck.discard(c2)
+			played_2 = true
+			played_actions.append(_record_card_action(t2, c2, CardActionEvent.Kind.RESPONSE, true, false, [t1]))
+	for body in [t1 if played_1 else null, t2 if played_2 else null]:
+		if body != null and await _await_hand_awakening(body) == CHOICE_INVALID:
+			_abandon_card_actions(played_actions)
+			return
+	if not played_actions.is_empty():
+		_complete_card_actions(played_actions)
+	if not played_1 and not played_2:
+		if _has_character_body(p) and p.is_alive():
+			var b0 := _draw_blank_cards(p, 1)
+			_public_result("%s 与 %s 均未打出【杀】，%s 摸 1 张牌！" % [t1.player_name, t2.player_name, p.player_name])
+			if await _resolve_corruption_batch(b0) == CHOICE_INVALID:
+				return
+	elif played_1 != played_2:
+		var striker: Player = t1 if played_1 else t2
+		var loser: Player = t2 if played_1 else t1
+		if _has_character_body(striker) and striker.is_alive():
+			var b2 := _draw_blank_cards(striker, 2)
+			_public_result("%s 唯一打出【杀】，摸 2 张牌并对 %s 造成 2 点伤害！" % [striker.player_name, loser.player_name])
+			if await _resolve_corruption_batch(b2) == CHOICE_INVALID:
+				return
+			if _game_over or gen != _dying_lifecycle_generation or not turn_manager.same_effect_context(rev):
+				return
+			if _has_character_body(loser) and loser.is_alive():
+				await _deal_damage_result(striker, loser, 2, EffectChain.DamageType.PHYSICAL)
+	else:
+		_public_result("%s 与 %s 均打出【杀】，开始拼点（输者翻面）！" % [t1.player_name, t2.player_name])
+		var ping_valid := func():
+			return not _game_over and gen == _dying_lifecycle_generation and turn_manager.same_effect_context(rev) \
+				and _has_character_body(t1) and t1.is_alive() and _has_character_body(t2) and t2.is_alive()
+		var pr := await _do_ping_dian(t1, t2, ping_valid)
+		if pr == RPS_INVALID or not ping_valid.call():
+			return
+		var flip_target: Player = t2 if pr == RPS_WIN else t1
+		_flip_character(flip_target)
+	_sync_all_ui()
+	_refresh_detail_popup()
+
+func _ask_henry_qiangshou_strike(_actor: Player, responder: Player, other: Player, rev: int, gen: int) -> int:
+	var valid := func():
+		return not _game_over and gen == _dying_lifecycle_generation and turn_manager.same_effect_context(rev) \
+			and _has_character_body(responder) and responder.is_alive()
+	if not valid.call():
+		return CHOICE_INVALID
+	var subs: Array[int] = []
+	for sub in [CardData.CardSubType.STRIKE, CardData.CardSubType.FIRE_STRIKE, CardData.CardSubType.THUNDER_STRIKE]:
+		if HandPayment.has_card(responder, sub):
+			subs.append(sub)
+	if subs.is_empty():
+		return -1
+	if _henry_qiangshou_strike_override.is_valid():
+		var reply = await _henry_qiangshou_strike_override.call(responder, other, subs.duplicate(), valid)
+		if not valid.call() or (typeof(reply) == TYPE_INT and reply == CHOICE_INVALID):
+			return CHOICE_INVALID
+		if typeof(reply) == TYPE_BOOL:
+			return subs[0] if reply else -1
+		return int(reply) if subs.has(int(reply)) else -1
+	if not _is_human(responder):
+		var okey = ActorIdentity.key_for(players, unit_registry, other)
+		var oseat := int(okey) if typeof(okey) == TYPE_INT else -1
+		return HenryPolicy.choose_qiangshou_response(_ai_observation(responder), oseat, subs) if oseat >= 0 else -1
+	var labels := subs.map(func(s): return "打出【%s】" % CardData.get_type_name(s))
+	_set_input_player(responder)
+	var idx := await _show_choice_popup("【强首裂颅】是否打出一张【杀】（秘密选择，超时默认不打出）？", labels, valid, true)
+	if idx == CHOICE_INVALID or not valid.call():
+		return CHOICE_INVALID
+	return subs[idx] if idx >= 0 and idx < subs.size() else -1
+
+func _ai_henry_actions(p: Player, observation: Dictionary) -> Array[Dictionary]:
+	var list: Array[Dictionary] = []
+	if _is_human(p) or not _can_use_play_skill(p) or _play_skill_execution_busy():
+		return list
+	if _can_use_henry_qiangshou(p):
+		var cands := _henry_qiangshou_candidates(p)
+		var cseats: Array[int] = []
+		for c in cands:
+			var k = ActorIdentity.key_for(players, unit_registry, c)
+			if typeof(k) == TYPE_INT: cseats.append(int(k))
+		var t_seats := HenryPolicy.choose_qiangshou_targets(observation, cseats)
+		if t_seats.size() == 2:
+			list.append({"skill": "henry_qiangshou", "targets": t_seats, "sub": -1, "target": -1, "priority": 94})
+	if _can_use_henry_youbei(p):
+		var opts := _henry_youbei_options(p)
+		var empty_slots: Array[String] = []
+		var occ_slots: Array[String] = []
+		for s in p.available_equip_slots():
+			if p.equipment.has(s): occ_slots.append(s)
+			else: empty_slots.append(s)
+		var y_pick := HenryPolicy.choose_youbei(observation, opts, empty_slots, occ_slots)
+		if not y_pick.is_empty():
+			list.append({"skill": "henry_youbei", "opt_skill": str(y_pick.skill), "slots": y_pick.slots, "sub": -1, "target": -1, "priority": 92})
+	if _can_use_henry_haoqing(p):
+		var h_pick := HenryPolicy.choose_haoqing(observation)
+		if not h_pick.is_empty():
+			list.append({"skill": "henry_haoqing", "dir": str(h_pick.dir), "amount": int(h_pick.amount), "sub": -1, "target": -1, "priority": 88})
+	return list
+
+func _ai_henry_action_current(p: Player, action: Dictionary) -> bool:
+	if _is_human(p) or not _can_use_play_skill(p) or _play_skill_execution_busy():
+		return false
+	var expected := action.duplicate(true)
+	expected.erase("actor")
+	expected.erase("revision")
+	expected.erase("phase")
+	return _ai_henry_actions(p, _ai_observation(p)).has(expected)
+
+func _execute_henry_ai_action(p: Player, action: Dictionary) -> void:
+	match str(action.get("skill", "")):
+		"henry_haoqing":
+			await _perform_henry_haoqing(p, {"dir": str(action.get("dir", "")), "amount": int(action.get("amount", 0))})
+		"henry_youbei":
+			await _perform_henry_youbei(p, {"skill": str(action.get("opt_skill", "")), "slots": action.get("slots", [])})
+		"henry_qiangshou":
+			var ts: Array[Player] = []
+			for s in action.get("targets", []):
+				var resolved := TargetIdentity.resolve_live(players, unit_registry, s)
+				if resolved != null: ts.append(resolved)
+			if ts.size() == 2:
+				await _perform_henry_qiangshou(p, ts)

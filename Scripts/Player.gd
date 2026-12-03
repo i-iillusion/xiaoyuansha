@@ -176,19 +176,227 @@ func has_jack_bird_blood() -> bool:
 func has_active_jack_bird_sqrt2() -> bool:
 	return jack_bird_sqrt2_active and has_jack_bird_math_rep()
 
+# I05s: 6.27 亨利·瑟提（「腕豪」）能力开关（非武将牌快照字段）与武将牌自身状态（均登记于 GENERAL_STATE_FIELDS）。
+var henry_haoqing_enabled := false
+var henry_youbei_enabled := false
+var henry_universal_slots_active := false
+var henry_equip_slot_count: int = 6
+var henry_skills: Array[String] = []
+var henry_tanwei_active := false
+var henry_disabled_standard_slots: Array[String] = []
+
+func has_henry_haoqing() -> bool:
+	return not is_dead() and not unit_disappeared \
+		and ((henry_haoqing_enabled and has_general_skill("亨利·瑟提")) or has_steve_borrowed_skill("沙场豪情"))
+
+func has_henry_youbei() -> bool:
+	return not is_dead() and not unit_disappeared \
+		and ((henry_youbei_enabled and has_general_skill("亨利·瑟提")) or has_steve_borrowed_skill("有备而来"))
+
+func has_henry_quren_up() -> bool:
+	return not philipp_sealed and not is_dead() and not unit_disappeared \
+		and (henry_skills.has("屈人之威·升") or has_steve_borrowed_skill("屈人之威·升"))
+
+func has_henry_quren_base() -> bool:
+	return not philipp_sealed and not is_dead() and not unit_disappeared and not has_henry_quren_up() \
+		and (henry_skills.has("屈人之威") or has_steve_borrowed_skill("屈人之威"))
+
+func has_henry_quren() -> bool:
+	return has_henry_quren_up() or has_henry_quren_base()
+
+func has_henry_xuyi_up() -> bool:
+	return not philipp_sealed and not is_dead() and not unit_disappeared \
+		and (henry_skills.has("蓄意轰拳·升") or has_steve_borrowed_skill("蓄意轰拳·升"))
+
+func has_henry_xuyi_base() -> bool:
+	return not philipp_sealed and not is_dead() and not unit_disappeared and not has_henry_xuyi_up() \
+		and (henry_skills.has("蓄意轰拳") or has_steve_borrowed_skill("蓄意轰拳"))
+
+func has_henry_xuyi() -> bool:
+	return has_henry_xuyi_up() or has_henry_xuyi_base()
+
+func has_henry_qiangshou() -> bool:
+	return not philipp_sealed and not is_dead() and not unit_disappeared \
+		and (henry_skills.has("强首裂颅") or has_steve_borrowed_skill("强首裂颅"))
+
+func has_henry_tanwei_skill() -> bool:
+	return not philipp_sealed and not is_dead() and not unit_disappeared \
+		and (henry_skills.has("叹为观止") or has_steve_borrowed_skill("叹为观止"))
+
+static func is_universal_slot(slot: String) -> bool:
+	return slot.begins_with("equip_")
+
+static func _slot_sort_key(slot: String) -> int:
+	if is_universal_slot(slot):
+		return 100 + int(slot.substr(6))
+	var idx := ALL_EQUIP_SLOTS.find(slot)
+	return idx if idx >= 0 else 99
+
+static func slot_display_name(slot: String) -> String:
+	if EQUIP_SLOT_NAMES.has(slot):
+		return EQUIP_SLOT_NAMES[slot]
+	if is_universal_slot(slot):
+		return "装备位" + slot.substr(6)
+	return slot
+
+static func is_mount_sub(sub: int) -> bool:
+	return sub in [CardData.CardSubType.MOUNT_PLUS, CardData.CardSubType.MOUNT_MINUS,
+		CardData.CardSubType.MULE_PLUS, CardData.CardSubType.MULE_MINUS]
+
 func available_mount_slots() -> Array[String]:
+	if henry_universal_slots_active:
+		return available_equip_slots()
+	var base: Array[String]
 	if (jack_bird_math_rep_enabled and general_name == "杰克·伯德" and not is_dead() and not unit_disappeared) \
 			or equipment.has("mount_5"):
-		return ALL_MOUNT_SLOTS
-	return MOUNT_SLOTS
+		base = ALL_MOUNT_SLOTS
+	else:
+		base = MOUNT_SLOTS
+	if henry_disabled_standard_slots.is_empty():
+		return base
+	var filtered: Array[String] = []
+	for s in base:
+		if not henry_disabled_standard_slots.has(s):
+			filtered.append(s)
+	return filtered
 
 func available_equip_slots() -> Array[String]:
-	var slots: Array[String] = ["weapon", "armor"]
+	if henry_universal_slots_active:
+		var u_slots: Array[String] = []
+		for i in range(1, maxi(henry_equip_slot_count, 0) + 1):
+			u_slots.append("equip_%d" % i)
+		return u_slots
+	var slots: Array[String] = []
+	for base_s in ["weapon", "armor"]:
+		if not henry_disabled_standard_slots.has(base_s):
+			slots.append(base_s)
 	slots.append_array(available_mount_slots())
 	return slots
 
+func available_equip_slot_count() -> int:
+	return maxi(henry_equip_slot_count, 0) if henry_universal_slots_active else available_equip_slots().size()
+
 static func is_mount_slot(slot: String) -> bool:
 	return ALL_MOUNT_SLOTS.has(slot)
+
+func has_free_equip_slot() -> bool:
+	for s in available_equip_slots():
+		if not equipment.has(s):
+			return true
+	return false
+
+func get_free_equip_slot() -> String:
+	for s in available_equip_slots():
+		if not equipment.has(s):
+			return s
+	return ""
+
+func can_accept_equip_card_in_slot(slot: String, card: CardBase) -> bool:
+	if card == null or not available_equip_slots().has(slot):
+		return false
+	if is_universal_slot(slot):
+		return card.sub_type != CardData.CardSubType.HIDDEN_EQUIPMENT \
+			and CardData.get_equipment_slot_type(card.sub_type) in ["weapon", "armor", "mount"]
+	var slot_type := "mount" if is_mount_slot(slot) else slot
+	return CardData.get_equipment_slot_type(card.sub_type) == slot_type
+
+func get_weapon_slots() -> Array[String]:
+	if not henry_universal_slots_active:
+		var std_w: Array[String] = []
+		if equipment.has("weapon"):
+			std_w.append("weapon")
+		return std_w
+	var result: Array[String] = []
+	for s in available_equip_slots():
+		if equipment.has(s) and CardData.get_equipment_slot_type(int(equipment[s])) == "weapon":
+			result.append(s)
+	return result
+
+func get_armor_slots() -> Array[String]:
+	if not henry_universal_slots_active:
+		var std_a: Array[String] = []
+		if equipment.has("armor"):
+			std_a.append("armor")
+		return std_a
+	var result: Array[String] = []
+	for s in available_equip_slots():
+		if equipment.has(s) and CardData.get_equipment_slot_type(int(equipment[s])) == "armor":
+			result.append(s)
+	return result
+
+func has_any_weapon() -> bool:
+	return not get_weapon_slots().is_empty()
+
+func has_any_armor() -> bool:
+	return not get_armor_slots().is_empty()
+
+func effective_weapons() -> Array[int]:
+	if equipment_nullified():
+		return []
+	var result: Array[int] = []
+	for s in get_weapon_slots():
+		result.append(int(equipment[s]))
+	return result
+
+func effective_armors() -> Array[int]:
+	if equipment_nullified():
+		return []
+	var result: Array[int] = []
+	for s in get_armor_slots():
+		result.append(int(equipment[s]))
+	return result
+
+func has_effective_weapon(sub: CardData.CardSubType) -> bool:
+	return effective_weapons().has(int(sub))
+
+func has_effective_armor(sub: CardData.CardSubType) -> bool:
+	return effective_armors().has(int(sub))
+
+func find_equip_slot_for_sub(sub: int) -> String:
+	for s in available_equip_slots():
+		if int(equipment.get(s, -1)) == sub:
+			return s
+	return ""
+
+func migrate_to_universal_slots() -> void:
+	if henry_universal_slots_active:
+		return
+	var prev_count := available_equip_slots().size()
+	var entries: Array[Dictionary] = []
+	for s in ALL_EQUIP_SLOTS:
+		if equipment.has(s):
+			var sub: int = int(equipment[s])
+			var card: CardBase = get_hidden_equipment_card(s) if sub == CardData.CardSubType.HIDDEN_EQUIPMENT else get_equipment_card(s)
+			entries.append({"sub": sub, "card": card})
+	equipment.clear()
+	equipment_cards.clear()
+	hidden_equip_slot = ""
+	hidden_equip_card = null
+	henry_disabled_standard_slots.clear()
+	henry_universal_slots_active = true
+	henry_equip_slot_count = maxi(prev_count, entries.size())
+	for i in entries.size():
+		var uslot := "equip_%d" % (i + 1)
+		equipment[uslot] = entries[i].sub
+		if entries[i].card != null:
+			equipment_cards[uslot] = entries[i].card
+
+func compact_universal_slots() -> void:
+	if not henry_universal_slots_active:
+		return
+	var kept: Array[Dictionary] = []
+	var keys: Array = equipment.keys()
+	keys.sort_custom(func(a, b): return _slot_sort_key(str(a)) < _slot_sort_key(str(b)))
+	for s in keys:
+		var slot_name := str(s)
+		kept.append({"sub": equipment[s], "card": equipment_cards.get(slot_name, null)})
+	equipment.clear()
+	equipment_cards.clear()
+	for i in kept.size():
+		var uslot := "equip_%d" % (i + 1)
+		equipment[uslot] = kept[i].sub
+		if kept[i].card != null:
+			equipment_cards[uslot] = kept[i].card
 
 func active_mount_math_count(kind: String) -> int:
 	if equipment_nullified():
@@ -414,11 +622,11 @@ func has_jiegui() -> bool:
 # Effect qualification only: never synthesize an equipment instance, name claim,
 # attack-range bonus or Borrowed Sword target. A hidden weapon occupies the slot.
 func has_virtual_chixiong_effect() -> bool:
-	return has_jiegui() and not equipment.has("weapon")
+	return has_jiegui() and not has_any_weapon()
 
 func has_chixiong_effect() -> bool:
 	if is_dead() or unit_disappeared: return false
-	return effective_weapon() == CardData.CardSubType.CHIXIONG_SHUANGGU or has_virtual_chixiong_effect()
+	return has_effective_weapon(CardData.CardSubType.CHIXIONG_SHUANGGU) or has_virtual_chixiong_effect()
 
 # I05d-2 private capability; enabled by the server only when Simba opens.
 # Configuration, not general-card state: Sage must not cache lord authority.
@@ -554,7 +762,8 @@ const GENERAL_STATE_FIELDS = ["general_name", "gender", "awoken", "sally_first_d
 	"basketball_marks", "playing_basketball", "steve_basketball_marks", "playing_steve_basketball", "tony_match_round",
 	"christine_yourong_turn", "christine_ei_used_turn", "ei_disabled_skills",
 	"sunny_time_phase_dive_mode", "sunny_time_phase_dive_turn", "tim_borrowed_yourong_turn", "steve_learned_skill",
-	"steve_yingzi_version", "steve_review_round", "steve_kneel_relearn_window", "jack_bird_sqrt2_active"]
+	"steve_yingzi_version", "steve_review_round", "steve_kneel_relearn_window", "jack_bird_sqrt2_active",
+	"henry_universal_slots_active", "henry_equip_slot_count", "henry_skills", "henry_tanwei_active", "henry_disabled_standard_slots"]
 # I05c-3a: limited-skill state belongs to the general, identities do not.
 var spy_used := false
 # I05b-2a: general-card resources, restored by Sage; not physical cards.
@@ -732,7 +941,7 @@ func paid_wine_strength() -> int:
 	return 2 if has_nathaniel_jiuchi() else 1
 
 func wine_attack_bonus() -> int:
-	if effective_weapon() == CardData.CardSubType.RAGING_AXE:
+	if has_effective_weapon(CardData.CardSubType.RAGING_AXE):
 		return wine_stacks + nathaniel_auto_wine_bonus
 	return maxi(wine_stacks, nathaniel_auto_wine_bonus)
 
@@ -805,7 +1014,8 @@ func capture_game_start_state():
 	_game_start_state.clear()
 	_game_start_state["general_max_hp"] = max_hp - identity_max_hp_bonus
 	for field in GENERAL_STATE_FIELDS:
-		_game_start_state[field] = get(field)
+		var val = get(field)
+		_game_start_state[field] = val.duplicate(true) if (val is Array or val is Dictionary) else val
 
 func restore_game_start_state():
 	buqu_records.clear()
@@ -814,14 +1024,25 @@ func restore_game_start_state():
 	general_reset_revision += 1
 	awakening_revision += 1 # 即便复原前后标记同值，也使旧窗口失效。
 	assert(not _game_start_state.is_empty(), "缺少开局武将快照，不能猜测复活状态")
-	for slot in ALL_MOUNT_SLOTS:
+	var mount_check_slots := available_equip_slots()
+	for s in equipment.keys():
+		if not mount_check_slots.has(s):
+			mount_check_slots.append(str(s))
+	for slot in mount_check_slots:
 		var mc := get_equipment_card(slot, false)
 		if mc != null and mc.math_enchant_count() > 0:
 			var released := mc.clear_math_enchants()
 			if not released.is_empty():
 				math_cards_released.emit(released)
 	for field in GENERAL_STATE_FIELDS:
-		set(field, _game_start_state[field])
+		var saved_val = _game_start_state[field]
+		var existing = get(field)
+		if existing is Array and saved_val is Array:
+			existing.assign(saved_val.duplicate(true))
+		elif saved_val is Dictionary:
+			set(field, saved_val.duplicate(true))
+		else:
+			set(field, saved_val)
 	max_hp = _game_start_state["general_max_hp"] + identity_max_hp_bonus
 	life_state = LifeState.ACTIVE
 	hp = max_hp
@@ -832,7 +1053,7 @@ func hand_limit(ignore_wumou: bool = false) -> int:
 	if simba_lord_skill_enabled and has_general_skill("辛巴·古德曼") and has_lord_skill_authority():
 		bonus += 2
 	# 【圣光白衣】：你的手牌上限+2（锁定被动，装备即生效，失去/替换自动恢复）
-	if effective_armor() == CardData.CardSubType.SHENGGUANG_BAIYI:
+	if has_effective_armor(CardData.CardSubType.SHENGGUANG_BAIYI):
 		bonus += 2
 	var base_limit: int
 	# 【下跪】状态（布鲁斯·萨维奇）：固定手牌上限 5（【无谋】失效）
@@ -992,17 +1213,23 @@ func get_hidden_equipment_card(slot: String) -> CardBase:
 func equip_card_to_slot(slot: String, card: CardBase) -> bool:
 	if not available_equip_slots().has(slot) or card == null or equipment.has(slot):
 		return false
-	var slot_type = "mount" if is_mount_slot(slot) else slot
-	if CardData.get_equipment_slot_type(card.sub_type) != slot_type:
-		return false
+	if is_universal_slot(slot):
+		if not can_accept_equip_card_in_slot(slot, card):
+			return false
+	else:
+		var slot_type = "mount" if is_mount_slot(slot) else slot
+		if CardData.get_equipment_slot_type(card.sub_type) != slot_type:
+			return false
 	equipment[slot] = card.sub_type
 	equipment_cards[slot] = card
 	_apply_equipment_state(card.sub_type)
 	_restore_equipment_persistent_state(card)
 	return true
 
-# 暗置原牌落入空装备槽；允许同一角色在不同槽保留多张原牌。
+# 暗置原牌落入空装备槽；允许同一角色在不同槽保留多张原牌（亨利通用栏位现阶段不接纳暗置装备）。
 func equip_hidden_card_to_slot(slot: String, card: CardBase) -> bool:
+	if is_universal_slot(slot) or henry_universal_slots_active:
+		return false
 	if not available_equip_slots().has(slot) or equipment.has(slot) \
 			or card == null or card.sub_type != CardData.CardSubType.HIDDEN_EQUIPMENT:
 		return false
@@ -1018,6 +1245,19 @@ func equip_hidden_card_to_slot(slot: String, card: CardBase) -> bool:
 		hidden_equip_slot = slot
 		hidden_equip_card = card
 	return true
+
+func replace_equipment_card_result(slot: String, card: CardBase) -> Dictionary:
+	var failed = {"success": false, "replaced_card": null}
+	if card == null or not available_equip_slots().has(slot) or not equipment.has(slot):
+		return failed
+	if not can_accept_equip_card_in_slot(slot, card):
+		return failed
+	var old_card = remove_equipment(slot)
+	if not equip_card_to_slot(slot, card):
+		if old_card != null:
+			equip_card_to_slot(slot, old_card)
+		return failed
+	return {"success": true, "replaced_card": old_card}
 
 # 卸下指定槽位装备（同时重置对应属性），返回原始卡牌实例。
 func remove_equipment(slot: String, loss_effects: bool = true, preserve_math_enchants: bool = false) -> CardBase:
@@ -1151,7 +1391,7 @@ func seat_distance_to(other: Player) -> int:
 # 是否装备了 -1劣马（仅其他角色到本人的距离减1）
 func has_mule_minus() -> bool:
 	if equipment.is_empty(): return false
-	for s in ALL_MOUNT_SLOTS:
+	for s in get_mount_slots():
 		if equipment.get(s, -1) == CardData.CardSubType.MULE_MINUS:
 			return true
 	return false
@@ -1159,7 +1399,7 @@ func has_mule_minus() -> bool:
 # 是否装备了 +1劣马（仅本人到其他角色的距离加1）
 func has_mule_plus() -> bool:
 	if equipment.is_empty(): return false
-	for s in ALL_MOUNT_SLOTS:
+	for s in get_mount_slots():
 		if equipment.get(s, -1) == CardData.CardSubType.MULE_PLUS:
 			return true
 	return false
@@ -1232,6 +1472,8 @@ func equip_mount_card(card: CardBase) -> bool:
 
 # 是否还有空坐骑槽位
 func has_free_mount_slot() -> bool:
+	if henry_universal_slots_active:
+		return has_free_equip_slot()
 	for slot in available_mount_slots():
 		if not equipment.has(slot):
 			return true
@@ -1241,7 +1483,7 @@ func has_free_mount_slot() -> bool:
 func get_mount_slots() -> Array[String]:
 	var slots: Array[String] = []
 	for s in available_mount_slots():
-		if equipment.has(s):
+		if equipment.has(s) and (not henry_universal_slots_active or is_mount_sub(int(equipment[s]))):
 			slots.append(s)
 	return slots
 
@@ -1293,10 +1535,16 @@ func mount_count() -> int:
 
 # 当前武器（-1 = 无武器）
 func get_weapon() -> CardData.CardSubType:
+	var wslots := get_weapon_slots()
+	if not wslots.is_empty():
+		return equipment.get(wslots[0], -1)
 	return equipment.get("weapon", -1)
 
 # 当前防具（-1 = 无防具）
 func get_armor() -> CardData.CardSubType:
+	var aslots := get_armor_slots()
+	if not aslots.is_empty():
+		return equipment.get(aslots[0], -1)
 	return equipment.get("armor", -1)
 
 # Equipment remains installed while sealed and can still leave its slot.
@@ -1309,9 +1557,8 @@ func effective_armor() -> CardData.CardSubType:
 # 本回合可使用的【杀】次数上限（-1 = 无次数限制）
 # 无武器：1 次；连弩：2 次（每回合可额外打出一张杀）；诸葛连弩：无限制
 func strike_limit() -> int:
-	var weapon = effective_weapon()
-	if weapon == CardData.CardSubType.ZHUGE_LIANNU:
+	if has_effective_weapon(CardData.CardSubType.ZHUGE_LIANNU):
 		return -1
-	if weapon == CardData.CardSubType.LIANNU:
+	if has_effective_weapon(CardData.CardSubType.LIANNU):
 		return 2
 	return 1

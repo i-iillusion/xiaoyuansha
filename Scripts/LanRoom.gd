@@ -202,6 +202,8 @@ func _state_changed(state: Dictionary) -> void:
 			text += "\n" + status
 		for status in PlayerObservation.steve_labels(player.get("steve", {})):
 			text += "\n" + status
+		for status in PlayerObservation.henry_labels(player.get("henry", {})):
+			text += "\n" + status
 		var judgments: Array[String] = []
 		for sub in player.judgments: judgments.append(CardData.get_type_name(int(sub)))
 		text += "\n判定：" + ("、".join(judgments) if not judgments.is_empty() else "无")
@@ -230,7 +232,7 @@ func _state_changed(state: Dictionary) -> void:
 		var mount_enchants: Dictionary = player.get("mount_enchants", {})
 		for mslot in mount_enchants:
 			var mtypes: Array = mount_enchants[mslot]
-			text += "\n%s：%s" % [Player.EQUIP_SLOT_NAMES.get(str(mslot), str(mslot)), "、".join(mtypes)]
+			text += "\n%s：%s" % [Player.slot_display_name(str(mslot)), "、".join(mtypes)]
 		var token: String = state.targets.get(str(player.seat), "")
 		var button = _button(board, text, func(): _send(token))
 		button.set_meta("seat", int(player.seat))
@@ -241,7 +243,7 @@ func _state_changed(state: Dictionary) -> void:
 		for slot in player.equipment:
 			var sub = player.equipment[slot]
 			if sub != null:
-				var line := str(slot) + ": " + CardData.get_type_name(sub)
+				var line := Player.slot_display_name(str(slot)) + ": " + CardData.get_type_name(sub)
 				if mount_enchants.has(slot):
 					line += " [%s]" % "、".join(mount_enchants[slot])
 				equipment.append(line)

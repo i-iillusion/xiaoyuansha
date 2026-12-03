@@ -130,6 +130,21 @@ func _populate():
 			skills.append("【等一下听我说】任意时刻（他人出牌阶段空闲或任意角色各阶段切换间隙，不中断结算且不在回合结束不屈结算期间）可在当前回合独立额度内主动出牌。")
 		if _player.has_lucas_buqu():
 			skills.append("【不屈】锁定技，你在一个回合内受到的所有伤害延至该回合结束阶段，以最后一段的来源和属性合并为一次伤害结算；当前回合角色提前最终死亡则无源结算。")
+	if not _player.henry_skills.is_empty():
+		for hsk in _player.henry_skills:
+			match hsk:
+				"屈人之威":
+					skills.append("☆【屈人之威】拼点失败时可要求重拼（不因自重拼失败再发）。")
+				"屈人之威·升":
+					skills.append("☆【屈人之威·升】拼点失败时可先摸 1 张牌再要求重拼（不因自重拼失败再发）。")
+				"蓄意轰拳":
+					skills.append("☆【蓄意轰拳】受到伤害后，可立刻对伤害来源使用 1 张无视距离的【杀】。")
+				"蓄意轰拳·升":
+					skills.append("☆【蓄意轰拳·升】受到伤害后，可立刻对伤害来源使用附加本次伤害值且无视距离的【杀】。")
+				"强首裂颅":
+					skills.append("☆【强首裂颅】出牌阶段限一次，指定两名有手牌的非己角色同时秘密选是否出【杀】（0出摸1；1出摸2伤2；2出拼点输者翻面）。")
+				"叹为观止":
+					skills.append("☆【叹为观止】%s装备位降至 0 时立即摸 2 张牌并永久进入【叹为观止】状态。" % ("（已觉醒）" if _player.henry_tanwei_active else ""))
 	if _viewer == _player and _player.has_steve_borrowed_skill("没用"):
 		for skill in GeneralData.get_skills("麦克斯·欧尼斯特"):
 			if skill.begins_with("【没用】"):
@@ -201,6 +216,12 @@ func _populate():
 				_add_skill_btn("数学计算", sk)
 			elif _viewer == _player and _player.has_jack_bird_blood() and sk.begins_with("【血之计算】"):
 				_add_skill_btn("血之计算", sk)
+			elif _viewer == _player and _player.has_henry_haoqing() and sk.begins_with("【沙场豪情】"):
+				_add_skill_btn("沙场豪情", sk)
+			elif _viewer == _player and _player.has_henry_youbei() and sk.begins_with("【有备而来】"):
+				_add_skill_btn("有备而来", sk)
+			elif _viewer == _player and _player.has_henry_qiangshou() and sk.begins_with("☆【强首裂颅】"):
+				_add_skill_btn("强首裂颅", sk)
 			elif _viewer == _player and _player.has_simba_deeds() and sk.begins_with("【做好事】"):
 				_add_skill_btn("做好事", sk)
 			elif _viewer == _player and _player.has_jiegui() and sk.begins_with("【姐贵】"):
@@ -280,47 +301,67 @@ func _populate():
 		_add_skill_btn("数学计算", "【数学计算】出牌阶段将X张手牌置于非暗置坐骑上并选一项【数学计算】")
 	if skills.is_empty() and _viewer == _player and _player.has_jack_bird_blood():
 		_add_skill_btn("血之计算", "【血之计算】出牌阶段失去1点体力上限，令一张非暗置坐骑获得最多3项【数学计算】")
+	if _viewer == _player and _player.has_steve_borrowed_skill("沙场豪情") \
+			and not skills.any(func(text): return String(text).begins_with("【沙场豪情】")):
+		_add_skill_btn("沙场豪情", "【沙场豪情】出牌阶段限一次，可将任意体力上限与装备栏数目互换")
+	if _viewer == _player and _player.has_steve_borrowed_skill("有备而来") \
+			and not skills.any(func(text): return String(text).begins_with("【有备而来】")):
+		_add_skill_btn("有备而来", "【有备而来】出牌阶段弃置装备位以获得或升级☆技能")
+	if _viewer == _player and _player.has_henry_qiangshou() \
+			and not skills.any(func(text): return String(text).begins_with("☆【强首裂颅】")):
+		_add_skill_btn("强首裂颅", "☆【强首裂颅】出牌阶段限一次，指定两名有手牌的非己角色秘密决定是否出【杀】")
 
 	_clear_container(_equip_container)
 	var equip_rows := 0
-	if _player.equipment.has("weapon"):
-		var wsub = _player.equipment["weapon"]
-		if wsub == CardData.CardSubType.HIDDEN_EQUIPMENT:
-			_add_equip_row(wsub, "武器：一件装备（暗置）", "暗置装备：点击技能【苕】可明置为具体装备")
-		else:
-			_add_equip_row(wsub, "武器：%s" % CardData.get_type_name(wsub), CardData.get_description(wsub))
-		equip_rows += 1
-	if _player.equipment.has("armor"):
-		var asub = _player.equipment["armor"]
-		if asub == CardData.CardSubType.HIDDEN_EQUIPMENT:
-			_add_equip_row(asub, "护甲：一件装备（暗置）", "暗置装备：点击技能【苕】可明置为具体装备")
-		else:
-			_add_equip_row(asub, "护甲：%s" % CardData.get_type_name(asub), CardData.get_description(asub))
-		equip_rows += 1
-	# 坐骑统计（按类型计数，保持 +1/-1/劣马 顺序，支持第 5 坐骑槽与【数学计算】附魔明细）
-	var mount_counts := {}
-	var mount_enchant_rows: Array[String] = []
-	for s in _player.available_mount_slots():
-		if _player.equipment.has(s):
-			var msub = _player.equipment[s]
-			mount_counts[msub] = mount_counts.get(msub, 0) + 1
-			var mcard = _player.get_equipment_card(s, false)
-			if mcard != null and mcard.math_enchant_count() > 0:
-				mount_enchant_rows.append("%s：%s [%s]" % [Player.EQUIP_SLOT_NAMES[s], CardData.get_type_name(msub), "、".join(mcard.math_enchant_types())])
-	if not mount_counts.is_empty():
-		var parts: Array[String] = []
-		var tip_parts: Array[String] = []
-		if mount_counts.has(CardData.CardSubType.HIDDEN_EQUIPMENT):
-			parts.append("一件装备（暗置） ×%d" % mount_counts[CardData.CardSubType.HIDDEN_EQUIPMENT])
-			tip_parts.append("暗置装备：点击技能【苕】可明置为具体装备")
-		for msub in [CardData.CardSubType.MOUNT_PLUS, CardData.CardSubType.MOUNT_MINUS, CardData.CardSubType.MULE_MINUS, CardData.CardSubType.MULE_PLUS]:
-			if mount_counts.has(msub):
-				parts.append("%s ×%d" % [CardData.get_type_name(msub), mount_counts[msub]])
-				tip_parts.append("%s：%s" % [CardData.get_type_name(msub), CardData.get_description(msub)])
-		_add_equip_row(-1, "坐骑：" + " / ".join(parts), "\n".join(tip_parts))
-		for erow in mount_enchant_rows:
-			_add_equip_row(-1, "  · " + erow, "附魔计算：%s" % erow)
-		equip_rows += 1
+	if _player.henry_universal_slots_active:
+		for s in _player.available_equip_slots():
+			if _player.equipment.has(s):
+				var esub: int = int(_player.equipment[s])
+				var label_txt := "%s：%s" % [Player.slot_display_name(s), CardData.get_type_name(esub)]
+				var mcard = _player.get_equipment_card(s, false)
+				if mcard != null and mcard.math_enchant_count() > 0:
+					label_txt += " [%s]" % "、".join(mcard.math_enchant_types())
+				_add_equip_row(esub, label_txt, CardData.get_description(esub))
+				equip_rows += 1
+	else:
+		if _player.equipment.has("weapon"):
+			var wsub = _player.equipment["weapon"]
+			if wsub == CardData.CardSubType.HIDDEN_EQUIPMENT:
+				_add_equip_row(wsub, "武器：一件装备（暗置）", "暗置装备：点击技能【苕】可明置为具体装备")
+			else:
+				_add_equip_row(wsub, "武器：%s" % CardData.get_type_name(wsub), CardData.get_description(wsub))
+			equip_rows += 1
+		if _player.equipment.has("armor"):
+			var asub = _player.equipment["armor"]
+			if asub == CardData.CardSubType.HIDDEN_EQUIPMENT:
+				_add_equip_row(asub, "护甲：一件装备（暗置）", "暗置装备：点击技能【苕】可明置为具体装备")
+			else:
+				_add_equip_row(asub, "护甲：%s" % CardData.get_type_name(asub), CardData.get_description(asub))
+			equip_rows += 1
+		# 坐骑统计（按类型计数，保持 +1/-1/劣马 顺序，支持第 5 坐骑槽与【数学计算】附魔明细）
+		var mount_counts := {}
+		var mount_enchant_rows: Array[String] = []
+		for s in _player.available_mount_slots():
+			if _player.equipment.has(s):
+				var msub = _player.equipment[s]
+				mount_counts[msub] = mount_counts.get(msub, 0) + 1
+				var mcard = _player.get_equipment_card(s, false)
+				if mcard != null and mcard.math_enchant_count() > 0:
+					mount_enchant_rows.append("%s：%s [%s]" % [Player.slot_display_name(s), CardData.get_type_name(msub), "、".join(mcard.math_enchant_types())])
+		if not mount_counts.is_empty():
+			var parts: Array[String] = []
+			var tip_parts: Array[String] = []
+			if mount_counts.has(CardData.CardSubType.HIDDEN_EQUIPMENT):
+				parts.append("一件装备（暗置） ×%d" % mount_counts[CardData.CardSubType.HIDDEN_EQUIPMENT])
+				tip_parts.append("暗置装备：点击技能【苕】可明置为具体装备")
+			for msub in [CardData.CardSubType.MOUNT_PLUS, CardData.CardSubType.MOUNT_MINUS, CardData.CardSubType.MULE_MINUS, CardData.CardSubType.MULE_PLUS]:
+				if mount_counts.has(msub):
+					parts.append("%s ×%d" % [CardData.get_type_name(msub), mount_counts[msub]])
+					tip_parts.append("%s：%s" % [CardData.get_type_name(msub), CardData.get_description(msub)])
+			_add_equip_row(-1, "坐骑：" + " / ".join(parts), "\n".join(tip_parts))
+			for erow in mount_enchant_rows:
+				_add_equip_row(-1, "  · " + erow, "附魔计算：%s" % erow)
+			equip_rows += 1
 	if equip_rows == 0:
 		var empty = Label.new()
 		empty.text = "（无装备）"
@@ -381,6 +422,7 @@ func _populate():
 	var status_labels = PlayerObservation.sally_labels(PlayerObservation.sally_status(_player))
 	status_labels.append_array(PlayerObservation.nathaniel_labels(PlayerObservation.nathaniel_status(_player)))
 	status_labels.append_array(PlayerObservation.steve_labels(PlayerObservation.steve_status(_player)))
+	status_labels.append_array(PlayerObservation.henry_labels(PlayerObservation.henry_status(_player)))
 	for text in status_labels:
 		var state_label = Label.new()
 		state_label.text = text

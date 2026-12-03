@@ -79,6 +79,32 @@ static func steve_labels(status: Dictionary) -> Array[String]:
 		labels.append("已学回【下跪】，可主动解除")
 	return labels
 
+static func henry_status(player: Player) -> Dictionary:
+	if not player.henry_universal_slots_active and player.henry_skills.is_empty() and not player.henry_tanwei_active and player.henry_disabled_standard_slots.is_empty():
+		return {}
+	return {
+		"universal": player.henry_universal_slots_active,
+		"slots": player.available_equip_slot_count(),
+		"disabled_slots": player.henry_disabled_standard_slots.duplicate(),
+		"skills": player.henry_skills.duplicate(),
+		"tanwei": player.henry_tanwei_active,
+	}
+
+static func henry_labels(status: Dictionary) -> Array[String]:
+	if status.is_empty():
+		return []
+	var labels: Array[String] = []
+	if status.get("universal", false):
+		labels.append("通用装备栏：%d" % int(status.get("slots", 0)))
+	elif not status.get("disabled_slots", []).is_empty():
+		labels.append("已弃装备位：%d" % (status.get("disabled_slots", []) as Array).size())
+	var hskills: Array = status.get("skills", [])
+	if not hskills.is_empty():
+		labels.append("已获☆技能：" + "、".join(hskills.map(func(s): return "【%s】" % str(s))))
+	if status.get("tanwei", false):
+		labels.append("状态：【叹为观止】")
+	return labels
+
 static func capture(players: Array, actor: Player, phase: int, revision: int) -> Dictionary:
 	var visible: Array = []
 	for p in players:
@@ -117,6 +143,8 @@ static func capture(players: Array, actor: Player, phase: int, revision: int) ->
 		var steve = steve_status(p)
 		if not steve.is_empty(): visible.back()["steve"] = steve
 		if p.has_active_jack_bird_sqrt2(): visible.back()["jack_bird_sqrt2"] = true
+		var henry = henry_status(p)
+		if not henry.is_empty(): visible.back()["henry"] = henry
 		var ench: Dictionary = p.mount_enchant_summary()
 		if not ench.is_empty(): visible.back()["mount_enchants"] = ench
 	var own_cards: Array = []
