@@ -108,6 +108,7 @@ func run():
 	await check_buqu_end_order_breath_merge_and_no_end_interject()
 	await check_buqu_extra_turn_early_death_seal_and_sage()
 	await check_interject_gaps_legality_quotas_ei_breath_and_slander()
+	await check_lucas_steve_ub_q54()
 	print("RESULT: %d asserts, %d failures" % [checks, failures])
 	quit(1 if failures else 0)
 
@@ -566,4 +567,65 @@ func check_interject_gaps_legality_quotas_ei_breath_and_slander():
 	# Verify Benny Slander target list includes ONLY 等一下听我说, NOT locked 不屈
 	check(GameManager.BENNY_SKILL_LOSS_TARGETS.get(LUCAS, []) == ["等一下听我说"],
 		"I05p-Q1C Benny Slander can remove 等一下听我说 while 不屈 stays locked")
+	await dispose_game(game)
+
+func check_lucas_steve_ub_q54():
+	# Case 1 (UB-Q54): Steve holding borrowed 【èi】 learns 【等一下听我说】 BEFORE 【èi】 check, losing interception eligibility.
+	var game = lucas_fixture(4, 1)
+	var a: Player = game.players[0]
+	var lucas: Player = game.players[1]
+	var steve: Player = game.players[2]
+	var christine: Player = game.players[3]
+	steve.general_name = "史蒂夫·UB"
+	steve.steve_learning_enabled = true
+	steve.steve_learned_skill = "èi"
+	steve.hand.append(CardBase.create(STRIKE))
+	lucas.hp = 3
+	lucas.hand.append(CardBase.create(PEACH))
+	var ei_askers: Array[Player] = []
+	game._christine_ei_override = func(c, _a, _sk, _v):
+		ei_askers.append(c)
+		return "discard"
+	var first_try := [PEACH, -1]
+	game._lucas_interject_override = func(_p, _g, _c, _v):
+		return -1 if first_try.is_empty() else first_try.pop_front()
+	var turn1: int = game.turn_manager.turn_id
+	var gap_valid := func(): return not game._game_over and game.turn_manager.turn_id == turn1
+	await game._offer_lucas_phase_gap("出牌→弃牌", gap_valid)
+	check(steve.steve_learned_skill == "等一下听我说" and not ei_askers.has(steve)
+		and lucas.hp == 4 and lucas.hand_size() == 0,
+		"UB-Q54/I05p Lucas 等一下听我说 teaches Steve before èi, removing borrowed èi eligibility")
+
+	# Case 2 (UB-Q54): Native Christine blocks Lucas with 【èi】; Steve still learned 【等一下听我说】 first.
+	steve.steve_learned_skill = "女人"
+	christine.general_name = CHRISTINE
+	christine.christine_ei_enabled = true
+	christine.hand.append(CardBase.create(STRIKE))
+	game.turn_manager.turn_id += 1
+	var turn2: int = game.turn_manager.turn_id
+	var gap_valid2 := func(): return not game._game_over and game.turn_manager.turn_id == turn2
+	lucas.hp = 3
+	lucas.hand.clear()
+	lucas.hand.append(CardBase.create(PEACH))
+	ei_askers.clear()
+	var steve_skill_at_ei: Array[String] = []
+	game._christine_ei_override = func(c, _a, _sk, _v):
+		ei_askers.append(c)
+		steve_skill_at_ei.append(steve.steve_learned_skill)
+		return "discard" if c == christine else ""
+	var second_try := [PEACH, -1]
+	game._lucas_interject_override = func(_p, _g, _c, _v):
+		return -1 if second_try.is_empty() else second_try.pop_front()
+	await game._offer_lucas_phase_gap("出牌→弃牌", gap_valid2)
+	check(steve_skill_at_ei.size() == 1 and steve_skill_at_ei[0] == "等一下听我说"
+		and steve.steve_learned_skill == "èi" and ei_askers.size() == 1 and ei_askers[0] == christine
+		and lucas.hp == 3 and lucas.hand_size() == 1 and lucas.is_skill_disabled_by_ei("等一下听我说", turn2),
+		"UB-Q54/I05p native Christine èi sees Steve already learned 等一下听我说, blocks Lucas, then teaches Steve èi")
+
+	# Case 3: 【不屈】 settlement teaches same-region Steve 【不屈】 before Tim Breath check.
+	steve.steve_learned_skill = "女人"
+	lucas.buqu_records[turn2] = {"amount": 1, "source": a, "element": PHYSICAL}
+	await game._settle_lucas_buqu(lucas, turn2, true, false)
+	check(steve.steve_learned_skill == "不屈" and lucas.hp == 2 and lucas.pending_buqu_amount(turn2) == 0,
+		"I05o/I05p Lucas 不屈 settlement teaches same-region Steve 不屈")
 	await dispose_game(game)

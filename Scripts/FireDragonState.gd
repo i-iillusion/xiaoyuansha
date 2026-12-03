@@ -26,7 +26,8 @@ func _owner_valid(owner: Player) -> bool:
 
 # Called once at game start, not when a turn begins or a learned skill changes.
 func grant_start_egg(owner: Player) -> bool:
-	if not _owner_valid(owner) or owner.general_name != "克里斯·西弗" or _initialized.has(owner): return false
+	if not _owner_valid(owner) or _initialized.has(owner): return false
+	if owner.general_name != "克里斯·西弗" and not owner.has_steve_borrowed_skill("火龙"): return false
 	owner.fire_dragon_eggs = 1
 	_initialized.append(owner)
 	return true

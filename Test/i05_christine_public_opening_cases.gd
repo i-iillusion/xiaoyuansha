@@ -3,7 +3,7 @@ extends RefCounted
 const CHRISTINE = "克莉丝汀·艾"
 
 func run(t):
-	t.check(GeneralData.get_available_random_generals().size() == 25
+	t.check(GeneralData.get_available_random_generals().size() == 26
 		and GeneralData.get_available_random_generals().count(CHRISTINE) == 1
 		and LanSession.GENERALS.count(CHRISTINE) == 1
 		and not GeneralData.METADATA_ONLY_GENERALS.has(CHRISTINE)
@@ -11,7 +11,7 @@ func run(t):
 		and GeneralData.get_max_hp(CHRISTINE) == 3
 		and GeneralData.get_gender(CHRISTINE) == "female"
 		and GeneralData.get_handbook_section(CHRISTINE) == "6.14"
-		and LanSession.PROTOCOL == "campus-lan-28",
+		and LanSession.PROTOCOL == "campus-lan-29",
 		"I05k-5 random and lobby rosters expose one female 3-HP Christine on protocol 23")
 	var saved = [GameManager.selected_players, GameManager.selected_mode, GameManager.selected_general, GameManager.random_general, GameManager.random_identity, MainMenu.random_mode]
 	MainMenu.random_mode = false

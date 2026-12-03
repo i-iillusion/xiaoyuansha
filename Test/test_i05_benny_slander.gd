@@ -67,6 +67,9 @@ func run():
 	await fixture.dispose(self, game)
 	await check_skill_loss(fixture)
 	await check_max_hp_choice(fixture)
+	await check_steve_slander_choices(fixture)
+	await check_steve_borrowed_slander(fixture)
+	await check_steve_follower_study_loss(fixture)
 	await check_follower_placement(fixture)
 	await check_follower_dodge_order(fixture)
 	await check_follower_strike_order(fixture)
@@ -97,6 +100,7 @@ func run():
 	await check_tony_match_dependency(fixture)
 	await check_philipp_han_skill_loss(fixture)
 	await check_native_sao_skill_loss(fixture)
+	await check_steve_sao_skill_loss(fixture)
 	await check_phase_dive_skill_loss(fixture)
 	await check_sally_smoke_skill_loss(fixture)
 	await check_sally_surgery_skill_loss(fixture)
@@ -196,6 +200,131 @@ func check_max_hp_choice(fixture):
 	bridge.queue_free()
 	await fixture.dispose(self, game)
 
+func check_steve_slander_choices(fixture):
+	for skill in ["学习", "复习"]:
+		var game: GameManager = fixture.fixture(self)
+		var benny: Player = game.players[0]
+		var steve: Player = game.players[1]
+		benny.general_name = "本尼·康绸尔"
+		benny.benny_slander_enabled = true
+		steve.general_name = "史蒂夫·UB"
+		steve.steve_learning_enabled = true
+		steve.steve_learned_skill = "信徒"
+		steve.awoken = true
+		steve.awake_choice = 1
+		steve.max_hp = 4
+		steve.hp = 4
+		var follower: Player = game.players[2]
+		follower.hand.assign([null])
+		game._benny_followers[follower] = steve
+		check(not game._benny_strike_orders(steve).is_empty(),
+			"UB-Q35 Steve can command his own follower while Study holds Follower")
+		await game._deal_damage_result(benny, steve, 1, PHYSICAL)
+		var bridge = LanGameBridge.new()
+		root.add_child(bridge)
+		bridge.game = game
+		var controls = load("res://Test/i05_sally_smoking_action_cases.gd").new()
+		var outcomes: Array = []
+		start_slander_damage(game, benny, steve, outcomes)
+		check(bridge.submit(0, controls.token(bridge, 0, "发动"))
+			and game._benny_supported_skill_losses(steve) == ["学习", "复习"]
+			and controls.token(bridge, 1, "暂失【信徒】").is_empty(),
+			"UB-Q34 Steve can select only Study or Review for temporary loss")
+		check(steve.has_steve_borrowed_skill("恶意中伤他人") and outcomes.is_empty(),
+			"UB-Q38 Steve learns Slander before the forced penalty choice")
+		check(bridge.submit(1, controls.token(bridge, 1, "暂失【%s】" % skill))
+			and outcomes.size() == 1 and game._benny_has_skill_loss(steve, skill)
+			and steve.steve_learned_skill == "恶意中伤他人"
+			and steve.has_steve_borrowed_skill("恶意中伤他人") == (skill == "复习"),
+			"UB-Q38 loss of Study suspends the learned Slander without clearing its record")
+		check(game._benny_strike_orders(steve).is_empty() and game._benny_followers.get(follower) == steve,
+			"UB-Q35 learning Slander changes the command qualification and retains the mark")
+		await game._learn_steve_skill(benny, "科学演讲")
+		check(game._benny_strike_orders(steve).is_empty(),
+			"UB-Q35 no command when current learning is Speech or Study is suspended")
+		check(steve.steve_learned_skill == ("恶意中伤他人" if skill == "学习" else "科学演讲"),
+			"UB-Q34 losing Study pauses new learning; losing Review leaves learning active")
+		var dodge = CardBase.create(CardData.CardSubType.DODGE)
+		steve.determined_cards.append(dodge)
+		game._steve_review_override = func(_actor, _card, allowed): return 0 if allowed.call() else -1
+		var mode = await game._ask_basic_card_responses(steve, CardData.CardSubType.DODGE, Callable(), 2, func(): return true)
+		check(mode == (GameManager.BasicResponseOutcome.PAID if skill == "学习" else GameManager.BasicResponseOutcome.DECLINED),
+			"UB-Q34 only the Review loss blocks the second Dodge from discard")
+		game.turn_manager.turn_id += 1
+		game._expire_benny_skill_losses(benny)
+		if skill == "学习":
+			check(steve.has_steve_borrowed_skill("恶意中伤他人"),
+				"UB-Q38 the learned Slander automatically becomes available after expiry")
+		await game._learn_steve_skill(benny, "信徒")
+		check(not game._benny_has_skill_loss(steve, skill) and steve.steve_learned_skill == "信徒",
+			"UB-Q34 Benny's next normal turn clears the selected loss")
+		check(not game._benny_strike_orders(steve).is_empty() and game._benny_followers.get(follower) == steve,
+			"UB-Q35 active Study holding Follower can command the retained marker again")
+		bridge.game = null
+		bridge.queue_free()
+		await fixture.dispose(self, game)
+
+func check_steve_borrowed_slander(fixture):
+	for relearn in [false, true]:
+		var game: GameManager = fixture.fixture(self, 1)
+		var observer: Player = game.players[0]
+		var steve: Player = game.players[1]
+		var target: Player = game.players[2]
+		steve.general_name = "史蒂夫·UB"
+		steve.steve_learning_enabled = true
+		steve.steve_learned_skill = "恶意中伤他人" if relearn else "信徒"
+		target.max_hp = 8
+		target.hp = 8
+		await game._deal_damage_result(steve, target, 2, PHYSICAL)
+		check(steve.benny_damage_count(target) == 1,
+			"UB-Q39 one two-point damage event counts once even before learning Slander")
+		if relearn: await game._learn_steve_skill(observer, "信徒")
+		check(not steve.has_benny_slander() and steve.benny_damage_count(target) == 1,
+			"UB-Q39 switching away preserves the recorded hit")
+		var bridge = LanGameBridge.new()
+		root.add_child(bridge)
+		bridge.game = game
+		var controls = load("res://Test/i05_sally_smoking_action_cases.gd").new()
+		await game._learn_steve_skill(observer, "恶意中伤他人")
+		check(steve.has_benny_slander() and controls.token(bridge, steve.seat_index, "发动").is_empty(),
+			"UB-Q39 learning alone cannot open a Slander window")
+		var outcomes: Array = []
+		start_slander_damage(game, steve, target, outcomes)
+		var token = controls.token(bridge, steve.seat_index, "发动")
+		check(steve.benny_damage_count(target) == 2 and not token.is_empty()
+			and not bridge.submit(observer.seat_index, token) and bridge.submit(steve.seat_index, token),
+			"UB-Q39 two real hits open the actual confirmation for Steve's seat")
+		check(bridge.submit(target.seat_index, controls.token(bridge, target.seat_index, "失去1点体力上限"))
+			and outcomes.size() == 1 and steve.benny_damage_count(target) == 0 and target.max_hp == 7,
+			"UB-Q39 the borrowed activation applies the penalty and spends the count")
+		await game._deal_damage_result(steve, target, 1, PHYSICAL)
+		check(steve.benny_damage_count(target) == 1 and controls.token(bridge, steve.seat_index, "发动").is_empty(),
+			"UB-Q39 another real hit begins a fresh pair")
+		bridge.game = null
+		bridge.queue_free()
+		await fixture.dispose(self, game)
+
+func check_steve_follower_study_loss(fixture):
+	for skill in ["学习", "复习"]:
+		var game: GameManager = fixture.fixture(self)
+		var current_actor: Player = game.players[0]
+		var steve: Player = game.players[1]
+		var follower: Player = game.players[2]
+		steve.general_name = "史蒂夫·UB"
+		steve.steve_learning_enabled = true
+		steve.steve_learned_skill = "信徒"
+		follower.hand.assign([null])
+		game._benny_followers[follower] = steve
+		check(game._apply_benny_skill_loss(steve, skill)
+			and game._benny_strike_orders(steve).is_empty() == (skill == "学习")
+			and game._benny_followers.get(follower) == steve,
+			"UB-Q35 only Study loss pauses commands for a recorded Follower skill")
+		game.turn_manager.turn_id += 1
+		game._expire_benny_skill_losses(current_actor)
+		check(not game._benny_strike_orders(steve).is_empty() and game._benny_followers.get(follower) == steve,
+			"UB-Q35 expiry restores command access to the retained marker")
+		await fixture.dispose(self, game)
+
 func check_follower_placement(fixture):
 	var game = fixture.fixture(self)
 	var benny: Player = game.players[0]
@@ -264,6 +393,10 @@ func check_follower_dodge_order(fixture):
 		var attacker: Player = game.players[2]
 		benny.general_name = "本尼·康绸尔"
 		benny.benny_follower_enabled = true
+		var steve: Player = game.players[4]
+		steve.general_name = "史蒂夫·UB"
+		steve.steve_learning_enabled = true
+		steve.steve_learned_skill = "女人"
 		game._benny_followers[target] = benny
 		target.hand.assign([null])
 		attacker.hand.assign([null])
@@ -288,6 +421,7 @@ func check_follower_dodge_order(fixture):
 		check(outcomes.size() == 1 and target.hp == (4 if remove_payment else 5) and target.hand_size() == 0
 			and game.deck._discard.any(func(card): return card.sub_type == CardData.CardSubType.DODGE) != remove_payment,
 			"BN-Q8 the original Dodge uses a real card or fails when interruption removes payment")
+		check(steve.has_steve_borrowed_skill("信徒"), "I05o-2l a committed network Dodge order teaches Steve")
 		bridge.game = null
 		bridge.queue_free()
 		await fixture.dispose(self, game)
@@ -300,6 +434,10 @@ func check_follower_strike_order(fixture):
 	var active: Player = game.players[3]
 	benny.general_name = "本尼·康绸尔"
 	benny.benny_follower_enabled = true
+	var steve: Player = target
+	steve.general_name = "史蒂夫·UB"
+	steve.steve_learning_enabled = true
+	steve.steve_learned_skill = "女人"
 	follower.hand.assign([null, null])
 	game._benny_followers[follower] = benny
 	game._restore_play_skill_buttons()
@@ -310,7 +448,7 @@ func check_follower_strike_order(fixture):
 	var breath_windows: Array = []
 	game._tim_breath_ask_override = func(_tim, actor, skill_id, _valid):
 		if actor == benny and skill_id == "信徒":
-			breath_windows.append([game._benny_followers.has(follower), follower.hand_size(), target.hp])
+			breath_windows.append([game._benny_followers.has(follower), follower.hand_size(), target.hp, steve.steve_learned_skill])
 		return false
 	var bridge = LanGameBridge.new()
 	root.add_child(bridge)
@@ -323,7 +461,7 @@ func check_follower_strike_order(fixture):
 	var selected = controls.token(bridge, 0, "令%s对%s使用【杀】" % [follower.player_name, target.player_name])
 	check(bridge.submit(0, selected) and target.hp == 4 and follower.hand_size() == 1
 		and not game._benny_followers.has(follower), "BN-Q2 confirmation uses the follower's physical hand and marker")
-	check(breath_windows == [[false, 2, 5]], "I05n-Q1 Breath sees the spent follower mark before the ordered Strike")
+	check(breath_windows == [[false, 2, 5, "信徒"]], "I05n-Q1 Breath sees the spent follower mark before the ordered Strike")
 	check(game.turn_manager._get_turn_count("strike", follower.seat_index) == 1
 		and game.turn_manager._get_turn_count("strike", active.seat_index) == 1
 		and game.turn_manager._get_turn_count("strike", benny.seat_index) == 0,
@@ -862,6 +1000,48 @@ func check_philipp_han_skill_loss(fixture):
 		"BN-Q5 a newly registered marker can be collected after Han returns")
 	await fixture.dispose(self, game)
 
+func check_steve_sao_skill_loss(fixture):
+	var game: GameManager = fixture.fixture(self)
+	var benny: Player = game.players[0]
+	var steve: Player = game.players[1]
+	benny.general_name = "本尼·康绸尔"
+	benny.benny_slander_enabled = true
+	steve.general_name = "史蒂夫·UB"
+	steve.steve_learning_enabled = true
+	steve.steve_learned_skill = "苕"
+	var weapon = CardBase.create(CardData.CardSubType.HIDDEN_EQUIPMENT)
+	weapon.hidden_category = "weapon"
+	steve.equip_hidden_card_to_slot("weapon", weapon)
+	benny.note_benny_damage_to(steve)
+	var bridge = LanGameBridge.new()
+	root.add_child(bridge)
+	bridge.game = game
+	var controls = load("res://Test/i05_sally_smoking_action_cases.gd").new()
+	var outcomes: Array = []
+	check(game._has_sao_skill(steve), "UB-Q36 a borrowed Sao is available before Slander")
+	start_slander_damage(game, benny, steve, outcomes)
+	check(bridge.submit(0, controls.token(bridge, 0, "发动"))
+		and controls.token(bridge, 1, "暂失【学习】").is_empty() and outcomes.is_empty(),
+		"UB-Q38 replacing Sao waits for declaration before the penalty choices")
+	var picked = CardData.CardSubType.CALAMITY_SWORD
+	var token = controls.token(bridge, 1, CardData.get_type_name(picked))
+	check(not token.is_empty() and not bridge.submit(0, token) and bridge.submit(1, token)
+		and steve.equipment_cards.get("weapon") == weapon and weapon.sub_type == picked
+		and not steve.has_hidden_equip() and outcomes.is_empty(),
+		"UB-Q36 the owner's declaration preserves the physical weapon before the effect resumes")
+	check(bridge.submit(1, controls.token(bridge, 1, "暂失【学习】"))
+		and not game._has_sao_skill(steve) and outcomes.size() == 1
+		and steve.steve_learned_skill == "恶意中伤他人",
+		"UB-Q38 the new learned skill is suspended only after the physical declaration")
+	game.turn_manager.turn_id += 1
+	game._expire_benny_skill_losses(benny)
+	await game._learn_steve_skill(game.players[2], "苕")
+	check(game._has_sao_skill(steve) and steve.equipment.get("weapon") == picked,
+		"UB-Q36 restoration and learning Sao again keep the declared weapon")
+	bridge.game = null
+	bridge.queue_free()
+	await fixture.dispose(self, game)
+
 func check_native_sao_skill_loss(fixture):
 	var game: GameManager = fixture.fixture(self)
 	var benny: Player = game.players[0]
@@ -1129,6 +1309,10 @@ func check_solo_benny_dodge_order(fixture):
 	check(bridge.submit(0, controls.token(bridge, 0, "对%s施加【信徒】" % follower.player_name))
 		and game._benny_followers.get(follower) == benny and benny.hand_size() == 1,
 		"I05m-5b solo detail action uses the regular Follower payment")
+	var steve: Player = game.players[2]
+	steve.general_name = "史蒂夫·UB"
+	steve.steve_learning_enabled = true
+	steve.steve_learned_skill = "女人"
 	follower.hand.assign([null])
 	game._dodge_override = Callable()
 	game._ai_response_override = func(_view, _kind, _options): return -1
@@ -1138,7 +1322,7 @@ func check_solo_benny_dodge_order(fixture):
 	var breath_windows: Array = []
 	game._tim_breath_ask_override = func(_tim, actor, skill_id, _valid):
 		if actor == benny and skill_id == "信徒":
-			breath_windows.append([game._benny_followers.has(follower), follower.hand_size()])
+			breath_windows.append([game._benny_followers.has(follower), follower.hand_size(), steve.steve_learned_skill])
 		return false
 	var finished: Array = []
 	run_benny_test_card(game, follower, CardData.CardSubType.STRIKE, finished)
@@ -1147,7 +1331,7 @@ func check_solo_benny_dodge_order(fixture):
 	check(finished == [true] and follower.hp == original_hp and follower.hand_size() == 0
 		and not game._benny_followers.has(follower) and game._choice_prompt_stack.is_empty(),
 		"I05m-5b the follower pays its own Dodge and the original Strike resumes")
-	check(breath_windows == [[false, 1]], "I05n-Q1 solo Benny's Dodge order offers Breath before the Dodge is paid")
+	check(breath_windows == [[false, 1, "信徒"]], "I05n-Q1 solo Benny's Dodge order offers Breath before the Dodge is paid")
 	bridge.game = null
 	bridge.queue_free()
 	await fixture.dispose(self, game)
@@ -1190,8 +1374,8 @@ func check_solo_benny_play_order(fixture):
 func check_benny_opening():
 	const BENNY = "本尼·康绸尔"
 	var pool = GeneralData.get_available_random_generals()
-	check(pool.size() == 25 and pool.count(BENNY) == 1 and LanSession.GENERALS.count(BENNY) == 1
-		and not GeneralData.METADATA_ONLY_GENERALS.has(BENNY) and LanSession.PROTOCOL == "campus-lan-28",
+	check(pool.size() == 26 and pool.count(BENNY) == 1 and LanSession.GENERALS.count(BENNY) == 1
+		and not GeneralData.METADATA_ONLY_GENERALS.has(BENNY) and LanSession.PROTOCOL == "campus-lan-29",
 		"I05m-5c the public selection pools and protocol agree")
 	var saved = [GameManager.selected_players, GameManager.selected_mode, GameManager.selected_general,
 		GameManager.random_general, GameManager.random_identity, MainMenu.random_mode]

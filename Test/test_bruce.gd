@@ -11,6 +11,7 @@ func _init():
 func _run() -> void:
 	GameManager.random_identity = false
 	GameManager.random_general = false
+	GameManager.selected_mode = GameManager.MODE_FREE_FOR_ALL
 	GameManager.selected_general = "布鲁斯·萨维奇"
 	var game_scene = load("res://Scenes/Game.tscn")
 	game = game_scene.instantiate()
@@ -172,6 +173,9 @@ func _run() -> void:
 	_check(not all_targets.has(bruce), "所有目标列表不含下跪角色")
 	# 6.2 AOE 跳过（p1 为使用者放南蛮，p0 下跪被跳过）
 	game.turn_manager.current_player_idx = 1
+	game.turn_manager.play_actor_idx = 1
+	game.lan_enabled = true
+	game._aoe_override = func(): return false
 	p1.hand.clear()
 	p1.hand.append(CardBase.create(CardData.CardSubType.BARBARIAN_INVASION))
 	var bruce_hp_before = bruce.hp
@@ -185,6 +189,8 @@ func _run() -> void:
 	bruce.chained = true
 	p1.chained = true
 	game.turn_manager.current_player_idx = 0
+	game.turn_manager.play_actor_idx = 0
+	game.lan_enabled = false
 	await game._deal_damage(p2, p1, 1, EffectChain.DamageType.FIRE)
 	_check(bruce.hp == bruce.max_hp, "下跪角色不受铁索传导: %d" % bruce.hp)
 	bruce.chained = false

@@ -7,17 +7,34 @@ static func enabled(p: Player) -> bool:
 	return is_instance_valid(p) and p.sally_smoking_enabled and p.general_name == "萨利·赛克斯" \
 		and not p.is_dead() and not p.unit_disappeared
 
+static func has_smoking_skill(p: Player) -> bool:
+	return is_instance_valid(p) and not p.is_dead() and not p.unit_disappeared \
+		and (enabled(p) or p.has_steve_borrowed_skill("抽烟"))
+
+static func has_surgery_skill(p: Player) -> bool:
+	return is_instance_valid(p) and not p.is_dead() and not p.unit_disappeared \
+		and ((enabled(p) and p.sally_surgery_enabled) or p.has_steve_borrowed_skill("肺部手术"))
+
+static func _has_steve_smoking_state(p: Player) -> bool:
+	return p.steve_learning_enabled and p.general_name == "史蒂夫·UB" \
+		and (p.sally_smoke_active or p.sally_smoke_pending_boost \
+			or p.sally_boost_turn >= 0 or p.sally_female_end_turn >= 0)
+
+static func _has_steve_surgery_owner(p: Player) -> bool:
+	return p.steve_learning_enabled and p.general_name == "史蒂夫·UB"
+
 static func _active_or_borrowed(p: Player) -> bool:
 	return is_instance_valid(p) and not p.is_dead() and not p.unit_disappeared \
-		and (enabled(p) or (p.tim_breath_enabled and p.general_name == "蒂姆·斯哈" \
-			and (p.sally_smoke_active or p.sally_smoke_pending_boost \
-				or p.sally_boost_turn >= 0 or p.sally_female_end_turn >= 0)))
+		and (enabled(p) or _has_steve_smoking_state(p) \
+			or (p.tim_breath_enabled and p.general_name == "蒂姆·斯哈" \
+				and (p.sally_smoke_active or p.sally_smoke_pending_boost \
+					or p.sally_boost_turn >= 0 or p.sally_female_end_turn >= 0)))
 
 static func can_smoke(p: Player) -> bool:
-	return enabled(p) and p.is_alive() and p.gender == "female"
+	return has_smoking_skill(p) and p.is_alive() and p.gender == "female"
 
 static func cost(p: Player) -> int:
-	return 0 if p.sally_surgery_enabled and p.sally_surgery_active else p.sally_smoke_uses + 1
+	return 0 if (p.sally_surgery_enabled or _has_steve_surgery_owner(p)) and p.sally_surgery_active else p.sally_smoke_uses + 1
 
 # Called at an actually confirmed payment, before any ensuing rescue.
 static func note_payment(p: Player) -> bool:
@@ -29,15 +46,15 @@ static func note_payment(p: Player) -> bool:
 # this raw helper cannot authorize that caller to resume after restoration.
 static func establish_after_rescue(p: Player, allow_borrowed: bool = false) -> bool:
 	if not is_instance_valid(p) or not p.is_alive() or p.unit_disappeared: return false
-	if not allow_borrowed and not enabled(p): return false
-	if allow_borrowed and not enabled(p) and not (p.tim_breath_enabled and p.general_name == "蒂姆·斯哈"): return false
+	if not allow_borrowed and not has_smoking_skill(p): return false
+	if allow_borrowed and not has_smoking_skill(p) and not (p.tim_breath_enabled and p.general_name == "蒂姆·斯哈"): return false
 	p.gender = "male"
 	p.sally_smoke_active = true
 	p.sally_smoke_pending_boost = true
 	return true
 
 static func can_operate(p: Player) -> bool:
-	return enabled(p) and p.sally_surgery_enabled and p.is_alive() and p.sally_smoke_uses >= 3
+	return has_surgery_skill(p) and p.is_alive() and p.sally_smoke_uses >= 3
 
 static func note_operation_paid(p: Player, round_id: int = -1) -> bool:
 	if not can_operate(p): return false
@@ -48,15 +65,17 @@ static func note_operation_paid(p: Player, round_id: int = -1) -> bool:
 # The caller must authorize the operation's future effective boundary. Do not
 # silently extend smoking's skipped-turn ruling to this separate skill.
 static func establish_operation(p: Player) -> bool:
-	if not enabled(p) or not p.sally_surgery_enabled or not p.is_alive() or not p.sally_surgery_pending: return false
+	if not is_instance_valid(p) or not p.is_alive() or p.unit_disappeared or not p.sally_surgery_pending: return false
+	if not ((enabled(p) and p.sally_surgery_enabled) or _has_steve_surgery_owner(p)): return false
 	p.sally_surgery_pending = false
 	p.sally_surgery_active = true
 	p.sally_surgery_due_round = -1
 	return true
 
 static func advance_round(p: Player, round_id: int) -> bool:
-	if not enabled(p) or not p.sally_surgery_pending or p.sally_surgery_due_round < 0 \
+	if not is_instance_valid(p) or not p.sally_surgery_pending or p.sally_surgery_due_round < 0 \
 		or round_id < p.sally_surgery_due_round: return false
+	if not ((enabled(p) and p.sally_surgery_enabled) or _has_steve_surgery_owner(p)): return false
 	return establish_operation(p)
 
 # A full skipped turn consumes its receipt but advances none of these effects.
