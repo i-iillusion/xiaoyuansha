@@ -78,7 +78,68 @@ func run() -> void:
 	check(not sharing.has_connection(terry, steve), "移除一人清除其双向连接")
 	check(sharing.has_initiated_connections(steve), "仍有蒂姆连接时禁止补选")
 	check(sharing.initiated_connection(steve, tim), "其他关系保留")
+	await verify_awakening_and_visibility(game, steve, terry)
+	await verify_reflected_strike(game, steve, tim)
 	game.queue_free()
 	await process_frame
 	print("RESULT: %d asserts, %d failures" % [checks, failures])
 	quit(1 if failures else 0)
+
+
+func verify_awakening_and_visibility(game: GameManager, actor: Player, target: Player) -> void:
+	game._terry_shared_hands.clear()
+	actor.general_name = "泰瑞·谢尔"
+	target.general_name = "史蒂芬·彼特先斯"
+	actor.clear_hand_silent()
+	target.clear_hand_silent()
+	target.determined_cards.clear()
+	var strike = CardBase.create(CardData.CardSubType.STRIKE)
+	target.determined_cards.append(strike)
+	actor.determined_cards.append(CardBase.create(CardData.CardSubType.DODGE))
+	game._terry_shared_hands.connect_players(actor, target)
+	var bridge = LanGameBridge.new()
+	bridge.game = game
+	actor.philipp_sealed = true
+	check(bridge.snapshot(actor.seat_index).shared_hands.is_empty(), "封锁者看不到搭档的具体牌")
+	var reverse_view = bridge.snapshot(target.seat_index).shared_hands
+	check(reverse_view.size() == 1 and reverse_view[0].concrete == [CardData.CardSubType.DODGE],
+		"未封锁方仍看得到封锁方的具体手牌")
+	check(bridge.snapshot(2).shared_hands.is_empty(), "第三方看不到共享牌")
+	actor.philipp_sealed = false
+	var visible = bridge.snapshot(actor.seat_index).shared_hands
+	check(visible.size() == 1 and visible[0].concrete == [CardData.CardSubType.STRIKE], "解封后恢复具体牌可见")
+	bridge.free()
+	actor.determined_cards.clear()
+	actor.equip_card_to_slot("weapon", CardBase.create(CardData.CardSubType.QINGLONG_BLADE))
+	game.turn_manager.current_player_idx = actor.seat_index
+	game.turn_manager.current_phase = TurnManager.Phase.PLAY
+	game._awaken_pick_override = func(): return 1
+	game._corruption_choice_override = func(_p, _batch, _stage, _valid): return -1
+	await game.execute_card_on_target(target, CardData.CardSubType.STRIKE)
+	check(target.awake_choice == 1, "实际牌主先完成觉醒")
+	check(game.deck.discard_top() == strike, "借出的原杀进入弃牌堆")
+	check(game.turn_manager.strikes_used() == 0, "无法指定时不计普通杀次数")
+	check(actor.hand_size() == 0 and not game.turn_manager._strike_actors_this_turn.has(actor.seat_index),
+		"无法指定时青龙未摸牌也未消耗首次资格")
+
+
+func verify_reflected_strike(game: GameManager, terry: Player, attacker: Player) -> void:
+	game._terry_reflection_override = func(_actor, _source, _effect, _allowed): return 0
+	game._dodge_override = func(): return false
+	var before_attacker = attacker.hp
+	var before_terry = terry.hp
+	var strike = CardBase.create(CardData.CardSubType.STRIKE)
+	await game._execute_single_strike(attacker, terry, strike, strike.sub_type, EffectChain.DamageType.PHYSICAL, 2)
+	check(terry.terry_reflection_used and terry.hp == before_terry, "反弹阻止原酒杀并消耗限定技")
+	check(attacker.hp == before_attacker - 2, "未出闪的原来源承受原酒杀伤害")
+	check(terry.hand_size() == 1 and game.turn_manager.strikes_used() == 0, "青龙奖励照常，反杀不占次数")
+
+	terry.terry_reflection_used = false
+	attacker.append_hand_card_silent(null)
+	game._dodge_override = func(): return true
+	await game._execute_single_strike(attacker, terry, strike, strike.sub_type, EffectChain.DamageType.PHYSICAL, 1)
+	check(attacker.hand_size() == 0 and attacker.hp == before_attacker - 2, "原来源可用闪抵消反弹")
+	terry.terry_reflection_used = false
+	await game._execute_single_strike(attacker, terry, strike, strike.sub_type, EffectChain.DamageType.PHYSICAL,
+		1, false, [], true, true)
+	check(not terry.terry_reflection_used and terry.hp == before_terry - 1, "日式英语强化的杀不能反弹")

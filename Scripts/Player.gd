@@ -545,7 +545,7 @@ const GENERAL_STATE_FIELDS = ["general_name", "gender", "awoken", "sally_first_d
 	"sally_smoke_uses", "sally_smoke_active", "sally_smoke_pending_boost", "sally_boost_turn",
 	"sally_female_end_turn", "sally_smoke_last_start", "sally_smoke_last_end", "sally_surgery_pending", "sally_surgery_active",
 	"sally_surgery_due_round",
-	"awake_choice", "awaken_effects_applied", "kneeling", "kneel_used", "facedown", "shensu_penalty",
+	"awake_choice", "awaken_effects_applied", "kneeling", "kneel_used", "terry_reflection_used", "facedown", "shensu_penalty",
 	"shensu_used_this_turn", "shensu_postponed_penalty", "prep_tokens", "fire_dragon_eggs", "jim_mountains_started", "jim_rebuild_pending",
 	"farm_empty_fields", "farm_good_fields", "farm_action_turn", "farm_hand_actions", "wrestle_round", "spy_used", "good_deed_marks", "steve_good_deed_marks", "tuanfei_extra_draws", "heinrich_meme_uses",
 	"philipp_han_marks", "philipp_han_pending_marks", "philipp_han_paid_turn", "philipp_english_round", "nathaniel_slim", "nathaniel_extra_draw",
@@ -635,6 +635,7 @@ var soul_blade_track_count: int = 0
 # 【下跪】状态（布鲁斯·萨维奇限定技）：kneeling = 当前是否下跪；kneel_used = 限定技是否已使用（永久）
 var kneeling: bool = false
 var kneel_used: bool = false
+var terry_reflection_used: bool = false
 
 var steve_kneel_relearn_window: bool = false
 

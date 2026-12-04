@@ -1492,10 +1492,25 @@ func _choose_terry_share_partner(actor: Player, current: Callable) -> int:
 	return 0
 
 func _can_borrow_terry_hand(borrower: Player, owner: Player) -> bool:
-	return players.has(borrower) and players.has(owner) and not borrower.is_dead() and not owner.is_dead() \
-		and not borrower.philipp_sealed and not _is_kneeling(borrower) \
-		and _terry_shared_hands.has_connection(borrower, owner) and _mountain_effect_reaches(borrower, owner) \
+	return _can_view_terry_hand(borrower, owner) and not _is_kneeling(borrower) \
 		and owner.hand_size() > int(_terry_shared_hands.protects_last_card(owner, borrower))
+
+func _can_view_terry_hand(viewer: Player, owner: Player) -> bool:
+	return players.has(viewer) and players.has(owner) and not viewer.is_dead() and not owner.is_dead() \
+		and not viewer.philipp_sealed and _terry_shared_hands.has_connection(viewer, owner) \
+		and _mountain_effect_reaches(viewer, owner)
+
+func observed_shared_hands(viewer: Player) -> Array[Dictionary]:
+	var hands: Array[Dictionary] = []
+	for owner in players:
+		if not _can_view_terry_hand(viewer, owner): continue
+		var concrete: Array[int] = []
+		for zone in [owner.hand, owner.determined_cards]:
+			for card in zone:
+				if card != null: concrete.append(card.sub_type)
+		hands.append({"seat": owner.seat_index, "name": owner.player_name,
+			"blank_count": owner.hand_size() - concrete.size(), "concrete": concrete})
+	return hands
 
 func _terry_borrow_options(borrower: Player, sub: CardData.CardSubType, response: bool) -> Array[Dictionary]:
 	var options: Array[Dictionary] = []
@@ -4149,7 +4164,41 @@ func _sage_ping(wearer: Player, target: Player) -> bool:
 func _has_play_card(p: Player, sub: CardData.CardSubType) -> bool:
 	if _pending_determined_card != null:
 		return _pending_determined_card.sub_type == sub and p.determined_cards.has(_pending_determined_card)
-	return HandPayment.has_card(p, sub)
+	return HandPayment.has_card(p, sub) or (_is_ordinary_strike_sub(sub) \
+		and not _terry_borrow_options(p, sub, false).is_empty())
+
+func _is_ordinary_strike_sub(sub: CardData.CardSubType) -> bool:
+	return sub in [CardData.CardSubType.STRIKE, CardData.CardSubType.FIRE_STRIKE, CardData.CardSubType.THUNDER_STRIKE]
+
+func _pay_declared_strike(p: Player, sub: CardData.CardSubType, targets: Array, revision: int, generation: int) -> CardBase:
+	if _pending_determined_card != null: return _take_play_card(p, sub)
+	var options = _terry_borrow_options(p, sub, false)
+	if options.is_empty(): return _take_play_card(p, sub)
+	var current = func():
+		return not _game_over and generation == _dying_lifecycle_generation \
+			and revision == turn_manager.get_context_revision() and _play_actor() == p \
+			and p.is_alive() and not p.philipp_sealed and not _is_kneeling(p) \
+			and turn_manager.can_play_strike(p.strike_limit())
+	var pick = await _choose_terry_borrow(p, HandPayment.has_card(p, sub), options, current)
+	if not current.call(): return null
+	if pick == 0: return _take_play_card(p, sub)
+	if pick < 1 or pick > options.size(): return null
+	var receipt = options[pick - 1]
+	var card = await _pay_terry_borrow(p, receipt, sub, current)
+	if card == null: return null
+	# Q16/Q35: payment is final before awakening, but target declaration is not.
+	var awakened = await _await_hand_awakening(receipt.owner)
+	if awakened == CHOICE_INVALID or not current.call():
+		if generation == _dying_lifecycle_generation: deck.discard(card)
+		return null
+	var legal = _get_strike_targets(p)
+	for i in range(targets.size() - 1, -1, -1):
+		if not legal.has(targets[i]): targets.remove_at(i)
+	if targets.is_empty():
+		deck.discard(card)
+		_sync_all_ui()
+		return null
+	return card
 
 # 统一主动出牌支付：普通声明仍从 hand 取同类型/任意牌；点击已确定牌时只接受并移除该原对象。
 func _take_play_card(p: Player, sub: CardData.CardSubType) -> CardBase:
@@ -4550,7 +4599,8 @@ func execute_card_on_target(target: Player, sub: CardData.CardSubType):
 	match sub:
 		CardData.CardSubType.STRIKE, CardData.CardSubType.FIRE_STRIKE, CardData.CardSubType.THUNDER_STRIKE:
 			if target == null or _awake_blocks(target, 1): return
-			card = _take_play_card(p, sub)
+			var targets: Array = [target]
+			card = await _pay_declared_strike(p, sub, targets, action_revision, action_generation)
 			if card == null:
 				_update_debug("没有可用的【%s】或任意牌，未使用杀" % CardData.get_type_name(sub))
 				return
@@ -4990,7 +5040,10 @@ func _resolve_steve_self_or_global_review(p: Player, card: CardBase, round_id: i
 # 杀次数/手牌/酒 buff 已在调用方消耗
 # 返回 true = 本次结算对目标造成了伤害（供【灾厄剑】转移判定：全部处理完成后再转移）
 # 已提交伤害后的选择失效须通知多目标调用者；普通命中/闪仍为bool。
-func _execute_single_strike(p: Player, target: Player, card: CardBase, sub: CardData.CardSubType, element: EffectChain.DamageType, base_damage: int, ignore_target_restrictions: bool = false, declared_targets: Array[Player] = [], awakening_target_bound: bool = false, disable_response: bool = false, damage_out: Array = [], rage: int = 0) -> Variant:
+func _execute_single_strike(p: Player, target: Player, card: CardBase, sub: CardData.CardSubType, element: EffectChain.DamageType,
+		base_damage: int, ignore_target_restrictions: bool = false, declared_targets: Array[Player] = [],
+		awakening_target_bound: bool = false, disable_response: bool = false, damage_out: Array = [],
+		rage: int = 0, reflected_response_count: int = 0) -> Variant:
 	if _game_over or target == null or not target.is_alive():
 		return false
 	if _is_mountain_body(target) and not _has_damage_target_body(target):
@@ -5004,18 +5057,25 @@ func _execute_single_strike(p: Player, target: Player, card: CardBase, sub: Card
 	var imm_valid = func():
 		return not _game_over and imm_rev == turn_manager.get_context_revision() \
 			and imm_gen == _dying_lifecycle_generation and _has_character_body(target) and target.is_alive()
-	var jb_decline = await _check_jack_bird_distance_immunity(p, target, sub, CardData.get_type_name(sub), imm_valid, true)
-	if jb_decline == CHOICE_INVALID:
-		return CHOICE_INVALID
-	if jb_decline == 1:
-		return false
+	if reflected_response_count == 0:
+		var jb_decline = await _check_jack_bird_distance_immunity(p, target, sub, CardData.get_type_name(sub), imm_valid, true)
+		if jb_decline == CHOICE_INVALID:
+			return CHOICE_INVALID
+		if jb_decline == 1:
+			return false
+	var response_count = reflected_response_count if reflected_response_count > 0 else _sally_response_count(p)
+	if not disable_response and (declared_targets.size() <= 1 or reflected_response_count > 0) and _can_terry_reflect(target, p):
+		var reflection = await _run_steve_borrowed_effect(target, "那是你！",
+			_resolve_terry_strike_reflection.bind(target, p, card, sub, element, base_damage, response_count, imm_valid))
+		if reflection == CHOICE_INVALID: return CHOICE_INVALID
+		if reflection == 1: return false
 	var chain = _new_damage_chain(p, target, card, base_damage, element)
 	chain.damage.rage_bonus = rage
 	chain.ignore_target_restrictions = ignore_target_restrictions
 	chain.declared_targets = declared_targets.duplicate()
 	chain.awakening_target_bound = awakening_target_bound
 	chain.skip_response = disable_response
-	chain.response_callback = _on_chain_response_check.bind(_sally_response_count(p))
+	chain.response_callback = _on_chain_response_check.bind(response_count)
 	var strike_revision = turn_manager.get_context_revision()
 	var strike_generation = _dying_lifecycle_generation
 	var result = await chain.start()
@@ -5072,6 +5132,60 @@ func _execute_single_strike(p: Player, target: Player, card: CardBase, sub: Card
 	var final_rec = chain.damage.final_damage()
 	damage_out.append(final_rec)
 	return final_rec.dealt_damage()
+
+var _terry_reflection_override: Callable
+
+func _can_terry_reflect(actor: Player, source: Player) -> bool:
+	return (not _game_over and is_instance_valid(source) and source != actor and _has_character_body(source)
+		and not source.is_dead() and players.has(actor) and actor.is_alive() and not actor.philipp_sealed
+		and not _is_kneeling(actor) and not actor.terry_reflection_used and _skill_active_for_turn(actor, "那是你！")
+		and (actor.has_general_skill("泰瑞·谢尔") or actor.has_steve_borrowed_skill("那是你！")))
+
+func _confirm_terry_reflection(actor: Player, source: Player, effect_name: String, current: Callable) -> int:
+	if not _can_terry_reflect(actor, source): return 0
+	var reset = actor.general_reset_revision
+	var allowed = func(): return current.call() and actor.general_reset_revision == reset and _can_terry_reflect(actor, source)
+	var choice = -1
+	if _terry_reflection_override.is_valid():
+		choice = await _terry_reflection_override.call(actor, source, effect_name, allowed)
+	elif _is_human(actor):
+		_set_input_player(actor)
+		choice = await _show_choice_popup("对 %s 的【%s】发动【那是你！】？" % [source.player_name, effect_name],
+			["反弹"], allowed)
+		_restore_input_owner()
+	if choice == CHOICE_INVALID or not current.call(): return CHOICE_INVALID
+	if choice != 0 or not allowed.call(): return 0
+	actor.terry_reflection_used = true
+	_history_event("skill", "%s 发动【那是你！】反弹【%s】" % [actor.player_name, effect_name], actor, [source])
+	if await _learn_steve_skill(actor, "那是你！") == CHOICE_INVALID: return CHOICE_INVALID
+	return 1
+
+func _resolve_terry_strike_reflection(actor: Player, source: Player, card: CardBase, sub: CardData.CardSubType,
+		element: EffectChain.DamageType, base_damage: int, response_count: int, current: Callable) -> int:
+	var confirmed = await _confirm_terry_reflection(actor, source, CardData.get_type_name(sub), current)
+	if confirmed != 1: return confirmed
+	var revision = turn_manager.get_context_revision()
+	var generation = _dying_lifecycle_generation
+	var targets: Array[Player] = [source]
+	var join = func(responder: Player) -> int:
+		if not responder.is_alive(): return 0
+		targets.append(responder)
+		return 1
+	if await _check_tim_breath(actor, "那是你！", targets, join) == CHOICE_INVALID: return CHOICE_INVALID
+	if _game_over: return 1
+	if generation != _dying_lifecycle_generation or revision != turn_manager.get_context_revision(): return CHOICE_INVALID
+	if actor.is_alive() and await _record_strike_played(actor) == CHOICE_INVALID: return CHOICE_INVALID
+	var dealt = false
+	for recipient in targets:
+		if _game_over: break
+		if not recipient.is_alive(): continue
+		var result = await _execute_single_strike(actor, recipient, card, sub, element, base_damage, true,
+			targets, true, false, [], 0, response_count)
+		if result is int and result == CHOICE_INVALID: return CHOICE_INVALID
+		dealt = dealt or bool(result)
+	if dealt and actor.is_alive() and not _game_over:
+		if await _try_calamity_transfer(actor) == CHOICE_INVALID: return CHOICE_INVALID
+	return 1
 
 func _prepare_strike_target(p: Player, target: Player, ignore_restrictions: bool, invalid_out: Array = [], awakening_target_bound: bool = false) -> bool:
 	# 【藤甲】：你不能成为【杀】的目标（目标选择已过滤，这里兜底防直调）
@@ -5207,7 +5321,7 @@ func execute_multi_strike(targets: Array[Player], sub: CardData.CardSubType):
 	# 方天画戟多目标：选完目标确认出牌后重置每步倒计时
 	_reset_play_countdown_if_p0()
 	var p = _play_actor()
-	var card = _take_play_card(p, sub)
+	var card = await _pay_declared_strike(p, sub, targets, action_revision, action_generation)
 	if card == null:
 		_update_debug("没有可用的【%s】或任意牌，未使用多目标杀" % CardData.get_type_name(sub))
 		return
@@ -5364,6 +5478,7 @@ func play_card(sub: CardData.CardSubType):
 		_update_debug("当前不能出牌")
 		return
 	if p.hand_size() <= 0 and p.determined_cards.is_empty() and _pending_determined_card == null \
+			and not (_is_ordinary_strike_sub(sub) and _has_play_card(p, sub)) \
 			and not can_pay_trick_with_hp and not (sub == CardData.CardSubType.PEACH and can_declare_basic(p, sub)):
 		_update_debug("没有手牌了")
 		return
@@ -21438,7 +21553,9 @@ func end_play_phase():
 
 func _has_play_menu_resource(p: Player) -> bool:
 	return p.hand_size() > 0 or not p.determined_cards.is_empty() \
-		or can_declare_basic(p, CardData.CardSubType.PEACH) or _can_use_yes_ah(p)
+		or can_declare_basic(p, CardData.CardSubType.PEACH) or _can_use_yes_ah(p) \
+		or [CardData.CardSubType.STRIKE, CardData.CardSubType.FIRE_STRIKE, CardData.CardSubType.THUNDER_STRIKE].any( \
+			func(sub): return _has_play_card(p, sub))
 
 func _on_play_btn_pressed():
 	if _game_over or turn_manager.current_phase != TurnManager.Phase.PLAY:
@@ -21451,6 +21568,8 @@ func _on_play_btn_pressed():
 
 	var selector = _selector_scene.instantiate()
 	selector.player = p
+	if not lan_enabled:
+		selector.shared_hands = observed_shared_hands(p)
 	selector.attack_aoe_allowed = _can_use_attack_aoe(p)
 	$UI.add_child(selector)
 	if is_instance_valid(_jack_gang_btn) and _can_start_jack_gang(_local_player()): _jack_gang_btn.move_to_front()

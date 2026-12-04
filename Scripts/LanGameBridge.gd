@@ -237,6 +237,7 @@ func snapshot(seat: int, after_log: int = 0) -> Dictionary:
 	var p: Player = game.players[seat]
 	var state = PlayerObservation.capture(game.players, p, game.turn_manager.current_phase,
 		game.turn_manager.get_context_revision())
+	state["shared_hands"] = game.observed_shared_hands(p)
 	state["owner"] = input_owner()
 	state["turn"] = game.turn_manager.get_play_actor_idx()
 	state["acting_unit"] = acting_unit()

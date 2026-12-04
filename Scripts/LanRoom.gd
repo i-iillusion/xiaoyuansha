@@ -290,6 +290,8 @@ func _state_changed(state: Dictionary) -> void:
 	for card in state.own_cards:
 		cards.append("任意牌" if int(card.sub) < 0 else CardData.get_type_name(int(card.sub)))
 	_label(body, "你的手牌：" + "、".join(cards))
+	for row in state.get("shared_hands", []):
+		_label(body, PlayerObservation.shared_hand_label(row))
 	_label(body, str(state.status))
 	if not str(state.notice).is_empty(): _label(body, str(state.notice))
 	if state.ended:

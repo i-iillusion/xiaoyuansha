@@ -79,6 +79,14 @@ static func steve_labels(status: Dictionary) -> Array[String]:
 		labels.append("已学回【下跪】，可主动解除")
 	return labels
 
+static func shared_hand_label(row: Dictionary) -> String:
+	var names: Array[String] = []
+	for sub in row.concrete:
+		names.append(CardData.get_type_name(sub))
+	if row.blank_count > 0:
+		names.append("%d 张任意牌" % row.blank_count)
+	return "%s 的共享手牌 · %s" % [row.name, "、".join(names) if not names.is_empty() else "空手"]
+
 static func capture(players: Array, actor: Player, phase: int, revision: int) -> Dictionary:
 	var visible: Array = []
 	for p in players:
