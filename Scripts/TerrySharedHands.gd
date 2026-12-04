@@ -34,7 +34,7 @@ func protects_last_card(owner: Player, borrower: Player) -> bool:
 
 
 # The receipt identifies the original card even if an earlier blank card moves.
-func matching_cards(owner: Player, sub: CardData.CardSubType, response: bool = false) -> Array[Dictionary]:
+func matching_cards(owner: Player, sub: int, response: bool = false) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
 	var hand_epoch = owner.draw_hand_epoch()
 	var hand_ids = owner.draw_hand_ids(0, owner.hand.size())
@@ -50,8 +50,8 @@ func matching_cards(owner: Player, sub: CardData.CardSubType, response: bool = f
 	return result
 
 
-func _matches(card: CardBase, sub: CardData.CardSubType, response: bool) -> bool:
-	return card == null or card.sub_type == sub or (response and sub == CardData.CardSubType.STRIKE \
+func _matches(card: CardBase, sub: int, response: bool) -> bool:
+	return sub < 0 or card == null or card.sub_type == sub or (response and sub == CardData.CardSubType.STRIKE \
 		and card.sub_type in [CardData.CardSubType.FIRE_STRIKE, CardData.CardSubType.THUNDER_STRIKE])
 
 
