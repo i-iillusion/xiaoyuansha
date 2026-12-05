@@ -62,7 +62,7 @@ func run(t):
 	t.check(not p.has_jiegui() and not p.has_chixiong_effect(), "I05e2a final dead bodies have no effective sword")
 	p.free(); other.free()
 	t.check(GeneralData.get_implementation_status(SALLY) == "prototype" and not GeneralData.METADATA_ONLY_GENERALS.has(SALLY) and LanSession.GENERALS.count(SALLY) == 1, "I05e7 Sally is public in one roster entry")
-	t.check(GeneralData.get_available_random_generals().size() == 27 and LanSession.PROTOCOL == "campus-lan-30", "I05e7 public pool and updated protocol")
+	t.check(GeneralData.get_available_random_generals().size() == 28 and LanSession.PROTOCOL == "campus-lan-31", "I05e7 public pool and updated protocol")
 	await borrowed_boundary(t)
 	await public_observation(t)
 	await load("res://Test/i05_sally_public_opening_cases.gd").new().run(t)

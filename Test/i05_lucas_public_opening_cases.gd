@@ -5,17 +5,17 @@ const LUCAS := "卢卡斯·托克"
 func run(t):
 	var saved = [GameManager.selected_players, GameManager.selected_mode, GameManager.selected_general, GameManager.random_general, GameManager.random_identity, MainMenu.random_mode]
 	var pool := GeneralData.get_available_random_generals()
-	t.check(pool.size() == 27
+	t.check(pool.size() == 28
 		and pool.count(LUCAS) == 1
 		and LanSession.GENERALS.count(LUCAS) == 1
 		and not GeneralData.METADATA_ONLY_GENERALS.has(LUCAS)
-		and GeneralData.METADATA_ONLY_GENERALS.size() == 4
+		and GeneralData.METADATA_ONLY_GENERALS.size() == 3
 		and GeneralData.get_implementation_status(LUCAS) == "prototype"
 		and GeneralData.get_max_hp(LUCAS) == 5
 		and GeneralData.get_gender(LUCAS) == "male"
 		and GeneralData.get_handbook_section(LUCAS) == "6.11"
 		and GeneralData.get_skills(LUCAS).size() == 2
-		and LanSession.PROTOCOL == "campus-lan-30",
+		and LanSession.PROTOCOL == "campus-lan-31",
 		"I05p random and lobby rosters expose one 5-HP Lucas Talk on protocol 30")
 
 	MainMenu.random_mode = false

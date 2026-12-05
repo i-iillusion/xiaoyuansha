@@ -3,7 +3,7 @@ extends RefCounted
 const SUNNY_TIME = "桑尼·泰姆"
 
 func run(t):
-	t.check(GeneralData.get_available_random_generals().size() == 27
+	t.check(GeneralData.get_available_random_generals().size() == 28
 		and GeneralData.get_available_random_generals().count(SUNNY_TIME) == 1
 		and LanSession.GENERALS.count(SUNNY_TIME) == 1
 		and not GeneralData.METADATA_ONLY_GENERALS.has(SUNNY_TIME)
@@ -11,7 +11,7 @@ func run(t):
 		and GeneralData.get_max_hp(SUNNY_TIME) == 3
 		and GeneralData.get_gender(SUNNY_TIME) == "male"
 		and GeneralData.get_handbook_section(SUNNY_TIME) == "6.26"
-		and LanSession.PROTOCOL == "campus-lan-30",
+		and LanSession.PROTOCOL == "campus-lan-31",
 		"I05l-5 random and lobby rosters expose one 3-HP Sunny Time on protocol 24")
 	var saved = [GameManager.selected_players, GameManager.selected_mode, GameManager.selected_general, GameManager.random_general, GameManager.random_identity, MainMenu.random_mode]
 	MainMenu.random_mode = false

@@ -16,8 +16,8 @@ func check(ok: bool, message: String) -> bool:
 	return ok
 
 
-func wait_until(predicate: Callable) -> bool:
-	var deadline = Time.get_ticks_msec() + 4000
+func wait_until(predicate: Callable, timeout_ms := 4000) -> bool:
+	var deadline = Time.get_ticks_msec() + timeout_ms
 	while not predicate.call():
 		if Time.get_ticks_msec() >= deadline: return false
 		await process_frame
@@ -36,6 +36,13 @@ func create_session(context_name: String) -> LanSession:
 
 
 func run() -> void:
+	for argument in OS.get_cmdline_user_args():
+		if argument.begins_with("--terry-share-client="):
+			await run_share_client(int(argument.get_slice("=", 1)))
+			return
+	check(LanSession.PROTOCOL == "campus-lan-31" and LanSession.GENERALS.count("泰瑞·谢尔") == 1
+		and GeneralData.get_available_random_generals().count("泰瑞·谢尔") == 1
+		and GeneralData.get_skills("泰瑞·谢尔").size() == 2, "泰瑞公开选将、随机和联机选择一致")
 	var host = create_session("TerryHost")
 	var client = create_session("TerryClient")
 	var port = 16000 + posmod(OS.get_process_id(), 15000)
@@ -47,6 +54,7 @@ func run() -> void:
 	await verify_reflection(host, client, port + 1)
 	client.close()
 	host.close()
+	await verify_separate_process(port + 2)
 	print("RESULT: %d asserts, %d failures" % [checks, failures])
 	quit(1 if failures else 0)
 
@@ -58,15 +66,12 @@ func verify_sharing(host: LanSession, client: LanSession, port: int) -> void:
 		return
 	if not check(await wait_until(func(): return host.members.size() == 2), "完成正常协议注册"):
 		return
-	host.choose("稻草人", true)
+	host.choose("泰瑞·谢尔", true)
 	client.choose("稻草人", true)
 	if not check(await wait_until(func(): return host.members.values().all(func(member): return member.ready)),
 		"房主收到客户端准备"):
 		return
-	# Terry is still private. Substitute the general on the authoritative test
-	# roster, then exercise normal match startup and the real RPC handlers.
-	host.members[1].general = "泰瑞·谢尔"
-	if not check(host.begin_match(), "使用私有泰瑞名单开局"): return
+	if not check(host.begin_match(), "房主公开选泰瑞并开局"): return
 	var game = host.bridge.game
 	var terry: Player = game.players[0]
 	var partner: Player = game.players[1]
@@ -114,12 +119,11 @@ func verify_reflection(host: LanSession, client: LanSession, port: int) -> void:
 	if not check(await wait_until(func(): return host.members.size() == 2), "反弹客户端完成协议注册"):
 		return
 	host.choose("萨利·赛克斯", true)
-	client.choose("稻草人", true)
+	client.choose("泰瑞·谢尔", true)
 	if not check(await wait_until(func(): return host.members.values().all(func(member): return member.ready)),
 			"反弹房间双方准备"):
 		return
-	host.members[client.multiplayer.get_unique_id()].general = "泰瑞·谢尔"
-	if not check(host.begin_match(), "萨利和私有泰瑞走正常联机开局"): return
+	if not check(host.begin_match(), "萨利和远端公开选泰瑞并开局"): return
 	var game = host.bridge.game
 	var sally: Player = game.players[0]
 	var terry: Player = game.players[1]
@@ -148,3 +152,64 @@ func verify_reflection(host: LanSession, client: LanSession, port: int) -> void:
 	check(terry.terry_reflection_used and terry.gender == "male" and sally.hand_size() == 0 and terry.hand_size() == 0,
 		"只有萨利付一张牌，并承受反弹")
 	check(not host.bridge.submit(terry.seat_index, token), "远端反弹令牌不可重放")
+
+
+func verify_separate_process(port: int) -> void:
+	var host = create_session("AcrossProcess")
+	if not check(host.host("泰瑞房主", 2, port, GameModes.FREE_FOR_ALL) == OK, "独立进程房间建立"):
+		return
+	var receipt = "user://terry-share-%d-%d.txt" % [OS.get_process_id(), port]
+	var executable = OS.get_executable_path()
+	var args = PackedStringArray(["--headless", "--disable-render-loop", "--path", ProjectSettings.globalize_path("res://"),
+		"--script", "Test/test_i05_terry_network.gd", "--", "--terry-share-client=%d" % port, receipt])
+	var child = OS.create_process(executable, args)
+	if not check(child > 0, "启动独立 Godot 客户端"):
+		host.close()
+		return
+	await run_share_host(host, receipt)
+	host.close()
+	if OS.is_process_running(child): OS.kill(child)
+	if FileAccess.file_exists(receipt): DirAccess.remove_absolute(ProjectSettings.globalize_path(receipt))
+
+
+func run_share_host(host: LanSession, receipt: String) -> void:
+	if not check(await wait_until(func(): return host.members.size() == 2, 12000), "独立客户端完成公开协议注册"): return
+	host.choose("泰瑞·谢尔", true)
+	if not check(await wait_until(func(): return host.members.size() == 2 and host.members.values().all(func(member): return member.ready)),
+			"双方通过公开名单选将并准备"): return
+	if not check(host.begin_match(), "正式房间以泰瑞开局"): return
+	var game = host.bridge.game
+	var terry: Player = game.players[0]
+	var partner: Player = game.players[1]
+	terry.determined_cards.append(CardBase.create(CardData.CardSubType.WINE))
+	host._publish_states()
+	var label = partner.player_name
+	if not check(await wait_until(func(): return not control_token(host, label).is_empty()),
+			"正式泰瑞在自然 START 收到共享命令"): return
+	if not check(host._apply_action(1, host.match_id, control_token(host, label))
+			and game._terry_shared_hands.initiated_connection(terry, partner),
+			"房主实际提交选人令牌并建立连接"): return
+	check(await wait_until(func(): return FileAccess.file_exists(receipt) and FileAccess.get_file_as_string(receipt) == "shared"),
+		"独立远端客户端确认只收到其搭档的具体酒")
+
+
+func run_share_client(port: int) -> void:
+	var session = create_session("AcrossProcess")
+	if session.join_room("127.0.0.1", "独立搭档", port) != OK:
+		quit(1)
+		return
+	if not await wait_until(func(): return session.lobby.get("members", []).size() == 2):
+		quit(1)
+		return
+	session.choose("稻草人", true)
+	var shared = await wait_until(func():
+		var hands: Array = session.latest.get("shared_hands", [])
+		return hands.size() == 1 and hands[0].concrete == [CardData.CardSubType.WINE])
+	if shared:
+		var arguments = OS.get_cmdline_user_args()
+		var receipt = FileAccess.open(arguments[arguments.size() - 1], FileAccess.WRITE)
+		if receipt != null:
+			receipt.store_string("shared")
+			receipt.close()
+	session.close()
+	quit(0 if shared else 1)

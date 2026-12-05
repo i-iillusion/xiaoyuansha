@@ -3,17 +3,17 @@ extends RefCounted
 const JACK_BIRD = "杰克·伯德"
 
 func run(t):
-	t.check(GeneralData.get_available_random_generals().size() == 27
+	t.check(GeneralData.get_available_random_generals().size() == 28
 		and GeneralData.get_available_random_generals().count(JACK_BIRD) == 1
 		and LanSession.GENERALS.count(JACK_BIRD) == 1
 		and not GeneralData.METADATA_ONLY_GENERALS.has(JACK_BIRD)
-		and GeneralData.METADATA_ONLY_GENERALS.size() == 4
+		and GeneralData.METADATA_ONLY_GENERALS.size() == 3
 		and GeneralData.get_implementation_status(JACK_BIRD) == "prototype"
 		and GeneralData.get_max_hp(JACK_BIRD) == 4
 		and GeneralData.get_gender(JACK_BIRD) == "male"
 		and GeneralData.get_handbook_section(JACK_BIRD) == "6.20"
 		and GeneralData.get_skills(JACK_BIRD).size() == 4
-		and LanSession.PROTOCOL == "campus-lan-30",
+		and LanSession.PROTOCOL == "campus-lan-31",
 		"I05q random and lobby rosters expose one 4-HP Jack Bird on protocol 30")
 	var saved = [GameManager.selected_players, GameManager.selected_mode, GameManager.selected_general, GameManager.random_general, GameManager.random_identity, MainMenu.random_mode]
 	MainMenu.random_mode = false
