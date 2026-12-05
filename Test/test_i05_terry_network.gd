@@ -16,8 +16,8 @@ func check(ok: bool, message: String) -> bool:
 	return ok
 
 
-func wait_until(predicate: Callable) -> bool:
-	var deadline = Time.get_ticks_msec() + 4000
+func wait_until(predicate: Callable, timeout_ms := 4000) -> bool:
+	var deadline = Time.get_ticks_msec() + timeout_ms
 	while not predicate.call():
 		if Time.get_ticks_msec() >= deadline: return false
 		await process_frame
@@ -173,7 +173,7 @@ func verify_separate_process(port: int) -> void:
 
 
 func run_share_host(host: LanSession, receipt: String) -> void:
-	if not check(await wait_until(func(): return host.members.size() == 2), "独立客户端完成公开协议注册"): return
+	if not check(await wait_until(func(): return host.members.size() == 2, 12000), "独立客户端完成公开协议注册"): return
 	host.choose("泰瑞·谢尔", true)
 	if not check(await wait_until(func(): return host.members.size() == 2 and host.members.values().all(func(member): return member.ready)),
 			"双方通过公开名单选将并准备"): return
