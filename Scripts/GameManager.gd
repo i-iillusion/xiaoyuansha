@@ -4591,6 +4591,20 @@ func _resolve_heinrich_meme(actor: Player, offer_valid: Callable, context_valid:
 	_public_result("%s 发动【玩烂梗】：共结算%d轮" % [actor.player_name, rounds])
 	var targets = _heinrich_meme_targets(actor)
 	if await _check_tim_breath(actor, "玩烂梗", targets) == CHOICE_INVALID or not context_valid.call(): return CHOICE_INVALID
+	for index in targets.size():
+		var reflected = await _maybe_reflect_terry_skill(targets[index], actor, "玩烂梗", context_valid,
+			func(source: Player, recipient: Player) -> int:
+				var redirected: Array[Player] = targets.duplicate()
+				redirected[index] = recipient
+				return await _settle_heinrich_meme_rounds(source, redirected, rounds, context_valid))
+		if reflected != 0:
+			if context_valid.call(): _input_seat = previous_input
+			return reflected if reflected == CHOICE_INVALID else 0
+	var settled = await _settle_heinrich_meme_rounds(actor, targets, rounds, context_valid)
+	if context_valid.call(): _input_seat = previous_input
+	return CHOICE_INVALID if settled == CHOICE_INVALID else 0
+
+func _settle_heinrich_meme_rounds(actor: Player, targets: Array[Player], rounds: int, context_valid: Callable) -> int:
 	for _round_index in rounds:
 		for target in targets:
 			if not context_valid.call(): return CHOICE_INVALID
@@ -4598,10 +4612,8 @@ func _resolve_heinrich_meme(actor: Player, offer_valid: Callable, context_valid:
 			var source = null if actor.is_dead() else actor
 			var damage = await _deal_damage_result(source, target, 1, EffectChain.DamageType.PHYSICAL)
 			if damage.invalidated or not context_valid.call():
-				if context_valid.call(): _input_seat = previous_input
 				return CHOICE_INVALID
-	_input_seat = previous_input
-	return 0
+	return 1
 
 func _has_farming_skill(p: Player) -> bool:
 	return _david_rules_enabled and is_instance_valid(p) and (p.has_general_skill("大卫·法米尔") or p.has_steve_borrowed_skill("种田"))
@@ -13990,6 +14002,11 @@ func _basketball_strike_sources(actor: Player) -> Array[Player]:
 	for source in [_active_tony_owner(), _active_steve_basketball_owner()]:
 		if source != null and _basketball_marks_from(actor, source) > 0 and _skill_active_for_turn(source, "篮球"):
 			sources.append(source)
+	if not actor.reflected_basketball_marks.is_empty():
+		for source in players:
+			if source.is_alive() and not source.philipp_sealed and not sources.has(source) \
+					and actor.reflected_basketballs_from(source) > 0 and _skill_active_for_turn(source, "篮球"):
+				sources.append(source)
 	return sources
 
 func _basketball_match_participants(owner: Player) -> Array[Player]:
@@ -14246,8 +14263,18 @@ func _activate_tony_give_basketball_effect(p: Player, preset_target: Player = nu
 		else:
 			var legal = _tony_give_targets(p)
 			if legal.has(target):
-				_award_basketball_marks(target, p, amount)
-				_history_event("skill", "%s 发动【篮球】：将%d个【篮球】标记交给 %s，使其进入【打球】状态" % [p.player_name, amount, target.player_name], p, [target])
+				var reflected = await _maybe_reflect_terry_skill(target, p, "篮球", continuation,
+					func(actor: Player, recipient: Player) -> int:
+						recipient.change_reflected_basketballs(actor, amount)
+						_public_result("%s 反弹【篮球】，%s 获得%d个该来源的篮球标记" % [actor.player_name, recipient.player_name, amount])
+						return 1)
+				if reflected == CHOICE_INVALID:
+					_tony_skill_pending = {}
+					_restore_input_owner()
+					return CHOICE_INVALID
+				if reflected == 0:
+					_award_basketball_marks(target, p, amount)
+					_history_event("skill", "%s 发动【篮球】：将%d个【篮球】标记交给 %s，使其进入【打球】状态" % [p.player_name, amount, target.player_name], p, [target])
 			for recipient in added:
 				if legal.has(recipient):
 					_award_basketball_marks(recipient, p, 1)
@@ -14288,13 +14315,17 @@ func _perform_basketball_strike_effect(actor: Player, preset_targets: Array = []
 			_restore_input_owner()
 			return CHOICE_INVALID if choice == CHOICE_INVALID or not valid_choice else 0
 		mark_source = sources[choice]
-	var marks_before = _basketball_marks_from(actor, mark_source)
+	var reflected_marks := mark_source.is_alive() and not mark_source.philipp_sealed and actor.reflected_basketballs_from(mark_source) > 0
+	var mark_count = func():
+		return actor.reflected_basketballs_from(mark_source) if reflected_marks else _basketball_marks_from(actor, mark_source)
+	var marks_before = mark_count.call()
 	var play_valid = func():
 		return not _game_over and generation == _dying_lifecycle_generation \
 			and registry_generation == unit_registry.generation() \
 			and turn_manager.same_effect_context(revision) and _can_use_basketball_strike(actor) \
 			and actor.general_reset_revision == general and _basketball_strike_sources(actor).has(mark_source) \
-			and _basketball_marks_from(actor, mark_source) == marks_before
+			and mark_count.call() == marks_before \
+			and (not reflected_marks or (mark_source.is_alive() and not mark_source.philipp_sealed))
 	var current = func():
 		return is_same(_tony_skill_pending, lease) and revision == turn_manager.get_context_revision() and play_valid.call()
 	var chosen_targets: Array[Player] = []
@@ -14347,7 +14378,8 @@ func _perform_basketball_strike_effect(actor: Player, preset_targets: Array = []
 	if ei_bs != 0 or not confirmed.call():
 		_restore_input_owner()
 		return 0 if ei_bs == 1 else CHOICE_INVALID
-	_spend_basketball_marks(actor, mark_source, 1)
+	if reflected_marks: actor.change_reflected_basketballs(mark_source, -1)
+	else: _spend_basketball_marks(actor, mark_source, 1)
 	var lose_bstrike = func(t: Player) -> int:
 		if _get_basketball_strike_targets(actor).has(t) and not chosen_targets.has(t):
 			chosen_targets.append(t)
@@ -14391,9 +14423,10 @@ func _perform_basketball_strike_effect(actor: Player, preset_targets: Array = []
 				var final_rec: DamageRecord = records[0]
 				var victim: Player = final_rec.target
 				# I05h-Q3: actual injured non-mountain character gains 1 basketball mark and enters playing_basketball.
-				if final_rec.dealt_damage() and _has_basketball_gift_skill(mark_source) and is_instance_valid(victim) \
+				if final_rec.dealt_damage() and (reflected_marks or _has_basketball_gift_skill(mark_source)) and is_instance_valid(victim) \
 						and not victim.is_dead() and not victim.unit_disappeared and not _is_mountain_body(victim):
-					_award_basketball_marks(victim, mark_source, 1)
+					if reflected_marks: victim.change_reflected_basketballs(mark_source, 1)
+					else: _award_basketball_marks(victim, mark_source, 1)
 					_public_result("%s 因【篮球】杀受伤，获得1个【篮球】标记并进入【打球】状态" % victim.player_name)
 	if dealt_any and not _game_over:
 		if generation != _dying_lifecycle_generation or revision != turn_manager.get_context_revision() \

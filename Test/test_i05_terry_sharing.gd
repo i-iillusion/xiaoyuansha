@@ -93,6 +93,7 @@ func run() -> void:
 	await verify_reflected_speech()
 	await verify_reflected_spy_and_slander()
 	await verify_reflected_filming_and_emergency()
+	await verify_reflected_basketball_and_meme()
 	await verify_bridge_start()
 	await verify_opening_health_matrix()
 	await verify_kill_reward(false)
@@ -788,8 +789,58 @@ func verify_reflected_filming_and_emergency() -> void:
 		and rescue_hp == [0] and other.hand_size() == 0 and terry.total_good_deed_marks() == 0
 		and simba.hp == 3 and simba.good_deed_marks_from(terry, false) == 1,
 		"Q60 急救令辛巴回复并拿到泰瑞标记，泰瑞仍需普通桃救回")
+	terry.terry_reflection_used = false
+	simba.reflected_good_deed_marks = {}
+	rescue_hp.clear()
+	game._terry_reflection_override = func(_actor, _source, _effect, _allowed): return 0
+	game._simba_deed_choice_override = func(_owner, candidates, reclaim, _allowed):
+		return candidates.find(simba) if reclaim else -1
+	await game._deal_damage(sunny, terry, 1, EffectChain.DamageType.PHYSICAL)
+	check(terry.hp == 1 and terry.terry_reflection_used and rescue_hp.is_empty()
+		and simba.hp == 2 and simba.good_deed_marks_from(terry, false) == 0,
+		"Q61 没有桃时，泰瑞立刻回收此次反弹的新标记脱离濒死")
 	bridge.game = null
 	bridge.queue_free()
+	game.queue_free()
+	await process_frame
+
+
+func verify_reflected_basketball_and_meme() -> void:
+	var game = Fixture.new().fixture(self)
+	game.lan_enabled = false
+	var actor: Player = game.players[0]
+	var terry: Player = game.players[1]
+	var other: Player = game.players[2]
+	actor.general_name = "托尼·巴斯基得博"
+	actor.tony_basketball_enabled = true
+	actor.gain_basketball_marks(2, true)
+	terry.general_name = "泰瑞·谢尔"
+	game._terry_reflection_override = func(_actor, _source, _effect, _allowed): return 0
+	check(await game._activate_tony_give_basketball(actor, terry, 2) == 1
+		and actor.basketball_marks == 0 and actor.reflected_basketballs_from(terry) == 2
+		and terry.total_basketball_marks() == 0 and terry.terry_reflection_used,
+		"Q62 反弹的两枚标记归泰瑞来源，回到托尼")
+	var roster: Array = game._basketball_strike_sources(actor)
+	check(roster == [terry] and game._can_use_basketball_strike(actor),
+		"Q62 泰瑞没有篮球技能仍提供篮球杀来源")
+	game._dodge_override = func(): return false
+	check(await game._perform_basketball_strike(actor, [other]) == 1 and other.hp == 3
+		and actor.reflected_basketballs_from(terry) == 1 and other.reflected_basketballs_from(terry) == 1,
+		"Q62 篮球杀消耗反弹所得的标记，命中奖励保留同一来源")
+
+	actor.general_name = "海因里希·迷因"
+	actor.heinrich_meme_enabled = true
+	actor.heinrich_meme_uses = 2
+	terry.terry_reflection_used = false
+	var current = func(): return not game._game_over
+	var after = game.action_history.sequence
+	check(await game._resolve_heinrich_meme(actor, current, current, false, 0) == 0
+		and terry.terry_reflection_used and terry.hp == 4 and actor.hp == 2 and other.hp == 1,
+		"Q63 两轮玩烂梗都由泰瑞反弹，海因里希代替泰瑞承伤")
+	var hits = game.action_history.entries.filter(func(entry): return entry.seq > after and entry.kind == "damage")
+	check(hits.size() == 8 and hits.all(func(entry): return entry.actor == terry.seat_index)
+		and actor.heinrich_meme_uses == 3 and actor.heinrich_meme_bonus_uses == [1]
+		and terry.heinrich_meme_uses == 0, "Q63 八次伤害均归泰瑞，原发动计数和追加计数仍归海因里希")
 	game.queue_free()
 	await process_frame
 

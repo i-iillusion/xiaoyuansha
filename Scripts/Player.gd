@@ -274,6 +274,7 @@ var basketball_marks := 0
 var playing_basketball := false
 var steve_basketball_marks := 0
 var playing_steve_basketball := false
+var reflected_basketball_marks: Dictionary[int, int] = {}
 var tony_match_round := -1
 
 func has_tony_basketball() -> bool:
@@ -296,10 +297,20 @@ func gain_steve_basketball_marks(amount: int) -> void:
 	playing_steve_basketball = true
 
 func total_basketball_marks() -> int:
-	return basketball_marks + steve_basketball_marks
+	var amount = basketball_marks + steve_basketball_marks
+	for count in reflected_basketball_marks.values(): amount += count
+	return amount
 
 func has_playing_basketball_status() -> bool:
-	return playing_basketball or playing_steve_basketball
+	return playing_basketball or playing_steve_basketball or not reflected_basketball_marks.is_empty()
+
+func reflected_basketballs_from(source: Player) -> int:
+	return reflected_basketball_marks.get(source.get_instance_id(), 0)
+
+func change_reflected_basketballs(source: Player, amount: int) -> void:
+	# Copy on write keeps the opening snapshot independent of later grants.
+	reflected_basketball_marks = reflected_basketball_marks.duplicate()
+	reflected_basketball_marks[source.get_instance_id()] = reflected_basketballs_from(source) + amount
 
 # I05k: Christine server capabilities (not general-card state) and per-turn skill disable registry.
 var christine_yourong_enabled := false
@@ -565,6 +576,7 @@ const GENERAL_STATE_FIELDS = ["general_name", "gender", "awoken", "sally_first_d
 	"nathaniel_wine_loss_turn", "nathaniel_wine_rescue_pending", "nathaniel_auto_wine_bonus", "steve_native_nathaniel_form",
 	"jack_prestige", "jack_revenge_source_id", "_benny_damage_counts",
 	"basketball_marks", "playing_basketball", "steve_basketball_marks", "playing_steve_basketball", "tony_match_round",
+	"reflected_basketball_marks",
 	"christine_yourong_turn", "christine_ei_used_turn", "ei_disabled_skills",
 	"sunny_time_phase_dive_mode", "sunny_time_phase_dive_turn", "tim_borrowed_yourong_turn", "steve_learned_skill",
 	"steve_yingzi_version", "steve_review_round", "steve_kneel_relearn_window", "jack_bird_sqrt2_active"]
