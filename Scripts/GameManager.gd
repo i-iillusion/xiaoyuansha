@@ -15717,6 +15717,17 @@ func _perform_tim_penalty_effect(actor: Player, preset_targets: Array = []) -> i
 			_sync_all_ui()
 			return 1
 		return CHOICE_INVALID
+	var reflection_actor: Array[Player] = [actor]
+	for target in chosen:
+		var reflected = await _maybe_reflect_terry_skill(target, actor, "惩罚游戏", current,
+			func(initiator: Player, _recipient: Player) -> int:
+				reflection_actor[0] = initiator
+				return 1)
+		if reflected == CHOICE_INVALID or not current.call():
+			if is_same(_tim_penalty_pending, lease): _tim_penalty_pending = {}
+			_restore_input_owner()
+			return CHOICE_INVALID
+		if reflected == 1: break
 	var active_pool: Array[Player] = []
 	for body in participants:
 		if is_instance_valid(body) and body.is_alive() and not _is_kneeling(body) and not body.philipp_sealed:
@@ -15757,7 +15768,7 @@ func _perform_tim_penalty_effect(actor: Player, preset_targets: Array = []) -> i
 		_tim_penalties[loser] = sources
 		loser.tim_equip_nullified = true
 		_public_result("%s 在【惩罚游戏】中落败，接下来一轮装备失效！" % loser.player_name)
-		_history_event("skill", "%s 在【惩罚游戏】中落败，装备失效一轮" % loser.player_name, actor, [loser])
+		_history_event("skill", "%s 在【惩罚游戏】中落败，装备失效一轮" % loser.player_name, reflection_actor[0], [loser])
 	if is_same(_tim_penalty_pending, lease): _tim_penalty_pending = {}
 	_sync_all_ui()
 	_restore_input_owner()
@@ -18413,15 +18424,26 @@ func _resolve_gay_payment(p: Player, target: Player, x: int, valid: Callable) ->
 	if await _check_tim_breath(p, "Gay", [target], lose_gay) == CHOICE_INVALID or not valid.call(false): return
 	var audience: Array[Player] = [p, target]
 	audience.append_array(extra_gay)
-	var immune = await _peter_ignore_effect(target,audience,"gay",func(): return valid.call(false),false)
+	var current = func(): return valid.call(false)
+	var redirected: Array[Player] = [p, target]
+	var reflected = await _maybe_reflect_terry_skill(target, p, "Gay", current,
+		func(actor: Player, recipient: Player) -> int:
+			redirected.assign([actor, recipient])
+			return 1)
+	if reflected == CHOICE_INVALID or not current.call(): return
+	var healer = redirected[0]
+	var recipient = redirected[1]
+	var immune = await _peter_ignore_effect(recipient,audience,"gay",current,false)
 	if immune == CHOICE_INVALID: return
 	var p_before = p.hp
 	var t_before = target.hp
-	p.heal(x)
-	if immune != 1: target.heal(x)
+	healer.heal(x)
+	if immune != 1: recipient.heal(x)
 	for gt in extra_gay:
 		if is_instance_valid(gt) and gt.is_alive(): gt.heal(x)
-	if immune == 1:
+	if reflected == 1:
+		_public_result("%s 反弹【Gay】。%s 回复 %d 点，%s 回复 %d 点" % [healer.player_name, p.player_name, p.hp - p_before, target.player_name, target.hp - t_before])
+	elif immune == 1:
 		_public_result("%s 发动【Gay】：弃置 %d 张手牌，自身回复 %d 点体力；%s 免除此效果，体力不变" % [p.player_name,x,p.hp-p_before,target.player_name])
 	else:
 		_public_result("%s 发动【Gay】：弃置 %d 张手牌，与 %s 各回复 %d 点体力（%d/%d → %d/%d；%d/%d → %d/%d）" % [p.player_name, x, target.player_name, x, p_before, p.max_hp, p.hp, p.max_hp, t_before, target.max_hp, target.hp, target.max_hp])
@@ -19131,14 +19153,13 @@ func _maybe_meiyong_pending(p: Player, owner: int) -> int:
 		if not granted_targets.has(t): granted_targets.append(t)
 		return 1
 	if await _check_tim_breath(p, "烂忠厚", granted_targets, lose_lzh) == CHOICE_INVALID or not valid.call(): return CHOICE_INVALID
-	if chosen_option == 1:
-		var redirected: Array[Player] = [chosen_target]
-		var reflected = await _maybe_reflect_terry_skill(chosen_target, p, "烂忠厚", valid,
-			func(_actor: Player, recipient: Player) -> int:
-				redirected[0] = recipient
-				return 1)
-		if reflected == CHOICE_INVALID or not valid.call(): return CHOICE_INVALID
-		chosen_target = redirected[0]
+	var redirected: Array[Player] = [chosen_target]
+	var reflected = await _maybe_reflect_terry_skill(chosen_target, p, "烂忠厚", valid,
+		func(_actor: Player, recipient: Player) -> int:
+			redirected[0] = recipient
+			return 1)
+	if reflected == CHOICE_INVALID or not valid.call(): return CHOICE_INVALID
+	chosen_target = redirected[0]
 	for gt in granted_targets.slice(1):
 		if not valid.call() or not _meiyong_target_valid(p, gt, chosen_option): continue
 		if chosen_option == 0:
@@ -19151,7 +19172,8 @@ func _maybe_meiyong_pending(p: Player, owner: int) -> int:
 		0:
 			turn_manager.granted_judge_target_idx = chosen_target.seat_index
 			turn_manager.granted_judge_completed = true
-			if await _run_meiyong_granted_nonplay(p, chosen_target, owner, TurnManager.Phase.JUDGE) == CHOICE_INVALID: return CHOICE_INVALID
+			if await _run_meiyong_granted_nonplay(p, chosen_target, owner, TurnManager.Phase.JUDGE, chosen_target == p) == CHOICE_INVALID:
+				return CHOICE_INVALID
 		1:
 			turn_manager.granted_draw_target_idx = chosen_target.seat_index
 			turn_manager.granted_draw_completed = true
@@ -19160,7 +19182,7 @@ func _maybe_meiyong_pending(p: Player, owner: int) -> int:
 		2:
 			turn_manager.granted_play_target_idx = chosen_target.seat_index
 			turn_manager.granted_play_completed = true
-			if await _run_meiyong_granted_play(p, chosen_target, owner) == CHOICE_INVALID: return CHOICE_INVALID
+			if await _run_meiyong_granted_play(p, chosen_target, owner, chosen_target == p) == CHOICE_INVALID: return CHOICE_INVALID
 	_public_result("%s 发动【烂忠厚】，摸1张并选定赠送%s阶段给%s" % [p.player_name, ["判定", "摸牌", "出牌"][chosen_option], chosen_target.player_name])
 	_sync_all_ui()
 	return 1
@@ -19187,8 +19209,8 @@ func _run_meiyong_granted_nonplay(source: Player, target: Player, owner: int, ph
 	_sync_all_ui()
 	return 1
 
-func _run_meiyong_granted_play(source: Player, target: Player, owner: int) -> int:
-	var frame = turn_manager.begin_standalone_play(TargetIdentity.key_for(players, unit_registry, target))
+func _run_meiyong_granted_play(source: Player, target: Player, owner: int, allow_current_actor := false) -> int:
+	var frame = turn_manager.begin_standalone_play(TargetIdentity.key_for(players, unit_registry, target), allow_current_actor)
 	if frame.is_empty(): return CHOICE_INVALID
 	var play_revision: int = frame.revision
 	var source_general = source.general_name

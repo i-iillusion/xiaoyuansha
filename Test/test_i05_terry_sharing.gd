@@ -89,6 +89,7 @@ func run() -> void:
 	await verify_reflected_transfers_and_follower()
 	await verify_reflected_gift_and_good_deed()
 	await verify_reflected_lantern()
+	await verify_reflected_judge_play_and_contests()
 	await verify_bridge_start()
 	await verify_kill_reward(false)
 	await verify_kill_reward(true)
@@ -558,6 +559,85 @@ func verify_reflected_lantern() -> void:
 	check(not philipp.philipp_sealed, "Q52 再次轮到菲利普时解除")
 	bridge.game = null
 	bridge.queue_free()
+	game.queue_free()
+	await process_frame
+
+
+func verify_reflected_judge_play_and_contests() -> void:
+	var game = Fixture.new().fixture(self)
+	game.lan_enabled = false
+	var actor: Player = game.players[0]
+	var terry: Player = game.players[1]
+	var other: Player = game.players[2]
+	actor.general_name = "麦克斯·欧尼斯特"
+	terry.general_name = "泰瑞·谢尔"
+	game._corruption_choice_override = func(_actor, _batch, _stage, _allowed): return -1
+	game._terry_reflection_override = func(_actor, _source, _effect, _allowed): return 0
+	game._meiyong_override = func(): return true
+	game._meiyong_option_override = func(): return 0
+	game._meiyong_target_override = func(): return terry
+	var turn: TurnManager = game.turn_manager
+	turn.phase_changed.disconnect(game._on_phase_changed)
+	turn.current_phase = TurnManager.Phase.START
+	var max_indulgence = CardBase.create(CardData.CardSubType.INDULGENCE)
+	var terry_indulgence = CardBase.create(CardData.CardSubType.INDULGENCE)
+	actor.judgment_cards.append(max_indulgence)
+	terry.judgment_cards.append(terry_indulgence)
+	check(await game._maybe_meiyong(actor) == 1 and terry.terry_reflection_used and turn.granted_judge_completed
+		and actor.judgment_cards.is_empty() and terry.judgment_cards == [terry_indulgence] and not turn.skip_play_phase,
+		"Q53 反弹的独立判定仅处理麦克斯自己的乐，乐不影响本回合出牌")
+	actor.judgment_cards.append(CardBase.create(CardData.CardSubType.SUPPLY_SHORTAGE))
+	turn.current_phase = TurnManager.Phase.JUDGE
+	await game._do_judge(actor.seat_index)
+	check(actor.judgment_cards.size() == 1 and turn.current_phase == TurnManager.Phase.DRAW,
+		"Q53 后续正常阶段跳过判定")
+	actor.judgment_cards.clear()
+	terry.terry_reflection_used = false
+	game._meiyong_option_override = func(): return 2
+	turn.turn_id += 1
+	turn.current_phase = TurnManager.Phase.START
+	var finished: Array = []
+	var run_gift = func(): finished.append(await game._maybe_meiyong(actor))
+	run_gift.call()
+	await process_frame
+	check(terry.terry_reflection_used and game._play_actor() == actor and turn.current_phase == TurnManager.Phase.PLAY
+		and not turn._standalone_play_frame.is_empty(), "Q53 反弹的独立出牌由麦克斯进入")
+	game.end_play_phase()
+	await process_frame
+	check(finished == [1] and turn.current_phase == TurnManager.Phase.START and turn.granted_play_completed,
+		"Q53 麦克斯结束独立出牌后回到 START")
+	turn.current_phase = TurnManager.Phase.PLAY
+	await game._do_play(actor.seat_index)
+	check(turn.current_phase == TurnManager.Phase.DISCARD and not turn.granted_play_completed,
+		"Q53 麦克斯跳过正常出牌")
+
+	actor.general_name = "比尔·盖伊"
+	actor.hp = 2
+	terry.hp = 2
+	terry.terry_reflection_used = false
+	var before = actor.hand_size()
+	turn.current_phase = TurnManager.Phase.PLAY
+	turn.play_actor_idx = actor.seat_index
+	game._hand_discard_override = func(snapshot, count, _mandatory): return snapshot.defaults(count)
+	await game._resolve_gay_payment(actor, terry, 1, func(_require_unused := true): return true)
+	check(actor.hp == 3 and terry.hp == 3 and actor.hand_size() == before - 1
+		and terry.terry_reflection_used and game._gay_used,
+		"Q54 两人各回一点，仅比尔支付原费用")
+	actor.general_name = "蒂姆·斯哈"
+	actor.tim_penalty_enabled = true
+	terry.terry_reflection_used = false
+	var players_in_order: Array[Player] = []
+	game._rps_override = func(body):
+		players_in_order.append(body)
+		return GameManager.RPS_SCISSORS if body == other else GameManager.RPS_ROCK
+	check(await game._perform_tim_penalty(actor, [terry, other]) == 1 and terry.terry_reflection_used
+		and players_in_order == [actor, terry, other] and other.tim_equip_nullified,
+		"Q55 反弹保留蒂姆、泰瑞和 C，C 输后装备失效")
+	turn.turn_id += 1
+	game._expire_tim_penalties(terry)
+	check(other.tim_equip_nullified, "Q55 轮到泰瑞时惩罚仍在")
+	game._expire_tim_penalties(actor)
+	check(not other.tim_equip_nullified, "Q55 轮到蒂姆时解除惩罚")
 	game.queue_free()
 	await process_frame
 
