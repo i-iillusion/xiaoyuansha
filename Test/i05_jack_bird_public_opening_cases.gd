@@ -7,7 +7,7 @@ func run(t):
 		and GeneralData.get_available_random_generals().count(JACK_BIRD) == 1
 		and LanSession.GENERALS.count(JACK_BIRD) == 1
 		and not GeneralData.METADATA_ONLY_GENERALS.has(JACK_BIRD)
-		and GeneralData.METADATA_ONLY_GENERALS.size() == 3
+		and GeneralData.METADATA_ONLY_GENERALS.size() == 2
 		and GeneralData.get_implementation_status(JACK_BIRD) == "prototype"
 		and GeneralData.get_max_hp(JACK_BIRD) == 4
 		and GeneralData.get_gender(JACK_BIRD) == "male"

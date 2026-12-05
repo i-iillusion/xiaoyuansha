@@ -9,7 +9,7 @@ func run(t):
 		and pool.count(LUCAS) == 1
 		and LanSession.GENERALS.count(LUCAS) == 1
 		and not GeneralData.METADATA_ONLY_GENERALS.has(LUCAS)
-		and GeneralData.METADATA_ONLY_GENERALS.size() == 3
+		and GeneralData.METADATA_ONLY_GENERALS.size() == 2
 		and GeneralData.get_implementation_status(LUCAS) == "prototype"
 		and GeneralData.get_max_hp(LUCAS) == 5
 		and GeneralData.get_gender(LUCAS) == "male"

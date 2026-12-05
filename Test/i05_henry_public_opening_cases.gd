@@ -7,7 +7,7 @@ func run(t):
 		and GeneralData.get_available_random_generals().count(HENRY) == 1
 		and LanSession.GENERALS.count(HENRY) == 1
 		and not GeneralData.METADATA_ONLY_GENERALS.has(HENRY)
-		and GeneralData.METADATA_ONLY_GENERALS.size() == 3
+		and GeneralData.METADATA_ONLY_GENERALS.size() == 2
 		and GeneralData.get_implementation_status(HENRY) == "prototype"
 		and GeneralData.get_max_hp(HENRY) == 4
 		and GeneralData.get_gender(HENRY) == "male"
