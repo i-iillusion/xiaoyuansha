@@ -54,6 +54,7 @@ const BENNY_SKILL_LOSS_TARGETS = {
 }
 var _benny_skill_losses: Dictionary = {}
 var _benny_followers: Dictionary[Player, Player] = {}
+var _terry_reflected_followers: Dictionary[Player, bool] = {}
 var _terry_shared_hands := preload("res://Scripts/TerrySharedHands.gd").new()
 var _terry_replacements: Array[Dictionary] = []
 var _jack_bird_skill_owner := -1
@@ -1295,7 +1296,7 @@ func _remove_summoner_units(summoner: Player) -> void:
 		mountain_space.remove(entry.id)
 		var body: Player = entry.body
 		if is_instance_valid(body):
-			_benny_followers.erase(body)
+			_erase_benny_follower(body)
 			_tim_penalties.erase(body)
 			body.tim_equip_nullified = false
 			body.unit_disappeared = true
@@ -1309,7 +1310,7 @@ func _retire_final_unit(body: Player) -> bool:
 	var id = unit_registry.id_for(body)
 	var entry = unit_registry.retire_dead(id)
 	if entry.is_empty(): return false
-	_benny_followers.erase(body)
+	_erase_benny_follower(body)
 	_tim_penalties.erase(body)
 	body.tim_equip_nullified = false
 	mountain_space.remove(id)
@@ -1980,6 +1981,18 @@ func _steal_medicine_pending(p: Player, lease: int) -> int:
 	var ei_med = await _check_confirmed_skill_ei(p, "偷药品", unchanged)
 	if ei_med == CHOICE_INVALID: return CHOICE_INVALID
 	if ei_med == 1 or _benny_has_skill_loss(p, "偷药品"): return 0
+	for target in checked:
+		var reflected = await _maybe_reflect_terry_skill(target, p, "偷药品", valid,
+			func(actor: Player, recipient: Player) -> int:
+				var targets: Array[Player] = [recipient]
+				for original in checked:
+					if original != target: targets.append(original)
+				var active = func():
+					return (not _game_over and revision == turn_manager.get_context_revision()
+						and generation == _dying_lifecycle_generation and actor.is_alive())
+				_history_event("skill", "%s 反弹【偷药品】，%s 放弃本阶段摸牌" % [actor.player_name, p.player_name], actor, targets)
+				return await _resolve_medicine_targets(actor, targets, active))
+		if reflected != 0: return reflected
 	var lose_med = func(t: Player) -> int:
 		if _medicine_candidates(p).has(t) and not checked.has(t):
 			checked.append(t)
@@ -1987,7 +2000,10 @@ func _steal_medicine_pending(p: Player, lease: int) -> int:
 		return 0
 	if await _check_tim_breath(p, "偷药品", checked, lose_med) == CHOICE_INVALID: return CHOICE_INVALID
 	_history_event("skill", "%s 发动【偷药品】，放弃本阶段摸牌" % p.player_name, p, checked)
-	for target in checked:
+	return await _resolve_medicine_targets(p, checked, valid)
+
+func _resolve_medicine_targets(p: Player, targets: Array[Player], valid: Callable) -> int:
+	for target in targets:
 		if not valid.call(): return CHOICE_INVALID
 		if not _medicine_candidates(p).has(target): continue
 		# Prior completed reactions can legitimately change a later recipient's hand.
@@ -1995,7 +2011,7 @@ func _steal_medicine_pending(p: Player, lease: int) -> int:
 		var recipient_valid = func():
 			return valid.call() and _medicine_candidates(p).has(target) \
 				and target.hand == current_hand.hand and target.determined_cards == current_hand.determined
-		var immune = await _peter_ignore_effect(target,checked,"medicine",recipient_valid)
+		var immune = await _peter_ignore_effect(target,targets,"medicine",recipient_valid)
 		if immune == CHOICE_INVALID: return CHOICE_INVALID
 		if immune == 1: continue
 		var boundary = await _before_external_card_loss(p, "medicine", _hand_loss_atoms(target, 1), recipient_valid)
@@ -14830,6 +14846,12 @@ func _perform_benny_follower_effect(source: Player, ai_target: Player = null) ->
 	var paid = await _select_hand_discard_result(source, 1, false, current, null, "chixiong", STEP_SECONDS, before_payment)
 	if paid != HandDiscardOutcome.PAID:
 		return 0 if intercepted[0] or paid == HandDiscardOutcome.DECLINED else CHOICE_INVALID
+	var reflected = await _maybe_reflect_terry_skill(target, source, "信徒", current,
+		func(actor: Player, recipient: Player) -> int:
+			if actor.is_alive(): _apply_benny_follower(actor, recipient, true)
+			_sync_all_ui()
+			return 1)
+	if reflected != 0: return reflected
 	var targets: Array[Player] = [target]
 	var lose_bf = func(t: Player) -> int:
 		if not _paid_skill_target_allowed(source, t): return 0
@@ -14839,14 +14861,21 @@ func _perform_benny_follower_effect(source: Player, ai_target: Player = null) ->
 	for body in targets:
 		if not _paid_skill_target_allowed(source, body): continue
 		if body == target and body.general_reset_revision != target_reset: continue
-		if not _benny_followers.has(body):
-			_benny_followers[body] = source
-			_public_result("%s 使 %s 进入【信徒】状态" % [source.player_name, body.player_name])
-		else:
-			_public_result("%s 已是【信徒】，本次施加无效果" % body.player_name)
+		_apply_benny_follower(source, body)
 	_sync_all_ui()
 	return 1
 
+func _apply_benny_follower(source: Player, target: Player, reflected := false) -> void:
+	if _benny_followers.has(target):
+		_public_result("%s 已是【信徒】，本次施加无效果" % target.player_name)
+		return
+	_benny_followers[target] = source
+	if reflected: _terry_reflected_followers[target] = true
+	_public_result("%s 使 %s 进入【信徒】状态" % [source.player_name, target.player_name])
+
+func _erase_benny_follower(target: Player) -> void:
+	_benny_followers.erase(target)
+	_terry_reflected_followers.erase(target)
 
 func _benny_speech_candidates(source: Player) -> Array[Player]:
 	if not _can_use_play_skill(source) or not source.has_benny_speech_skill() or not _skill_active_for_turn(source, "科学演讲") \
@@ -14889,11 +14918,11 @@ func _perform_benny_speech_effect(source: Player, ai_target: Player = null) -> i
 	var borrowed = source.has_steve_borrowed_skill("科学演讲")
 	turn_manager.set_phase_skill_used("benny_speech", true, source.seat_index)
 	var speech_targets: Array[Player] = [target]
-	_benny_followers.erase(target)
+	_erase_benny_follower(target)
 	_public_result("%s 对 %s 发动【科学演讲】" % [source.player_name, target.player_name])
 	var lose_sp = func(t: Player) -> int:
 		if _benny_followers.get(t) != source or not _paid_skill_target_allowed(source, t): return 0
-		_benny_followers.erase(t)
+		_erase_benny_follower(t)
 		if not speech_targets.has(t): speech_targets.append(t)
 		return 1
 	if await _check_tim_breath(source, "科学演讲", speech_targets, lose_sp) == CHOICE_INVALID or not current.call():
@@ -14920,12 +14949,12 @@ func _perform_benny_speech_effect(source: Player, ai_target: Player = null) -> i
 	return 1
 
 func _clear_benny_followers_for_death(body: Player) -> void:
-	_benny_followers.erase(body)
+	_erase_benny_follower(body)
 	_clear_benny_followers_owned_by(body)
 
 func _clear_benny_followers_owned_by(owner: Player) -> void:
 	for follower in _benny_followers.keys():
-		if _benny_followers[follower] == owner: _benny_followers.erase(follower)
+		if _benny_followers[follower] == owner: _erase_benny_follower(follower)
 
 func benny_follower_owner_seat(body: Player) -> int:
 	var owner = _benny_followers.get(body)
@@ -14951,11 +14980,11 @@ func _benny_dodge_order_target(source: Player) -> Player:
 	return target if _benny_can_order_dodge(source, target) else null
 
 func _benny_can_order_dodge(source: Player, target: Player) -> bool:
-	return _benny_followers.get(target) == source and _paid_skill_target_allowed(source, target) \
+	return _has_benny_command_for(source, target) and _paid_skill_target_allowed(source, target) \
 		and not target.philipp_sealed and HandPayment.has_response(target, CardData.CardSubType.DODGE)
 
 func _consume_benny_dodge_order(source: Player, target: Player) -> void:
-	_benny_followers.erase(target)
+	_erase_benny_follower(target)
 	target.benny_dodge_order_serial += 1
 	_public_result("%s 命令 %s 打出【闪】" % [source.player_name, target.player_name])
 
@@ -14969,7 +14998,7 @@ func _offer_solo_benny_dodge_order_effect(source: Player, target: Player, allowe
 	var reset = source.general_reset_revision
 	var current = func():
 		return allowed.call() and _can_command_benny_strike(source) and source.general_reset_revision == reset \
-			and _benny_followers.get(target) == source
+			and _has_benny_command_for(source, target)
 	var offered = func(): return current.call() and _benny_can_order_dodge(source, target)
 	var pick = await _show_choice_popup("【信徒】%s 可以出闪" % target.player_name, ["命令信徒出闪"], offered)
 	if not allowed.call(): return CHOICE_INVALID
@@ -14996,7 +15025,7 @@ func _perform_benny_dodge_order_effect(source: Player) -> void:
 	var intercepted = await _check_christine_ei(source, "信徒")
 	if intercepted != 0 or _game_over or generation != _dying_lifecycle_generation \
 			or not turn_manager.same_effect_context(revision) or not _can_command_benny_strike(source) \
-			or source.general_reset_revision != reset or _benny_followers.get(target) != source:
+			or source.general_reset_revision != reset or not _has_benny_command_for(source, target):
 		_resume_choice_after_jack_gang(pending)
 		return
 	_consume_benny_dodge_order(source, target)
@@ -15013,13 +15042,18 @@ func _perform_benny_dodge_order_effect(source: Player) -> void:
 
 func _can_command_benny_strike(source: Player) -> bool:
 	return not _game_over and _has_character_body(source) and source.is_alive() and not _is_kneeling(source) \
-		and source.has_benny_follower_skill() and _skill_active_for_turn(source, "信徒")
+		and not source.philipp_sealed and _skill_active_for_turn(source, "信徒") and (source.has_benny_follower_skill()
+			or _terry_reflected_followers.keys().any(func(body): return _benny_followers.get(body) == source))
+
+func _has_benny_command_for(source: Player, target: Player) -> bool:
+	return _benny_followers.get(target) == source and (source.has_benny_follower_skill()
+		or _terry_reflected_followers.has(target))
 
 func _benny_strike_orders(source: Player) -> Array[Dictionary]:
 	var options: Array[Dictionary] = []
 	if not _can_command_benny_strike(source): return options
 	for body in _character_targets(source):
-		if _benny_followers.get(body) != source or not _paid_skill_target_allowed(source, body) or body.philipp_sealed:
+		if not _has_benny_command_for(source, body) or not _paid_skill_target_allowed(source, body) or body.philipp_sealed:
 			continue
 		var actor_key = ActorIdentity.key_for(players, unit_registry, body)
 		if actor_key == null: continue
@@ -15091,8 +15125,8 @@ func _perform_benny_strike_order_effect(source: Player, solo_ai_turn: bool = fal
 	if pick >= 0 and can_choose.call() and _benny_strike_orders(source).has(options[pick]):
 		var chosen = options[pick]
 		var intercepted = await _check_christine_ei(source, "信徒")
-		if intercepted == 0 and can_choose.call() and _benny_followers.get(chosen.body) == source:
-			_benny_followers.erase(chosen.body)
+		if intercepted == 0 and can_choose.call() and _has_benny_command_for(source, chosen.body):
+			_erase_benny_follower(chosen.body)
 			issued = true
 			_public_result("%s：%s" % [source.player_name, labels[pick]])
 			var breath = await _run_benny_order_reactions(source, chosen.body, same_play)
@@ -18603,19 +18637,17 @@ func _commit_lanzhonghou_swap_effect(p: Player, a: Player, b: Player, pending: A
 		return action_valid.call() and pending.all(func(entry):
 			return _equipment_resource_for_pick(entry.a,entry.slot_a)==entry.card_a \
 				and _equipment_resource_for_pick(entry.b,entry.slot_b)==entry.card_b)
-	for recipient in audience:
-		var immune = await _peter_ignore_effect(recipient,audience,"equipment_swap",swap_valid)
-		if immune == CHOICE_INVALID or immune == 1:
+	for target in audience:
+		var reflected = await _maybe_reflect_terry_skill(target, p, "没用", swap_valid,
+			_reflect_meiyong_swap.bind(target, a, b, pending, action_valid))
+		if reflected != 0:
 			pending.clear()
 			_sync_all_ui()
 			return
-	# Q12: one skill, all original pairs. Ask before the first real move.
-	var losses: Array[Dictionary] = []
-	for entry in pending:
-		var loss_slots_a: Array[String] = [entry.slot_a]
-		var loss_slots_b: Array[String] = [entry.slot_b]
-		losses.append_array(_equipment_loss_atoms(entry.a, loss_slots_a))
-		losses.append_array(_equipment_loss_atoms(entry.b, loss_slots_b))
+	if await _meiyong_swap_blocked(audience, swap_valid):
+		pending.clear()
+		_sync_all_ui()
+		return
 	var tim_rotated := [false]
 	var breath_intercepted := [false]
 	var lose_lzh = func(t: Player) -> int:
@@ -18635,17 +18667,59 @@ func _commit_lanzhonghou_swap_effect(p: Player, a: Player, b: Player, pending: A
 		pending.clear()
 		_sync_all_ui()
 		return
+	var swapped = await _settle_meiyong_swap(p, pending, action_valid, swap_valid)
+	if swapped >= 0:
+		_public_result("%s 发动【没用】：弃置 %d 张手牌，交换了 %s 与 %s 的 %d 个装备区域" % [p.player_name, x, a.player_name, b.player_name, swapped])
+	pending.clear()
+	_sync_all_ui()
+
+func _meiyong_swap_blocked(audience: Array[Player], allowed: Callable) -> bool:
+	for recipient in audience:
+		if await _peter_ignore_effect(recipient, audience, "equipment_swap", allowed) != 0: return true
+	return false
+
+func _reflect_meiyong_swap(actor: Player, recipient: Player, original_target: Player, a: Player, b: Player,
+		original_pairs: Array, current: Callable) -> int:
+	var new_a = recipient if a == original_target else a
+	var new_b = recipient if b == original_target else b
+	if new_a == new_b or not current.call(): return 1
+	var pairs: Array = []
+	for entry in original_pairs:
+		if not new_a.available_equip_slots().has(entry.slot_a) or not new_b.available_equip_slots().has(entry.slot_b): continue
+		var card_a = _equipment_resource_for_pick(new_a, entry.slot_a)
+		var card_b = _equipment_resource_for_pick(new_b, entry.slot_b)
+		if card_a == null and card_b == null: continue
+		pairs.append({"a": new_a, "b": new_b, "slot_a": entry.slot_a, "slot_b": entry.slot_b,
+			"card_a": card_a, "card_b": card_b, "zone": entry.zone, "ok": true})
+	var allowed = func():
+		return current.call() and new_a.is_alive() and new_b.is_alive()
+	var unchanged = func():
+		return allowed.call() and pairs.all(func(entry):
+			return (_equipment_resource_for_pick(entry.a, entry.slot_a) == entry.card_a
+				and _equipment_resource_for_pick(entry.b, entry.slot_b) == entry.card_b))
+	var audience: Array[Player] = [new_a, new_b]
+	if pairs.is_empty() or await _meiyong_swap_blocked(audience, unchanged): return 1
+	var swapped = await _settle_meiyong_swap(actor, pairs, allowed, unchanged)
+	if swapped > 0:
+		_public_result("%s 反弹【没用】，交换了 %s 与 %s 的 %d 个装备区域" % [actor.player_name, new_a.player_name, new_b.player_name, swapped])
+	return 1
+
+func _settle_meiyong_swap(p: Player, pending: Array, action_valid: Callable, swap_valid: Callable) -> int:
+	# I05-D-Q12: all losses must be offered before the first move.
+	var losses: Array[Dictionary] = []
+	for entry in pending:
+		var loss_slots_a: Array[String] = [entry.slot_a]
+		var loss_slots_b: Array[String] = [entry.slot_b]
+		losses.append_array(_equipment_loss_atoms(entry.a, loss_slots_a))
+		losses.append_array(_equipment_loss_atoms(entry.b, loss_slots_b))
 	var boundary = await _before_external_card_loss(p, "equipment_swap", losses, swap_valid)
 	if boundary != CardLossTransaction.Outcome.ALLOW:
-		pending.clear()
-		_sync_all_ui()
-		return
+		return -1
 	# 统一执行交换
 	var swapped = 0
 	for entry in pending:
 		if not action_valid.call():
-			pending.clear()
-			return
+			return -1
 		if not entry.ok:
 			var zone_name = "武器" if entry.zone == "weapon" else ("护甲" if entry.zone == "armor" else "坐骑")
 			_update_debug("%s 区域：一方没有装备（或为暗置装备），装备直接归还，不交换" % zone_name)
@@ -18667,11 +18741,8 @@ func _commit_lanzhonghou_swap_effect(p: Player, a: Player, b: Player, pending: A
 			for declaration in declarations:
 				await _declare_exchanged_hidden_equipment(declaration[0], declaration[1], declaration[2], declaration[3])
 				if not action_valid.call():
-					pending.clear()
-					return
-	_public_result("%s 发动【没用】：弃置 %d 张手牌，交换了 %s 与 %s 的 %d 个装备区域" % [p.player_name, x, a.player_name, b.player_name, swapped])
-	pending.clear()
-	_sync_all_ui()
+					return -1
+	return swapped
 
 # 已选择的某区域类别数量（weapon/armor 最多 1，mount 最多 4）
 func _lanzhonghou_count(picked: Array, zone: String) -> int:
@@ -21062,6 +21133,7 @@ func reset_game_over_state():
 	_active_character_judgments.clear()
 	_benny_skill_losses.clear()
 	_benny_followers.clear()
+	_terry_reflected_followers.clear()
 	for frame in _jack_gang_frames:
 		if not frame.pending.is_empty():
 			frame.pending.answer.paused = false # The old match's watcher will invalidate its prompt.
@@ -21232,7 +21304,7 @@ func _do_sage_save(p: Player):
 	# 清理全部区域；不是把旧手牌/装备重新发回。
 	_terry_shared_hands.disconnect_player(p)
 	_discard_all_cards(p, true)
-	_benny_followers.erase(p)
+	_erase_benny_follower(p)
 	_benny_skill_losses.erase(p)
 	p.restore_game_start_state()
 	p.chained = false

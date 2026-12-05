@@ -86,6 +86,7 @@ func run() -> void:
 	await process_frame
 	await verify_whole_strike_and_zhuangbi()
 	await verify_reflected_paid_skills()
+	await verify_reflected_transfers_and_follower()
 	await verify_bridge_start()
 	await verify_kill_reward(false)
 	await verify_kill_reward(true)
@@ -394,6 +395,78 @@ func verify_reflected_paid_skills() -> void:
 	check(chris.hp == 2 and terry.hp == 5 and chris.fire_dragon_eggs == 0 and dragon.is_dead(),
 		"Q45 六点火伤回到克里斯，原费用照常支付")
 	await roar_cases.dispose(self, game)
+
+
+func verify_reflected_transfers_and_follower() -> void:
+	var game = Fixture.new().fixture(self)
+	game.lan_enabled = false
+	var max_player: Player = game.players[0]
+	var terry: Player = game.players[1]
+	var other: Player = game.players[2]
+	var chris: Player = game.players[3]
+	terry.general_name = "泰瑞·谢尔"
+	max_player.general_name = "麦克斯·欧尼斯特"
+	max_player.append_hand_card_silent(null)
+	var bow = CardBase.create(CardData.CardSubType.QILING_BOW)
+	var crossbow = CardBase.create(CardData.CardSubType.LIANNU)
+	var sword = CardBase.create(CardData.CardSubType.QINGGANG_SWORD)
+	max_player.equip_card_to_slot("weapon", bow)
+	terry.equip_card_to_slot("weapon", crossbow)
+	other.equip_card_to_slot("weapon", sword)
+	game._hand_discard_override = func(snapshot, count, _mandatory): return snapshot.defaults(count)
+	game._terry_reflection_override = func(_actor, _source, _effect, _allowed): return 0
+	var pairs = [{"a": terry, "b": other, "slot_a": "weapon", "slot_b": "weapon",
+		"zone": "weapon", "ok": true, "card_a": crossbow, "card_b": sword}]
+	await game._commit_lanzhonghou_swap(max_player, terry, other, pairs, func(): return true)
+	check(terry.get_equipment_card("weapon") == crossbow and max_player.get_equipment_card("weapon") == sword
+		and other.get_equipment_card("weapon") == bow and max_player.hand_size() == 0 and game._lanzhonghou_used,
+		"Q47 麦克斯与另一人交换，泰瑞保留原装备，发动费用与次数照记")
+	terry.terry_reflection_used = false
+	chris.general_name = "克里斯·西弗"
+	var medicine_a = CardBase.create(CardData.CardSubType.STRIKE)
+	var medicine_b = CardBase.create(CardData.CardSubType.WINE)
+	chris.determined_cards.append(medicine_a)
+	other.determined_cards.append(medicine_b)
+	terry.append_hand_card_silent(null)
+	game.turn_manager.current_player_idx = chris.seat_index
+	game.turn_manager.current_phase = TurnManager.Phase.DRAW
+	game._medicine_choice_override = func(_actor, _options): return [other, terry]
+	check(await game._maybe_steal_medicine(chris) == 1 and terry.terry_reflection_used,
+		"Q48 确认反弹后仍替换克里斯的摸牌")
+	check(terry.hand.has(medicine_a) and terry.hand.has(medicine_b)
+		and terry.hand_size() == 3 and chris.hand_size() == 0 and other.hand_size() == 0,
+		"Q48 泰瑞从克里斯和另一个原目标各取得一张原牌")
+	terry.terry_reflection_used = false
+	var benny: Player = chris
+	benny.general_name = "本尼·康绸尔"
+	benny.benny_follower_enabled = true
+	benny.hand.assign([null, null])
+	game.turn_manager.current_phase = TurnManager.Phase.PLAY
+	game.turn_manager.play_actor_idx = benny.seat_index
+	check(await game._perform_benny_follower(benny, terry) == 1 and terry.terry_reflection_used,
+		"Q49 本尼付费后由泰瑞反弹信徒")
+	check(game.benny_follower_owner_seat(benny) == terry.seat_index and game.benny_follower_owner_seat(terry) == -1
+		and not terry.has_benny_follower_skill() and not game._benny_strike_orders(terry).is_empty(),
+		"Q49 信徒按泰瑞归属，并给没有信徒技能的泰瑞命令资格")
+	game.lan_enabled = true
+	game._restore_play_skill_buttons()
+	game._start_play_countdown(17.0)
+	var bridge = LanGameBridge.new()
+	root.add_child(bridge)
+	bridge.game = game
+	var token = bridge.snapshot(terry.seat_index).benny_strike
+	check(not token.is_empty() and not bridge.submit(benny.seat_index, token) and bridge.submit(terry.seat_index, token),
+		"Q49 只有泰瑞能提交信徒命令")
+	var controls = preload("res://Test/i05_sally_smoking_action_cases.gd").new()
+	var order = controls.token(bridge, terry.seat_index, "令%s对%s使用【杀】" % [benny.player_name, other.player_name])
+	game._dodge_override = func(): return false
+	check(not order.is_empty() and bridge.submit(terry.seat_index, order)
+		and benny.hand_size() == 0 and other.hp == 3 and game.benny_follower_owner_seat(benny) == -1,
+		"Q49 本尼按令付牌，反弹标记在命令中消耗")
+	bridge.game = null
+	bridge.queue_free()
+	game.queue_free()
+	await process_frame
 
 
 func verify_policy(game: GameManager, terry: Player, source: Player) -> void:
