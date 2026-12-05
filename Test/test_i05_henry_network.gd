@@ -7,6 +7,7 @@ var barrier
 var child := false
 var host_controller := false
 var skill_case := false
+var secret_case := false
 var choose_henry := false
 var mode := ""
 var port := 0
@@ -71,7 +72,7 @@ func response(state: Dictionary, hero: Dictionary) -> String:
 				if not yb_tok.is_empty() and (hskills.size() < 2 or (tanwei and slots >= 1 and not hskills.has("屈人之威·升"))):
 					if not hskills.is_empty() or yb_tok == probed_henry_token:
 						return yb_tok
-	else:
+	elif not secret_case:
 		if state.actor == hero.seat:
 			if "沙场豪情" in labels_text and "选择交换方向" in labels_text:
 				var dir_tok = partial_token(state, "装备栏 → 体力上限")
@@ -127,6 +128,14 @@ func on_state(state: Dictionary):
 	if found.size() != 1:
 		return
 	var hero: Dictionary = found[0]
+	if secret_case and state.status == "【强首裂颅】请选择是否出杀":
+		if child and int(state.actor) != int(hero.seat):
+			for control in state.controls:
+				if "打出【杀】" in control.text and control.id != used_token:
+					used_token = control.id
+					session.act.call_deferred(control.id)
+					break
+		return
 	if state.owner != state.actor:
 		return
 	if not child and host_controller and not skill_case and state.actor == hero.seat:
@@ -162,11 +171,12 @@ func run():
 		if arg == "--lan-child": child = true
 		if arg == "--host-controller": host_controller = true
 		if arg == "--skill-case": skill_case = true
+		if arg == "--secret-case": secret_case = true
 		if arg == "--choose-henry": choose_henry = true
 		if arg.begins_with("--mode="): mode = arg.trim_prefix("--mode=")
 		if arg.begins_with("--port="): port = int(arg.trim_prefix("--port="))
 		if arg.begins_with("--players="): size = int(arg.trim_prefix("--players="))
-	if skill_case and (size != 3 or host_controller):
+	if (skill_case or secret_case) and (size != 3 or host_controller):
 		push_error("--skill-case requires a three-player room with a remote Henry")
 		quit(1)
 		return
@@ -212,6 +222,7 @@ func run():
 				"--", "--lan-child", "--port=" + str(port), "--players=" + str(size), "--mode=" + mode])
 			if i == 1 and not host_controller: args.append("--choose-henry")
 			if skill_case: args.append("--skill-case")
+			if secret_case: args.append("--secret-case")
 			var pid = OS.create_process(OS.get_executable_path(), args)
 			check(pid > 0, "I05s independent client process starts")
 			if pid > 0:
@@ -223,6 +234,10 @@ func run():
 	var init_max_hp := 0
 	var init_hand := 0
 	var skill_case_configured := false
+	var secret_started := false
+	var secret_probed := false
+	var host_declined := false
+	var host_before := 0
 	while Time.get_ticks_msec() < deadline and not done:
 		if not child and game == null and session.members.size() == size and session.members.values().all(func(member): return member.ready):
 			if session.begin_match():
@@ -243,7 +258,35 @@ func run():
 					skill_case_configured = true
 					hero.henry_equip_slot_count = 2
 				session._publish_states()
-		if game != null and skill_case:
+		if game != null and secret_case:
+			var host_player: Player = game.players[0]
+			var remote_player: Player = game.players[2 if hero.seat_index == 1 else 1]
+			if not secret_started and game._can_use_play_skill(hero):
+				secret_started = true
+				host_before = host_player.hp
+				hero.clear_hand_silent()
+				host_player.hand.assign([CardBase.create(CardData.CardSubType.STRIKE)])
+				remote_player.hand.assign([CardBase.create(CardData.CardSubType.STRIKE)])
+				hero.henry_skills.assign(["强首裂颅"])
+				game._perform_henry_qiangshou.call_deferred(hero, [host_player, remote_player])
+			if secret_started and not game._henry_secret_strikes.is_empty():
+				var host_options: Array = session.bridge.snapshot(0).controls
+				var remote_options: Array = session.bridge.snapshot(remote_player.seat_index).controls
+				if not secret_probed and host_options.size() == 2 and remote_options.size() == 2:
+					secret_probed = true
+					check(session.bridge.snapshot(hero.seat_index).controls.is_empty()
+						and not session._apply_action(1, session.match_id, remote_options[0].id),
+						"Both seats can answer, with no controls for Henry and no cross-seat token reuse")
+					session._publish_states()
+				if secret_probed and not host_declined and remote_options.is_empty() and host_options.size() == 2:
+					check(remote_player.hand_size() == 1 and host_player.hp == host_before,
+						"Remote first reply remains private and unpaid until the host answers")
+					host_declined = session._apply_action(1, session.match_id, host_options[1].id)
+			if host_declined and game._henry_secret_strikes.is_empty() and host_player.hp == host_before - 2:
+				check(remote_player.hand_size() == 2 and host_player.hand_size() == 1,
+					"Independent clients settle the one-strike branch exactly once")
+				finish_match()
+		elif game != null and skill_case:
 			probe_skill_token(hero, "有备而来")
 			if hero.henry_tanwei_active and hero.henry_skills == ["叹为观止", "屈人之威·升"] \
 					and hero.max_hp == init_max_hp - 1 and hero.hp == init_max_hp - 1 \

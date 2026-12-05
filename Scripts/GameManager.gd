@@ -23145,13 +23145,26 @@ func _perform_henry_haoqing_pending(p: Player, owner: int, preset: Dictionary) -
 			return
 	else:
 		return
-	var ei := await _check_confirmed_skill_ei(p, "沙场豪情", valid)
-	if ei != 0 or not valid.call():
+	var start_hp_limit := p.max_hp
+	var start_slots := p.available_equip_slot_count()
+	var equipment_before := p.equipment.duplicate()
+	var cards_before := p.equipment_cards.duplicate()
+	var exchange_valid := func(): return valid.call() and p.max_hp == start_hp_limit \
+		and p.available_equip_slot_count() == start_slots and p.equipment == equipment_before \
+		and p.equipment_cards == cards_before
+	var discard_slots: Array[String] = []
+	var remaining_slots := start_slots - amount
+	if dir == "slot_to_hp" and equipment_before.size() > remaining_slots:
+		var planned = await _choose_haoqing_discards(p, equipment_before, remaining_slots, preset_discards, exchange_valid)
+		if planned == null or not exchange_valid.call():
+			return
+		discard_slots.assign(planned)
+	var ei := await _check_confirmed_skill_ei(p, "沙场豪情", exchange_valid)
+	if ei != 0 or not exchange_valid.call():
 		return
 	turn_manager.set_phase_skill_used("henry_haoqing", true, p.seat_index)
-	if not p.henry_universal_slots_active:
-		p.migrate_to_universal_slots()
 	if dir == "hp_to_slot":
+		p.migrate_to_universal_slots()
 		p.max_hp -= amount
 		p.henry_equip_slot_count += amount
 		if p.max_hp <= 0:
@@ -23165,50 +23178,19 @@ func _perform_henry_haoqing_pending(p: Player, owner: int, preset: Dictionary) -
 		_public_result("%s 发动【沙场豪情】：体力上限 -%d，装备栏 +%d（%d/%d，%d栏）" % [
 			p.player_name, amount, amount, p.hp, p.max_hp, p.henry_equip_slot_count])
 	else:
-		p.henry_equip_slot_count -= amount
 		p.max_hp += amount
+		for slot in discard_slots:
+			var removed := p.remove_equipment(slot)
+			if removed != null:
+				deck.discard(removed)
+		p.migrate_to_universal_slots()
+		p.henry_equip_slot_count = remaining_slots
+		p.compact_universal_slots()
 		_history_event("skill", "%s 发动【沙场豪情】：%d 个装备栏 → %d 点体力上限（体力 %d/%d，栏位 %d）" % [
-			p.player_name, amount, amount, p.hp, p.max_hp, p.henry_equip_slot_count], p)
+			p.player_name, amount, amount, p.hp, p.max_hp, remaining_slots], p)
 		_public_result("%s 发动【沙场豪情】：装备栏 -%d，体力上限 +%d（%d/%d，%d栏）" % [
-			p.player_name, amount, amount, p.hp, p.max_hp, p.henry_equip_slot_count])
-		if p.equipment.size() > p.henry_equip_slot_count:
-			var excess := p.equipment.size() - p.henry_equip_slot_count
-			var occupied: Array[String] = []
-			for s in p.equipment.keys():
-				occupied.append(str(s))
-			occupied.sort_custom(func(a_s, b_s): return Player._slot_sort_key(a_s) < Player._slot_sort_key(b_s))
-			var to_drop: Array[String] = []
-			if excess >= occupied.size():
-				to_drop = occupied.duplicate()
-			elif not preset_discards.is_empty():
-				for ps in preset_discards:
-					var ss := str(ps)
-					if occupied.has(ss) and not to_drop.has(ss):
-						to_drop.append(ss)
-						if to_drop.size() == excess: break
-			elif _is_human(p):
-				var rem := occupied.duplicate()
-				for step_i in excess:
-					var drop_labels := rem.map(func(s): return "%s：%s" % [Player.slot_display_name(s), CardData.get_type_name(p.equipment[s])])
-					_set_input_player(p)
-					var didx := await _show_sao_reveal_picker(drop_labels, func(): return not _game_over and gen == _dying_lifecycle_generation,
-						"装备超出现有栏位（%d），选择弃置第 %d/%d 件装备：" % [p.henry_equip_slot_count, step_i + 1, excess], false)
-					if didx == CHOICE_INVALID: return
-					var chosen_drop: String = rem[clampi(didx if didx >= 0 else 0, 0, rem.size() - 1)]
-					to_drop.append(chosen_drop)
-					rem.erase(chosen_drop)
-			else:
-				to_drop = HenryPolicy.choose_excess_equip_discards(_ai_observation(p), occupied, excess)
-			while to_drop.size() < excess:
-				for os in occupied:
-					if not to_drop.has(os):
-						to_drop.append(os)
-						if to_drop.size() == excess: break
-			for ds in to_drop:
-				var dc := p.remove_equipment(ds)
-				if dc != null:
-					deck.discard(dc)
-			p.compact_universal_slots()
+			p.player_name, amount, amount, p.hp, p.max_hp, remaining_slots])
+
 	_sync_all_ui()
 	if await _check_tim_breath(p, "沙场豪情") == CHOICE_INVALID:
 		return
@@ -23216,6 +23198,40 @@ func _perform_henry_haoqing_pending(p: Player, owner: int, preset: Dictionary) -
 		await _check_henry_tanwei_trigger(p)
 	_sync_all_ui()
 	_refresh_detail_popup()
+
+func _choose_haoqing_discards(p: Player, equipment: Dictionary, slots: int, preset: Array, valid: Callable) -> Variant:
+	var excess := equipment.size() - slots
+	var occupied: Array[String] = []
+	occupied.assign(equipment.keys())
+	occupied.sort_custom(func(a, b): return Player._slot_sort_key(a) < Player._slot_sort_key(b))
+	if excess == occupied.size():
+		return occupied
+	var selected: Array[String] = []
+	if not preset.is_empty():
+		for slot in preset:
+			if occupied.has(slot) and not selected.has(slot):
+				selected.append(slot)
+				if selected.size() == excess: return selected
+	elif _is_human(p):
+		var remaining := occupied.duplicate()
+		for step in excess:
+			var labels := remaining.map(func(slot): return "%s?%s" % [
+				Player.slot_display_name(slot), CardData.get_type_name(equipment[slot])])
+			_set_input_player(p)
+			var index := await _show_sao_reveal_picker(labels, valid,
+				"交换后剩 %d 个装备栏，选择弃置第 %d/%d 件装备" % [slots, step + 1, excess], false)
+			if index == CHOICE_INVALID or not valid.call():
+				return null
+			selected.append(remaining.pop_at(clampi(index, 0, remaining.size() - 1)))
+	else:
+		selected = HenryPolicy.choose_excess_equip_discards(_ai_observation(p), occupied, excess)
+	for slot in occupied:
+		if selected.size() == excess:
+			break
+		if not selected.has(slot):
+			selected.append(slot)
+	return selected
+
 
 func _henry_youbei_options(p: Player) -> Array[Dictionary]:
 	var opts: Array[Dictionary] = []
@@ -23602,12 +23618,30 @@ func _perform_henry_qiangshou_pending(p: Player, owner: int, preset_targets: Arr
 		return
 	if not _has_character_body(t1) or not t1.is_alive() or not _has_character_body(t2) or not t2.is_alive():
 		return
-	var sub1 := await _ask_henry_qiangshou_strike(p, t1, t2, rev, gen)
-	if sub1 == CHOICE_INVALID:
-		return
-	var sub2 := await _ask_henry_qiangshou_strike(p, t2, t1, rev, gen)
-	if sub2 == CHOICE_INVALID:
-		return
+	var sub1 := -1
+	var sub2 := -1
+	if lan_enabled and not _henry_qiangshou_strike_override.is_valid():
+		var response_valid := func(): return not _game_over and gen == _dying_lifecycle_generation \
+			and turn_manager.same_effect_context(rev) and _has_character_body(t1) and t1.is_alive() \
+			and _has_character_body(t2) and t2.is_alive()
+		var replies := await _collect_henry_secret_strikes([t1, t2], response_valid)
+		if replies.size() != 2:
+			return
+		sub1 = replies[0]
+		sub2 = replies[1]
+	else:
+		# For local play lock the AI choice before the single human window.
+		if not _is_human(t2):
+			sub2 = await _ask_henry_qiangshou_strike(p, t2, t1, rev, gen)
+		if sub2 == CHOICE_INVALID:
+			return
+		sub1 = await _ask_henry_qiangshou_strike(p, t1, t2, rev, gen)
+		if sub1 == CHOICE_INVALID:
+			return
+		if _is_human(t2):
+			sub2 = await _ask_henry_qiangshou_strike(p, t2, t1, rev, gen)
+		if sub2 == CHOICE_INVALID:
+			return
 	if _game_over or gen != _dying_lifecycle_generation or not turn_manager.same_effect_context(rev):
 		return
 	var played_actions: Array[CardActionEvent] = []
@@ -23662,16 +23696,94 @@ func _perform_henry_qiangshou_pending(p: Player, owner: int, preset_targets: Arr
 	_sync_all_ui()
 	_refresh_detail_popup()
 
+var _henry_secret_strikes: Dictionary = {}
+var _henry_secret_generation := 0
+
+func _henry_strike_options(responder: Player) -> Array[int]:
+	var options: Array[int] = []
+	for sub in [CardData.CardSubType.STRIKE, CardData.CardSubType.FIRE_STRIKE, CardData.CardSubType.THUNDER_STRIKE]:
+		if HandPayment.has_card(responder, sub):
+			options.append(sub)
+	return options
+
+func _collect_henry_secret_strikes(targets: Array[Player], valid: Callable) -> Array[int]:
+	if not _henry_secret_strikes.is_empty() or not valid.call():
+		return []
+	_henry_secret_generation += 1
+	var started := Time.get_ticks_msec()
+	var offers: Array[Dictionary] = []
+	var reply_times: Dictionary = {}
+	for target in targets:
+		var controller := ActorIdentity.controller(players, unit_registry, target)
+		var seat := controller.seat_index if controller != null else -1
+		var options := _henry_strike_options(target)
+		var bank := _bank_remaining if seat == _bank_owner else float(_seat_banks.get(seat, BANK_SECONDS))
+		var closes := started + int((STEP_SECONDS + bank) * 1000)
+		offers.append({"target": target, "seat": seat, "options": options, "closes": closes,
+			"reply": -1 if seat < 0 or options.is_empty() else CHOICE_INVALID})
+	var window := {"id": _henry_secret_generation, "offers": offers, "valid": valid}
+	_henry_secret_strikes = window
+	while valid.call():
+		var now := Time.get_ticks_msec()
+		for offer in offers:
+			if offer.reply == CHOICE_INVALID and now >= int(offer.closes):
+				offer.reply = -1
+				reply_times[offer.seat] = maxi(int(reply_times.get(offer.seat, started)), int(offer.closes))
+		if offers.all(func(offer): return offer.reply != CHOICE_INVALID):
+			break
+		await get_tree().process_frame
+	# Account for reserve used per controller. Two targets on one seat share a clock.
+	for offer in offers:
+		if offer.has("answered_at"):
+			reply_times[offer.seat] = maxi(int(reply_times.get(offer.seat, started)), int(offer.answered_at))
+	for seat in reply_times:
+		var used := maxf(0, float(reply_times[seat] - started) / 1000.0 - STEP_SECONDS)
+		var bank := _bank_remaining if seat == _bank_owner else float(_seat_banks.get(seat, BANK_SECONDS))
+		_seat_banks[seat] = maxf(0, bank - used)
+		if seat == _bank_owner:
+			_bank_remaining = _seat_banks[seat]
+	_henry_secret_strikes = {}
+	var replies: Array[int] = []
+	if valid.call():
+		replies.assign(offers.map(func(offer): return offer.reply))
+	return replies
+
+func henry_secret_controls(seat: int) -> Array[Dictionary]:
+	var controls: Array[Dictionary] = []
+	var window := _henry_secret_strikes
+	if window.is_empty() or not window.valid.call():
+		return controls
+	for index in window.offers.size():
+		var offer: Dictionary = window.offers[index]
+		if offer.seat != seat or offer.reply != CHOICE_INVALID or Time.get_ticks_msec() >= int(offer.closes):
+			continue
+		var options: Array = offer.options.duplicate()
+		options.append(-1)
+		for sub in options:
+			var action := "不出杀" if sub < 0 else "打出【%s】" % CardData.get_type_name(sub)
+			controls.append({"id": "henry:%d:%d:%d" % [window.id, index, sub],
+				"text": "%s：%s" % [offer.target.player_name, action], "disabled": false,
+				"toggle": false, "pressed": false, "hint": ""})
+	return controls
+
+func submit_henry_secret_strike(seat: int, token: String) -> bool:
+	for control in henry_secret_controls(seat):
+		if token != control.id:
+			continue
+		var fields := token.split(":")
+		var offer: Dictionary = _henry_secret_strikes.offers[int(fields[2])]
+		offer.reply = int(fields[3])
+		offer.answered_at = Time.get_ticks_msec()
+		return true
+	return false
+
 func _ask_henry_qiangshou_strike(_actor: Player, responder: Player, other: Player, rev: int, gen: int) -> int:
 	var valid := func():
 		return not _game_over and gen == _dying_lifecycle_generation and turn_manager.same_effect_context(rev) \
 			and _has_character_body(responder) and responder.is_alive()
 	if not valid.call():
 		return CHOICE_INVALID
-	var subs: Array[int] = []
-	for sub in [CardData.CardSubType.STRIKE, CardData.CardSubType.FIRE_STRIKE, CardData.CardSubType.THUNDER_STRIKE]:
-		if HandPayment.has_card(responder, sub):
-			subs.append(sub)
+	var subs := _henry_strike_options(responder)
 	if subs.is_empty():
 		return -1
 	if _henry_qiangshou_strike_override.is_valid():

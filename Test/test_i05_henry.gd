@@ -83,6 +83,7 @@ func dispose_game(game) -> void:
 
 func run():
 	await load("res://Test/i05_henry_public_opening_cases.gd").new().run(self)
+	await check_haoqing_closed_discard_and_secret_strikes()
 	await check_haoqing_swaps_and_direct_defeat()
 	await check_universal_slots_and_multi_equipment()
 	await check_youbei_and_tanwei_awakening()
@@ -92,6 +93,59 @@ func run():
 	await check_cross_general_ub_q54_breath_benny_and_sage()
 	print("RESULT: %d asserts, %d failures" % [checks, failures])
 	quit(1 if failures > 0 else 0)
+
+func check_haoqing_closed_discard_and_secret_strikes() -> void:
+	var game := henry_fixture(3)
+	var hero: Player = game.players[0]
+	var first: Player = game.players[1]
+	var second: Player = game.players[2]
+	hero.equip_card_to_slot("equip_1", CardBase.create(CardData.CardSubType.LIANNU))
+	hero.equip_card_to_slot("equip_2", CardBase.create(CardData.CardSubType.SILVER_LION))
+	game._henry_haoqing_override = func(_p, _valid): return {"dir": "slot_to_hp", "amount": 5}
+	var close := func(): game._choice_prompt_stack.back().overlay.queue_free()
+	close.call_deferred()
+	await game._perform_henry_haoqing(hero)
+	check(hero.max_hp == 4 and hero.available_equip_slot_count() == 6 and hero.equipment.size() == 2
+		and not game.turn_manager.phase_skill_used("henry_haoqing", hero.seat_index),
+		"Closing equipment selection leaves the complete old Haoqing state")
+	await dispose_game(game)
+	game = henry_fixture(5)
+	hero = game.players[0]
+	first = game.players[1]
+	second = game.players[2]
+	var bridge := LanGameBridge.new()
+	root.add_child(bridge)
+	bridge.game = game
+	hero.henry_skills.assign(["强首裂颅"])
+	first.hand.assign([CardBase.create(CardData.CardSubType.STRIKE)])
+	second.hand.assign([CardBase.create(CardData.CardSubType.FIRE_STRIKE)])
+	game._rps_override = func(body): return GameManager.RPS_ROCK if body == first else GameManager.RPS_SCISSORS
+	var completed := []
+	var run_skill := func():
+		await game._perform_henry_qiangshou(hero, [first, second])
+		completed.append(true)
+	run_skill.call()
+	await process_frame
+	var a: Array = bridge.snapshot(first.seat_index).controls
+	var b: Array = bridge.snapshot(second.seat_index).controls
+	check(a.size() == 2 and b.size() == 2 and bridge.snapshot(hero.seat_index).controls.is_empty(),
+		"Both seats receive their own private controls before either submits")
+	if a.size() == 2 and b.size() == 2:
+		check(not bridge.submit(first.seat_index, b[0].id) and bridge.submit(second.seat_index, b[0].id),
+			"The second seat can submit first; a different seat cannot use its token")
+		check(first.hand_size() == 1 and second.hand_size() == 1
+			and bridge.snapshot(first.seat_index).controls == a
+			and not bridge.submit(second.seat_index, b[0].id),
+			"One submission stays private, consumes no card, and cannot replay")
+		check(bridge.submit(first.seat_index, a[0].id), "First seat can use its original token after second seat answers")
+	await process_frame
+	await process_frame
+	check(completed == [true] and first.hand_size() == 0 and second.hand_size() == 0 and second.facedown,
+		"Both answers settle exactly once and resume play")
+	bridge.game = null
+	bridge.queue_free()
+	await dispose_game(game)
+
 
 func check_haoqing_swaps_and_direct_defeat():
 	# 1. Partial hp_to_slot, slot_to_hp, no heal, clamped hp, play-phase limit, excess discard w/ Silver Lion
@@ -148,6 +202,8 @@ func check_haoqing_swaps_and_direct_defeat():
 		rescue_offered[0] = true
 		return 0
 	gd._henry_haoqing_override = func(_p, _v): return {"dir": "hp_to_slot", "amount": 2}
+	gd.lan_enabled = false # Let the nonlocal Sunny complete the real extra turn.
+	gd.ai_pacer.speed = AiActionPacer.Speed.FAST
 	await gd._perform_henry_haoqing(h)
 	var fracture_logged := false
 	for ev in gd.action_history.packet(0).get("entries", []):
@@ -505,9 +561,10 @@ func check_cross_general_ub_q54_breath_benny_and_sage():
 	tim.general_name = "蒂姆·斯哈"; tim.tim_breath_enabled = true
 	benny.general_name = "本尼·康绸尔"; benny.benny_slander_enabled = true; benny.benny_follower_enabled = true
 	var learned_before_ei := [""]
+	game._tim_breath_ask_override = func(_t, _a, _sk, _v): return false
 	game._christine_ei_override = func(_c, _actor, sk_id, _v):
 		learned_before_ei[0] = "%s:%s" % [steve.steve_learned_skill, sk_id]
-		return "discard"  # hand discard blocks skill!
+		return "discard"
 	game._henry_haoqing_override = func(_p, _v): return {"dir": "hp_to_slot", "amount": 1}
 	await game._perform_henry_haoqing(hero)
 	check(learned_before_ei[0] == "沙场豪情:沙场豪情" and hero.is_skill_disabled_by_ei("沙场豪情", game.turn_manager.turn_id)
@@ -515,7 +572,7 @@ func check_cross_general_ub_q54_breath_benny_and_sage():
 		"I05s-Q5B UB-Q54 Steve learns Haoqing before Christine ei blocks cost payment")
 
 	# Tim Breath fails against Xuyi·Up (becomes extra target taking 1 + applied_amount) vs fails against Qiangshou (loses 1 HP)
-	game._christine_ei_override = Callable()
+	game._christine_ei_override = func(_c, _actor, _sk, _v): return ""
 	hero.henry_skills.assign(["蓄意轰拳·升", "强首裂颅"])
 	hero.hand.assign([CardBase.create(CardData.CardSubType.STRIKE)])
 	var src: Player = game.players[2]
@@ -559,6 +616,7 @@ func check_cross_general_ub_q54_breath_benny_and_sage():
 	await gs._perform_henry_youbei(stv)
 	check(not stv.available_equip_slots().has("armor") and stv.henry_skills == ["屈人之威"],
 		"I05s-Q5B Steve borrowing 有备而来 without 沙场豪情 discards a standard slot cleanly")
+	gs._awaken_pick_override = func(): return 1
 	await gs._learn_steve_skill(henry_s, "觉醒")
 	check(stv.steve_learned_skill == "觉醒" and stv.henry_skills == ["屈人之威"] and not stv.has_henry_youbei(),
 		"I05s-Q5B Steve retains earned henry_skills after losing 有备而来")

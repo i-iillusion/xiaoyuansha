@@ -183,7 +183,8 @@ func _state_changed(state: Dictionary) -> void:
 	if not state.ended:
 		var acting = state.get("units", []).filter(func(unit): return unit.id == state.get("acting_unit", ""))
 		var acting_name = "%d号" % [int(state.turn) + 1] if acting.is_empty() else "%s（%d号控制）" % [acting[0].name, acting[0].controller + 1]
-		_label(body, "当前行动：%s · 当前窗口：%d号" % [acting_name, int(state.owner) + 1])
+		_label(body, "当前行动：%s" % acting_name if int(state.owner) < 0
+			else "当前行动：%s · 当前窗口：%d号" % [acting_name, int(state.owner) + 1])
 	var board = GridContainer.new()
 	board.name = "PlayerBoard"
 	_board = board

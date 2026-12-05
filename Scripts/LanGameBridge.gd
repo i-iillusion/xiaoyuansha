@@ -273,15 +273,24 @@ func snapshot(seat: int, after_log: int = 0) -> Dictionary:
 	state["benny_dodge"] = ""
 	state["benny_strike"] = ""
 	state["lucas_interject"] = ""
-	for token in _commands:
-		var command: Dictionary = _commands[token]
-		if command.seat != seat: continue
-		if command.kind == "target": state.targets[str(command.value)] = token
-		if command.kind == "kneel": state.kneel = token
-		if command.kind == "jack_gang": state.gang = token
-		if command.kind == "benny_dodge": state.benny_dodge = token
-		if command.kind == "benny_strike": state.benny_strike = token
-		if command.kind == "lucas_interject": state.lucas_interject = token
+	if not game._henry_secret_strikes.is_empty() and not game._game_over:
+		state["controls"] = game.henry_secret_controls(seat)
+		state["labels"] = []
+		state["owner"] = -1
+		state["targeting"] = false
+		state["clock"] = ""
+		state["notice"] = ""
+		state["status"] = "【强首裂颅】请选择是否出杀" if not state.controls.is_empty() else "【强首裂颅】等待结算"
+	else:
+		for token in _commands:
+			var command: Dictionary = _commands[token]
+			if command.seat != seat: continue
+			if command.kind == "target": state.targets[str(command.value)] = token
+			if command.kind == "kneel": state.kneel = token
+			if command.kind == "jack_gang": state.gang = token
+			if command.kind == "benny_dodge": state.benny_dodge = token
+			if command.kind == "benny_strike": state.benny_strike = token
+			if command.kind == "lucas_interject": state.lucas_interject = token
 	for row in state.players:
 		var subject: Player = game.players[row.seat]
 		row["name"] = subject.player_name
@@ -297,6 +306,8 @@ func snapshot(seat: int, after_log: int = 0) -> Dictionary:
 
 func submit(seat: int, token: String) -> bool:
 	if game == null or game._game_over: return false
+	if not game._henry_secret_strikes.is_empty():
+		return game.submit_henry_secret_strike(seat, token)
 	var current_root = _root()
 	if current_root is CardSelector and current_root._confirm_pending: return false
 	_refresh_commands() # Revalidate against the live window, not the last sent view.
