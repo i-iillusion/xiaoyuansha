@@ -7514,21 +7514,21 @@ func _play_steal_card(attacker: Player, target: Player, is_snatch: bool):
 		_update_debug("目标没有任何可%s的牌，无法使用【%s】" % [action, card_name])
 		return
 
-	# 选择牌的区域：使用者是玩家 0 时交互，否则 AI 随机
+	# 泰瑞能反弹时，留到反弹窗口后再选区。
+	var defer_zone_choice = _can_terry_reflect(target, attacker)
 	var zone: String
-	if _can_terry_reflect(target, attacker):
-		zone = ""
-	elif _is_human(attacker):
-		_set_input_player(attacker)
-		zone = await _show_zone_picker(action, target, valid)
-	else:
-		zone = _pick_random_zone(target)
+	if not defer_zone_choice:
+		if _is_human(attacker):
+			_set_input_player(attacker)
+			zone = await _show_zone_picker(action, target, valid)
+		else:
+			zone = _pick_random_zone(target)
 
 	if zone == "cancel":
 		_update_debug("取消使用【%s】" % card_name)
 		return
 
-	if not valid.call() or zone not in ["", "hand", "equip", "judgment"]:
+	if not valid.call() or (not defer_zone_choice and zone not in ["hand", "equip", "judgment"]):
 		return
 	if (zone == "hand" and target.hand_size() == 0) \
 			or (zone == "equip" and target.get_equip_slots().is_empty()) \

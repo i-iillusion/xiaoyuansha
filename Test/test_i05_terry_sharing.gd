@@ -327,6 +327,7 @@ func verify_whole_strike_and_zhuangbi() -> void:
 	source.append_hand_card_silent(null)
 	source.awoken = true
 	source.awaken_effects_applied = true
+	source.awake_choice = 1
 	terry.terry_reflection_used = false
 	challengers.clear()
 	await game._execute_zhuangbi(rps_targets)
