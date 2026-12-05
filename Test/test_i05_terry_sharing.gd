@@ -99,6 +99,7 @@ func run() -> void:
 	await verify_reflected_homophobia()
 	await verify_reflected_kaiwen_and_han()
 	await verify_gather_stays_across_mountains()
+	await verify_reflected_gather_same_region()
 	await verify_bridge_start()
 	await verify_opening_health_matrix()
 	await verify_kill_reward(false)
@@ -1024,6 +1025,29 @@ func verify_gather_stays_across_mountains() -> void:
 		and terry.hp == target_hp - 1 and jim.hp == jim_hp and offered.is_empty() and not terry.terry_reflection_used,
 		"Q69 聚山原效果作用另一侧，泰瑞隔山收不到反弹窗口")
 	await gather_cases.dispose(self, game)
+
+
+func verify_reflected_gather_same_region() -> void:
+	var initial_cases = preload("res://Test/i04_initial_cases.gd").new()
+	var game: GameManager = initial_cases.fixture(self, 5, true,
+		func(_player, options, _allowed): return options.find([[0, 1], [2, 3]]))
+	var jim: Player = game.players[0]
+	var terry: Player = game.players[3]
+	var other: Player = game.players[4]
+	terry.general_name = "泰瑞·谢尔"
+	var initial_hp = [jim.hp, terry.hp, other.hp]
+	game._jim_gather_choice_override = func(_player, options, _allowed): return options.find("lose")
+	game._hand_discard_override = func(snapshot, count, _mandatory): return snapshot.defaults(count)
+	game._terry_reflection_override = func(_actor, _source, _effect, _allowed): return 0
+	check(game._mountain_effect_reaches(jim, terry) and await game._activate_jushan(jim) == 1
+		and terry.terry_reflection_used and jim.hp == initial_hp[0] - 1 and terry.hp == initial_hp[1] - 1
+		and other.hp == initial_hp[2] - 1, "Q70 反弹保留同区三人，每人只失去一点体力")
+	var facts = game.action_history.entries.filter(func(entry): return "反弹【聚山】，继续按原名单" in entry.text)
+	check(facts.size() == 1 and facts[0].actor == terry.seat_index
+		and facts[0].targets == [terry.seat_index, other.seat_index, jim.seat_index],
+		"Q70 泰瑞是效果来源，保留聚山原顺序")
+	game.queue_free()
+	await process_frame
 
 
 func verify_policy(game: GameManager, terry: Player, source: Player) -> void:

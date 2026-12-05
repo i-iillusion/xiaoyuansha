@@ -17228,7 +17228,22 @@ func _activate_jushan_effect(p: Player) -> int:
 					if is_same(_jim_mountain_skill_pending,lease): _jim_mountain_skill_pending = {}
 					return CHOICE_INVALID
 				result = 1
+				var gather_source: Array[Player] = [p]
+				for target in targets:
+					if not _mountain_effect_reaches(_retained_effect_anchor(p), target): continue
+					var reflected = await _maybe_reflect_terry_skill(target, p, "聚山", frame_valid,
+						func(actor: Player, _recipient: Player) -> int:
+							gather_source[0] = actor
+							return 1)
+					if reflected == CHOICE_INVALID:
+						result = CHOICE_INVALID
+						break
+					if reflected == 1: break
+				if result == 1 and gather_source[0] != p:
+					var source = gather_source[0]
+					_history_event("effect", "%s 反弹【聚山】，继续按原名单结算" % source.player_name, source, targets)
 				for index in targets.size():
+					if result == CHOICE_INVALID: break
 					if not frame_valid.call(): result = CHOICE_INVALID; break
 					var target: Player = targets[index]
 					if not target.is_alive() or _is_kneeling(target): continue
