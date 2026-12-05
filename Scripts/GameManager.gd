@@ -1492,7 +1492,14 @@ func _choose_terry_share_partner(actor: Player, current: Callable) -> int:
 	var breath = await _check_tim_breath(actor, "共享", [target], join_share)
 	if breath == CHOICE_INVALID or not current.call(): return CHOICE_INVALID
 	if not allowed.call() or not _terry_share_target_legal(actor, target): return 0
-	additional_partners.push_front(target)
+	var reflected = await _maybe_reflect_terry_skill(target, actor, "共享", allowed,
+		func(initiator: Player, partner: Player) -> int:
+			if _can_initiate_terry_share(initiator) and _terry_shared_hands.can_choose_partner(initiator) \
+					and _terry_share_target_legal(initiator, partner) and _terry_shared_hands.connect_players(initiator, partner):
+				_history_event("skill", "%s 反弹【共享】，与 %s 建立连接" % [initiator.player_name, partner.player_name], initiator, [partner])
+			return 1)
+	if reflected == CHOICE_INVALID: return CHOICE_INVALID
+	if reflected == 0: additional_partners.push_front(target)
 	for partner in additional_partners:
 		if _terry_share_target_legal(actor, partner) and _terry_shared_hands.connect_players(actor, partner):
 			_history_event("skill", "%s 与 %s 建立【共享】" % [actor.player_name, partner.player_name], actor, [partner])
@@ -3282,6 +3289,9 @@ func _run_corruption_batch(actor: Player, batch: ExtraDrawBatch, valid: Callable
 	if ei_cor == 1: return 0
 	_history_event("skill","%s 发动【贪污】"%actor.player_name,actor,[batch.owner])
 	if await _check_tim_breath(actor, "贪污", [batch.owner]) == CHOICE_INVALID or not valid.call(): return CHOICE_INVALID
+	var reflected = await _maybe_reflect_terry_skill(batch.owner, actor, "贪污", valid,
+		func(_initiator: Player, _recipient: Player) -> int: return 1)
+	if reflected != 0: return reflected
 	while valid.call():
 		var result=await _do_ping_dian_once(actor,batch.owner,valid)
 		if result==RPS_INVALID or not valid.call(): return CHOICE_INVALID
@@ -5474,6 +5484,17 @@ func _prepare_strike_target(p: Player, target: Player, ignore_restrictions: bool
 func _resolve_homophobia(p: Player, target: Player, valid: Callable, invalid_out: Array) -> Variant:
 	if await _learn_steve_skill(p, "恐同") == CHOICE_INVALID or not valid.call(): return CHOICE_INVALID
 	if await _check_tim_breath(p, "恐同", [target]) == CHOICE_INVALID: return CHOICE_INVALID
+	var generation = _dying_lifecycle_generation
+	var revision = turn_manager.get_context_revision()
+	var reflected = await _maybe_reflect_terry_skill(target, p, "恐同", valid,
+		func(actor: Player, recipient: Player) -> int:
+			var active = func():
+				return (not _game_over and _dying_lifecycle_generation == generation
+					and turn_manager.same_effect_context(revision))
+			if not actor.is_alive(): return 1
+			return 1 if await _resolve_chixiong(actor, recipient, active, invalid_out, true) else CHOICE_INVALID)
+	if reflected == CHOICE_INVALID: return CHOICE_INVALID
+	if reflected == 1: return true
 	return await _resolve_chixiong(p, target, valid, invalid_out, true)
 
 func _resolve_virtual_jiegui_chixiong(p: Player, target: Player, valid: Callable, invalid_out: Array) -> Variant:
@@ -14462,10 +14483,36 @@ func _perform_basketball_match(owner: Player) -> int:
 		return not _game_over and generation == _dying_lifecycle_generation \
 			and revision == turn_manager.get_context_revision() \
 			and is_same(_tony_skill_pending, lease) and players.has(owner)
+	var result = 0
+	for target in participants:
+		if not _can_terry_reflect(target, owner) or _has_reflected_basketball_source(target): continue
+		result = await _maybe_reflect_terry_skill(target, owner, "篮球比赛", frame_valid,
+			func(organizer: Player, original_sender: Player) -> int:
+				var audience = participants.duplicate()
+				audience[audience.find(target)] = original_sender
+				var ordered = _character_order_from(organizer).filter(func(body): return body != organizer and audience.has(body))
+				return await _resolve_basketball_match(organizer, ordered, frame_valid))
+		if result != 0: break
+	if result == 0:
+		result = await _resolve_basketball_match(owner, participants, frame_valid)
+	if is_same(_tony_skill_pending, lease): _tony_skill_pending = {}
+	_sync_all_ui()
+	_restore_input_owner()
+	if result == 1 and owner.is_dead() and not _game_over and generation == _dying_lifecycle_generation \
+			and revision == turn_manager.get_context_revision() and turn_manager.current_phase == TurnManager.Phase.PLAY and _play_actor() == owner:
+		turn_manager.advance_phase()
+	return result
+
+func _has_reflected_basketball_source(source: Player) -> bool:
+	for holder in players + unit_registry.active_units():
+		if holder.reflected_basketballs_from(source) > 0: return true
+	return false
+
+func _resolve_basketball_match(owner: Player, participants: Array[Player], frame_valid: Callable) -> int:
 	_history_event("skill", "%s 发动【篮球比赛】" % owner.player_name, owner, participants)
 	var result = 1
 	# Step 1 (I05h-Q6b): Peter may opt out at the start of the match (retains original marks & playing state).
-	# The match always affects Tony (+2 marks) plus all eligible participants, so audience includes Tony (size >= 2).
+	# The organizer gains two marks and is part of the effect audience.
 	var match_audience: Array[Player] = [owner]
 	match_audience.append_array(participants)
 	var active_participants: Array[Player] = []
@@ -14481,16 +14528,14 @@ func _perform_basketball_match(owner: Player) -> int:
 			continue
 		active_participants.append(body)
 	if result == CHOICE_INVALID or not frame_valid.call():
-		if is_same(_tony_skill_pending, lease): _tony_skill_pending = {}
-		_restore_input_owner()
 		return CHOICE_INVALID
-	# Step 2 (Revised skill + Q5b): Tony gains 2 marks; each active participant gains 1 mark.
+	# Q66 changes the organizer, while the match uses its existing pool of basketball marks.
 	owner.gain_basketball_marks(2, true)
 	for body in active_participants:
 		if _basketball_match_body_eligible(body):
 			body.gain_basketball_marks(1, true)
 	_sync_all_ui()
-	# Step 3 (Q5/Q5b): Tony may pass 0..all marks to one active participant.
+	# Step 3 (Q5/Q5b): the organizer may pass 0..all marks to one active participant.
 	if not active_participants.is_empty() and owner.is_alive() and owner.basketball_marks > 0:
 		var pass_target: Player = null
 		var pass_amount := 0
@@ -14548,16 +14593,14 @@ func _perform_basketball_match(owner: Player) -> int:
 				pass_target = live_targets[decision.index]
 				pass_amount = mini(int(decision.amount), owner.basketball_marks)
 		if result == CHOICE_INVALID:
-			if is_same(_tony_skill_pending, lease): _tony_skill_pending = {}
-			_restore_input_owner()
 			return CHOICE_INVALID
 		if pass_target != null and pass_amount > 0 and owner.basketball_marks >= pass_amount and _basketball_match_body_eligible(pass_target) and _can_target_body(owner, pass_target):
 			owner.basketball_marks -= pass_amount
 			pass_target.basketball_marks += pass_amount
 			_public_result("%s 在【篮球比赛】中将 %d 个【篮球】交给 %s" % [owner.player_name, pass_amount, pass_target.player_name])
 			_sync_all_ui()
-	# Step 4 (Q5/Q5b): Starting from Tony's next seat, each active participant MUST pass ALL marks
-	# to a pure-distance<=1 active participant (excluding Tony); if none, stays on self; timeout passes randomly.
+	# Step 4 (Q5/Q5b): from the organizer's next seat, each active participant must
+	# pass all marks to an eligible participant other than the organizer.
 	for passer in active_participants:
 		var pass_remaining: Array = [STEP_SECONDS]
 		while true:
@@ -14630,11 +14673,9 @@ func _perform_basketball_match(owner: Player) -> int:
 		if result == CHOICE_INVALID:
 			break
 	if result == CHOICE_INVALID or not frame_valid.call():
-		if is_same(_tony_skill_pending, lease): _tony_skill_pending = {}
-		_restore_input_owner()
 		return CHOICE_INVALID
 	# Step 5 (Q6): Simultaneously clear playing_basketball and discard all basketball marks on
-	# all active participants (Tony keeps his remaining marks), snapshotting X before damage.
+	# all active participants, snapshotting X before damage. The organizer keeps their remaining marks.
 	var snapshots: Array[Dictionary] = []
 	for body in active_participants:
 		if not is_instance_valid(body): continue
@@ -14643,7 +14684,7 @@ func _perform_basketball_match(owner: Player) -> int:
 		body.basketball_marks = 0
 		snapshots.append({"body": body, "damage": x})
 	_sync_all_ui()
-	# Step 6: Deal X damage sequentially from Tony's next seat (TIME-04 dead source becomes sourceless).
+	# Step 6: deal X damage from the organizer's next seat (TIME-04 dead source becomes sourceless).
 	for entry in snapshots:
 		if not frame_valid.call():
 			result = CHOICE_INVALID
@@ -14659,12 +14700,6 @@ func _perform_basketball_match(owner: Player) -> int:
 		if dmg_res.invalidated:
 			result = CHOICE_INVALID
 			break
-	if is_same(_tony_skill_pending, lease): _tony_skill_pending = {}
-	_sync_all_ui()
-	_restore_input_owner()
-	if result == 1 and owner.is_dead() and not _game_over and generation == _dying_lifecycle_generation \
-			and revision == turn_manager.get_context_revision() and turn_manager.current_phase == TurnManager.Phase.PLAY and _play_actor() == owner:
-		turn_manager.advance_phase()
 	return result
 
 func _ai_tony_actions(p: Player, observation: Dictionary) -> Array:

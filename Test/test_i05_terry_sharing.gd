@@ -94,6 +94,9 @@ func run() -> void:
 	await verify_reflected_spy_and_slander()
 	await verify_reflected_filming_and_emergency()
 	await verify_reflected_basketball_and_meme()
+	await verify_reflected_share_and_corruption()
+	await verify_reflected_basketball_match()
+	await verify_reflected_homophobia()
 	await verify_bridge_start()
 	await verify_opening_health_matrix()
 	await verify_kill_reward(false)
@@ -841,6 +844,110 @@ func verify_reflected_basketball_and_meme() -> void:
 	check(hits.size() == 8 and hits.all(func(entry): return entry.actor == terry.seat_index)
 		and actor.heinrich_meme_uses == 3 and actor.heinrich_meme_bonus_uses == [1]
 		and terry.heinrich_meme_uses == 0, "Q63 八次伤害均归泰瑞，原发动计数和追加计数仍归海因里希")
+	game.queue_free()
+	await process_frame
+
+
+func verify_reflected_share_and_corruption() -> void:
+	var game = Fixture.new().fixture(self)
+	var steve: Player = game.players[0]
+	var terry: Player = game.players[1]
+	var sunny: Player = game.players[4]
+	steve.general_name = "史蒂夫·UB"
+	steve.steve_learning_enabled = true
+	steve.steve_learned_skill = "共享"
+	terry.general_name = "泰瑞·谢尔"
+	steve.append_hand_card_silent(null)
+	terry.append_hand_card_silent(null)
+	sunny.append_hand_card_silent(null)
+	game._terry_reflection_override = func(actor, _source, _effect, _allowed): return 0 if actor == terry else -1
+	var bridge = LanGameBridge.new()
+	root.add_child(bridge)
+	bridge.game = game
+	var result: Array = []
+	var offer = func(): result.append(await game._offer_terry_share(steve, func(): return true))
+	offer.call()
+	await process_frame
+	var controls = preload("res://Test/i05_sally_smoking_action_cases.gd").new()
+	var token = controls.token(bridge, steve.seat_index, terry.player_name)
+	check(not token.is_empty() and bridge.submit(steve.seat_index, token), "Q64 史蒂夫正常选择共享搭档")
+	await process_frame
+	check(result == [0] and game._terry_shared_hands.initiated_connection(terry, steve)
+		and not game._terry_shared_hands.initiated_connection(steve, terry)
+		and game._can_borrow_terry_hand(terry, steve) and not game._can_borrow_terry_hand(steve, terry),
+		"Q64 泰瑞成为共享发起人，只有泰瑞的末张牌受这条连接保护")
+
+	terry.terry_reflection_used = false
+	game._corruption_choice_override = func(_actor, _batch, _stage, _valid): return 0
+	var contestants: Array[Player] = []
+	game._rps_override = func(body):
+		contestants.append(body)
+		return GameManager.RPS_ROCK if body == sunny else GameManager.RPS_SCISSORS
+	var batch = game._draw_blank_cards(terry, 2)
+	check(await game._resolve_corruption_batch(batch) == 1 and terry.terry_reflection_used
+		and contestants.is_empty() and terry.hand_size() == 3 and sunny.hand_size() == 1,
+		"Q65 反弹阻止贪污，双方不猜拳，批次原牌保留")
+	bridge.game = null
+	bridge.queue_free()
+	game.queue_free()
+	await process_frame
+
+
+func verify_reflected_basketball_match() -> void:
+	for has_reflected_marks in [false, true]:
+		var game = Fixture.new().fixture(self)
+		game.lan_enabled = false
+		var tony: Player = game.players[1]
+		var terry: Player = game.players[2]
+		tony.general_name = "托尼·巴斯基得博"
+		tony.tony_basketball_enabled = true
+		tony.tony_match_enabled = true
+		terry.general_name = "泰瑞·谢尔"
+		game.players[0].mark_dead()
+		for body in game.players.slice(1):
+			body.hp = 12
+			body.max_hp = 12
+			if body != tony: body.gain_basketball_marks(1, true)
+		if has_reflected_marks: tony.change_reflected_basketballs(terry, 1)
+		game.turn_manager.current_player_idx = tony.seat_index
+		game.turn_manager.play_actor_idx = tony.seat_index
+		var asked: Array[Player] = []
+		game._terry_reflection_override = func(body, _source, _effect, _allowed):
+			asked.append(body)
+			return 0
+		var after = game.action_history.sequence
+		check(await game._perform_basketball_match(tony) == 1
+			and tony.tony_match_round == game.turn_manager.rounds.round_id,
+			"Q66 正常比赛包括完整传球和伤害，原托尼次数照记")
+		var hits = game.action_history.entries.filter(func(entry): return entry.seq > after and entry.kind == "damage")
+		if has_reflected_marks:
+			check(asked.is_empty() and not terry.terry_reflection_used and tony.reflected_basketballs_from(terry) == 1
+				and not hits.is_empty() and hits.all(func(entry): return entry.actor == tony.seat_index),
+				"Q66 泰瑞来源标记存在时没有反弹窗口，托尼照常主持")
+		else:
+			check(asked == [terry] and terry.terry_reflection_used and terry.hp == 12
+				and not tony.playing_basketball and tony.basketball_marks == 0 and terry.playing_basketball,
+				"Q66 泰瑞主持，托尼按普通参赛者清除比赛标记和状态")
+			check(not hits.is_empty() and hits.all(func(entry): return entry.actor == terry.seat_index),
+				"Q66 所有比赛伤害归泰瑞")
+		game.queue_free()
+		await process_frame
+
+
+func verify_reflected_homophobia() -> void:
+	var game = Fixture.new().fixture(self)
+	game.lan_enabled = false
+	var heinrich: Player = game.players[0]
+	var terry: Player = game.players[1]
+	heinrich.general_name = "海因里希·迷因"
+	heinrich.heinrich_homophobia_enabled = true
+	terry.general_name = "泰瑞·谢尔"
+	game._corruption_choice_override = func(_actor, _batch, _stage, _allowed): return -1
+	game._terry_reflection_override = func(_actor, _source, effect, _allowed): return 0 if effect == "恐同" else -1
+	var invalid: Array = []
+	check(await game._resolve_homophobia(heinrich, terry, func(): return true, invalid) == true
+		and invalid.is_empty() and terry.terry_reflection_used and terry.hand_size() == 1 and heinrich.hand_size() == 0,
+		"恐同独立效果反弹给空手海因里希，泰瑞摸牌")
 	game.queue_free()
 	await process_frame
 
