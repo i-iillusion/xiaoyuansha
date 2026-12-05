@@ -162,7 +162,7 @@ func _run():
 	check(owner.judgment_cards.size() == 1 and game.players[2].judgment_cards.size() == 1, "判定生效后才向相邻判定区蔓延")
 	# GEN-01：抽将池只含可用武将；随机分配无放回，不拿稻草人补足。
 	var pool = GeneralData.get_available_random_generals()
-	check(pool.size() == 28 and pool.count("彼得·伊茨·朗·欧弗·约尔·欧耳·麦·彼茨尼兹") == 1 and pool.count("吉姆·芒顿") == 1 and GeneralData.get_implementation_status("吉姆·芒顿") == "prototype" and pool.has("里奥·普利威尔") and pool.count("克里斯·西弗") == 1 and not pool.has("稻草人"), "随机池含当前十九名非占位武将，彼得、克里斯与吉姆均开放一次")
+	check(pool.size() == 29 and pool.count("彼得·伊茨·朗·欧弗·约尔·欧耳·麦·彼茨尼兹") == 1 and pool.count("吉姆·芒顿") == 1 and GeneralData.get_implementation_status("吉姆·芒顿") == "prototype" and pool.has("里奥·普利威尔") and pool.count("克里斯·西弗") == 1 and not pool.has("稻草人"), "随机池含当前十九名非占位武将，彼得、克里斯与吉姆均开放一次")
 	for count in [2, 3, 5, 7, 8]:
 		var draw = GeneralData.draw_unique_random_generals(count)
 		var unique = {}

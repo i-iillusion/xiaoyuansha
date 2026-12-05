@@ -16,6 +16,7 @@ signal determined_card_clicked(card: CardBase)
 
 # 当前玩家（由 GameManager 注入，用于显示「已确定的牌」）
 var player: Player = null
+var shared_hands: Array[Dictionary] = []
 var attack_aoe_allowed := true
 
 var _selected_sub: CardData.CardSubType = -1
@@ -217,6 +218,11 @@ func _show_categories():
 	_add_big_btn(box, "装备牌", _set_page.bind(_render_equipment, _show_categories))
 
 	_add_determined_section(box)
+	for row in shared_hands:
+		var hand_label = Label.new()
+		hand_label.text = PlayerObservation.shared_hand_label(row)
+		hand_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		box.add_child(hand_label)
 
 	var cancel = _add_btn(box, "取消", _on_cancel, true)
 	cancel.size_flags_horizontal = Control.SIZE_SHRINK_CENTER

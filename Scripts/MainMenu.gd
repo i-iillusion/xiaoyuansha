@@ -148,6 +148,7 @@ func _show_general_select():
 	_add_general_btn("卢卡斯·托克")
 	_add_general_btn("史蒂夫·UB")
 	_add_general_btn("杰克·伯德")
+	_add_general_btn("泰瑞·谢尔")
 	_add_general_btn("亨利·瑟提")
 	_add_btn("← 返回", _show_test, "")
 
@@ -157,7 +158,7 @@ func _add_general_btn(general_name: String):
 	if not data["skills"].is_empty():
 		skills_text = "\n".join(data["skills"])
 	var btn = Button.new()
-	btn.text = "%s %s — 体力 %d\n%s" % [data["avatar"], general_name, data["max_hp"], skills_text]
+	btn.text = "%s %s — 体力 %d\n%s" % [data["avatar"], general_name, GeneralData.get_max_hp(general_name, _pending_players), skills_text]
 	btn.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	btn.clip_text = true
 	btn.tooltip_text = skills_text

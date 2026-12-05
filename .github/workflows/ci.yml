@@ -178,6 +178,8 @@ jobs:
             'test_i05_lucas_talk 2'
             'test_i05_steve_ub 2'
             'test_i05_jack_bird 2'
+            'test_i05_terry_sharing 2'
+            'test_i05_terry_network 2'
             'test_i05_henry 2'
           )
           for ((i=SPECIALTY_SHARD; i<${#cases[@]}; i+=2)); do
