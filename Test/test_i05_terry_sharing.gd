@@ -85,6 +85,7 @@ func run() -> void:
 	game.queue_free()
 	await process_frame
 	await verify_whole_strike_and_zhuangbi()
+	await verify_reflected_paid_skills()
 	await verify_bridge_start()
 	await verify_kill_reward(false)
 	await verify_kill_reward(true)
@@ -299,20 +300,22 @@ func verify_whole_strike_and_zhuangbi() -> void:
 		return 0 if player == terry else 1
 	var rps_targets: Array[Player] = [terry, other]
 	await game._execute_zhuangbi(rps_targets)
-	check(terry.terry_reflection_used and source.hand_size() == 1 and terry.hand_size() == 2 and other.hand_size() == 2,
-		"原发动者先付一张，改为反弹目标时再付一张")
+	check(terry.terry_reflection_used and source.hand_size() == 2 and terry.hand_size() == 3 and other.hand_size() == 2,
+		"Q46 史蒂芬有余牌也只付原费用，其他目标照付")
 	check(challengers == [terry, source, terry, other], "泰瑞作为改发者与原来源和剩余目标猜拳")
 	check(game.turn_manager.current_phase == TurnManager.Phase.PLAY and game._play_actor() == source,
 		"反弹装逼失败后当前史蒂芬继续出牌")
 	game.turn_manager.current_player_idx = terry.seat_index
 	check(game.turn_manager.can_play_card(), "失败没有在泰瑞的回合登记结束阶段")
 	game.turn_manager.current_player_idx = source.seat_index
+	source.clear_hand_silent()
+	source.append_hand_card_silent(null)
 	source.awoken = true
 	source.awaken_effects_applied = true
 	terry.terry_reflection_used = false
 	challengers.clear()
 	await game._execute_zhuangbi(rps_targets)
-	check(terry.terry_reflection_used and source.hand_size() == 0 and terry.hand_size() == 1 and other.hand_size() == 1,
+	check(terry.terry_reflection_used and source.hand_size() == 0 and terry.hand_size() == 3 and other.hand_size() == 1,
 		"Q42 史蒂芬用末张牌发动时，已付的原费用抵作他的目标费用")
 	check(challengers == [terry, source, terry, other], "Q42 空手的原发动者仍与泰瑞猜拳")
 	check(game.turn_manager.current_phase == TurnManager.Phase.PLAY and game._play_actor() == source,
@@ -333,6 +336,64 @@ func verify_whole_strike_and_zhuangbi() -> void:
 	verify_policy(game, terry, source)
 	game.queue_free()
 	await process_frame
+
+
+func verify_reflected_paid_skills() -> void:
+	var game = Fixture.new().fixture(self)
+	game.lan_enabled = false
+	var jackie: Player = game.players[0]
+	var sally: Player = game.players[1]
+	var terry: Player = game.players[2]
+	terry.general_name = "泰瑞·谢尔"
+	sally.general_name = "萨利·赛克斯"
+	sally.gender = "male"
+	sally.sally_woman_enabled = true
+	var woman_fee = CardBase.create(CardData.CardSubType.DODGE)
+	sally.determined_cards.append(woman_fee)
+	game.turn_manager.current_player_idx = sally.seat_index
+	game.turn_manager.play_actor_idx = sally.seat_index
+	game._terry_reflection_override = func(_actor, _source, _effect, _allowed): return 0
+	check(await game._perform_sally_woman(sally, terry) == 1 and terry.terry_reflection_used,
+		"Q43 空手泰瑞可反弹女人")
+	check(sally.gender == "female" and terry.gender == "male" and game.deck._discard.count(woman_fee) == 1,
+		"Q43 萨利变为女性，弃牌仅一次")
+	jackie.general_name = "杰基·斯特朗"
+	var campus_fee = CardBase.create(CardData.CardSubType.DODGE)
+	jackie.determined_cards.append(campus_fee)
+	terry.append_hand_card_silent(null)
+	terry.terry_reflection_used = false
+	game.turn_manager.current_player_idx = jackie.seat_index
+	game.turn_manager.play_actor_idx = jackie.seat_index
+	game._hand_discard_override = func(snapshot, count, _mandatory): return snapshot.defaults(count)
+	var challengers: Array[Player] = []
+	game._rps_override = func(player):
+		challengers.append(player)
+		return GameManager.RPS_ROCK if player == terry else GameManager.RPS_SCISSORS
+	await game._execute_campus_dominator(jackie, terry)
+	check(challengers == [terry, jackie] and jackie.hp == 3 and terry.hp == 4,
+		"Q44 反弹后泰瑞与杰基拼点，胜者对败者造成伤害")
+	check(jackie.hand_size() == 0 and terry.hand_size() == 1 and game.deck._discard.count(campus_fee) == 1,
+		"Q44 杰基的原牌抵两方费用，泰瑞保留手牌")
+	game.queue_free()
+	await process_frame
+
+	var roar_cases = preload("res://Test/i03_roar_cases.gd").new()
+	game = await roar_cases.fixture(self)
+	var chris: Player = game.players[0]
+	terry = game.players[1]
+	terry.general_name = "泰瑞·谢尔"
+	var dragon: Player = game.unit_registry.active_units()[0]
+	chris.max_hp = 8
+	chris.hp = 8
+	terry.hp = 5
+	game._terry_reflection_override = func(_actor, _source, _effect, _allowed): return 0
+	game._roar_choice_override = func(_actor, options):
+		return options.find(options.filter(func(option): return option.target == terry)[0])
+	check(await game._on_roar_clicked(chris) == 1 and terry.terry_reflection_used,
+		"Q45 泰瑞没有龙蛋或火龙也能反弹")
+	check(chris.hp == 2 and terry.hp == 5 and chris.fire_dragon_eggs == 0 and dragon.is_dead(),
+		"Q45 六点火伤回到克里斯，原费用照常支付")
+	await roar_cases.dispose(self, game)
 
 
 func verify_policy(game: GameManager, terry: Player, source: Player) -> void:

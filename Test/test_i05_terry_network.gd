@@ -42,6 +42,11 @@ func run() -> void:
 	await verify_sharing(host, client, port)
 	client.close()
 	host.close()
+	host = create_session("ReflectionHost")
+	client = create_session("ReflectionClient")
+	await verify_reflection(host, client, port + 1)
+	client.close()
+	host.close()
 	print("RESULT: %d asserts, %d failures" % [checks, failures])
 	quit(1 if failures else 0)
 
@@ -94,3 +99,52 @@ func verify_sharing(host: LanSession, client: LanSession, port: int) -> void:
 		return
 	check(host.latest.shared_hands[0].concrete == [CardData.CardSubType.STRIKE],
 		"未封锁端保留自己的查看权限")
+
+
+func control_token(session: LanSession, label: String) -> String:
+	for control in session.latest.get("controls", []):
+		if not control.disabled and control.text == label: return control.id
+	return ""
+
+
+func verify_reflection(host: LanSession, client: LanSession, port: int) -> void:
+	if not check(host.host("萨利座位", 2, port, GameModes.FREE_FOR_ALL) == OK
+			and client.join_room("127.0.0.1", "泰瑞座位", port) == OK, "反弹房间建立"):
+		return
+	if not check(await wait_until(func(): return host.members.size() == 2), "反弹客户端完成协议注册"):
+		return
+	host.choose("萨利·赛克斯", true)
+	client.choose("稻草人", true)
+	if not check(await wait_until(func(): return host.members.values().all(func(member): return member.ready)),
+			"反弹房间双方准备"):
+		return
+	host.members[client.multiplayer.get_unique_id()].general = "泰瑞·谢尔"
+	if not check(host.begin_match(), "萨利和私有泰瑞走正常联机开局"): return
+	var game = host.bridge.game
+	var sally: Player = game.players[0]
+	var terry: Player = game.players[1]
+	if not check(await wait_until(func(): return game.turn_manager.can_play_card()), "萨利进入正常出牌阶段"):
+		return
+	sally.gender = "male"
+	sally.sally_woman_enabled = true
+	sally.clear_hand_silent()
+	sally.append_hand_card_silent(null)
+	terry.clear_hand_silent()
+	game._perform_sally_woman.call_deferred(sally)
+	for label in ["目标：" + terry.player_name, "弃牌1：任意牌（未具体化）", "确认发动女人"]:
+		if not check(await wait_until(func(): return not control_token(host, label).is_empty()), "房主收到 " + label):
+			return
+		host.act(control_token(host, label))
+		host._publish_states()
+	if not check(await wait_until(func(): return not control_token(client, "反弹").is_empty()),
+			"空手远端泰瑞收到反弹令牌"):
+		return
+	var token = control_token(client, "反弹")
+	check(control_token(host, "反弹").is_empty() and not host.bridge.submit(sally.seat_index, token),
+		"房主座位没有远端反弹权")
+	client.act(token)
+	if not check(await wait_until(func(): return sally.gender == "female"), "远端真实命令反弹女人"):
+		return
+	check(terry.terry_reflection_used and terry.gender == "male" and sally.hand_size() == 0 and terry.hand_size() == 0,
+		"只有萨利付一张牌，并承受反弹")
+	check(not host.bridge.submit(terry.seat_index, token), "远端反弹令牌不可重放")

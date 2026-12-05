@@ -2272,6 +2272,12 @@ func _roar_pending_choice(p: Player) -> int:
 	context.stage = DyingContext.Stage.FINAL_DEATH
 	if not await rule_scheduler.checkpoint(context, "unit_after_death") or not valid.call(): return CHOICE_INVALID
 	context.stage = DyingContext.Stage.FINISHED
+	# I05r-Q45: the committed dragon and egg pay for the reflected effect.
+	var reflected = await _maybe_reflect_terry_skill(option.target, p, "恶龙咆哮", valid,
+		func(actor: Player, recipient: Player) -> int:
+			var damage = await _deal_damage_result(actor if actor.is_alive() else null, recipient, 6, EffectChain.DamageType.FIRE)
+			return CHOICE_INVALID if damage.invalidated and not _game_over else 1)
+	if reflected != 0: return reflected
 	var roar_targets: Array[Player] = []
 	if not option.target.is_dead(): roar_targets.append(option.target)
 	var lose_roar = func(t: Player) -> int:
@@ -5261,6 +5267,27 @@ func _confirm_terry_reflection(actor: Player, source: Player, effect_name: Strin
 	_history_event("skill", "%s 发动【那是你！】反弹【%s】" % [actor.player_name, effect_name], actor, [source])
 	if await _learn_steve_skill(actor, "那是你！") == CHOICE_INVALID: return CHOICE_INVALID
 	return 1
+
+# For targeted skills whose original payment already covers the rebound.
+func _maybe_reflect_terry_skill(target: Player, source: Player, skill: String, current: Callable, apply: Callable) -> int:
+	if not _can_terry_reflect(target, source): return 0
+	return await _run_steve_borrowed_effect(target, "那是你！",
+		_resolve_terry_skill_reflection.bind(target, source, skill, current, apply))
+
+func _resolve_terry_skill_reflection(actor: Player, source: Player, skill: String, current: Callable, apply: Callable) -> int:
+	var generation = _dying_lifecycle_generation
+	var revision = turn_manager.get_context_revision()
+	var confirmed = await _confirm_terry_reflection(actor, source, skill, current)
+	if confirmed != 1: return confirmed
+	var active = func():
+		return (not _game_over and generation == _dying_lifecycle_generation
+			and turn_manager.same_effect_context(revision))
+	if await _check_tim_breath(actor, "那是你！", [source]) == CHOICE_INVALID: return CHOICE_INVALID
+	if _game_over or source.is_dead(): return 1
+	if not active.call(): return CHOICE_INVALID
+	var returned = await _maybe_reflect_terry_skill(source, actor, skill, active, apply)
+	if returned != 0: return returned
+	return await apply.call(actor, source)
 
 func _resolve_terry_strike_reflection(actor: Player, source: Player, card: CardBase, sub: CardData.CardSubType,
 		element: EffectChain.DamageType, base_damage: int, response_count: int, current: Callable,
@@ -13501,23 +13528,33 @@ func _perform_sally_woman_effect(owner: Player, ai_target: Player = null) -> int
 				if paid.size() != 1: result = CHOICE_INVALID
 				else:
 					if paid[0] != null: deck.discard(paid[0])
-					if not current.call():
-						result = CHOICE_INVALID
-					elif not borrowed and await _check_tim_breath(owner, "女人", targets, lose_woman) == CHOICE_INVALID:
-						result = CHOICE_INVALID
-					elif not current.call():
-						result = CHOICE_INVALID
-					else:
-						for body in targets:
-							if not _sally_woman_target_allowed(owner, body): continue
-							if body == target and body.general_reset_revision != target_reset: continue
-							body.gender = "female"
-							_history_event("skill", "%s 发动【女人】，使%s变为女性" % [owner.player_name,body.player_name], owner, [body])
-						_sync_all_ui()
-						result = 1
+					if current.call():
+						result = await _maybe_reflect_terry_skill(target, owner, "女人", current,
+							func(actor: Player, recipient: Player) -> int:
+								_apply_sally_woman(actor, recipient)
+								_sync_all_ui()
+								return 1)
+					if result == 0:
+						if not current.call():
+							result = CHOICE_INVALID
+						elif not borrowed and await _check_tim_breath(owner, "女人", targets, lose_woman) == CHOICE_INVALID:
+							result = CHOICE_INVALID
+						elif not current.call():
+							result = CHOICE_INVALID
+						else:
+							for body in targets:
+								if not _sally_woman_target_allowed(owner, body): continue
+								if body == target and body.general_reset_revision != target_reset: continue
+								_apply_sally_woman(owner, body)
+							_sync_all_ui()
+							result = 1
 	if is_same(_sally_woman_pending, lease): _sally_woman_pending = {}
 	_restore_input_owner()
 	return result
+
+func _apply_sally_woman(actor: Player, recipient: Player) -> void:
+	recipient.gender = "female"
+	_history_event("skill", "%s 发动【女人】，使%s变为女性" % [actor.player_name, recipient.player_name], actor, [recipient])
 
 # SA-Q6/Q8: own PLAY, including a genuinely granted PLAY; one countdown.
 func _perform_jiegui_discard(p: Player, ai_slot: String = "") -> int:
@@ -17242,20 +17279,17 @@ func _reflect_zhuangbi(actor: Player, source: Player, original_targets: Array[Pl
 	var target_valid = func(target):
 		return can_continue.call() and ((target == source and _has_character_body(source) and source.is_alive())
 			or (target != source and _paid_skill_target_allowed(actor, target)))
-	# Q42: if the original use left its source empty-handed, that payment also covers their target fee.
-	var prepaid_target: Player = source if source.hand_size() == 0 else null
+	# I05r-Q46: the original payment covers the new initiator and original source.
 	var declared: Array[Player] = []
 	for target in reflected_targets:
-		if target_valid.call(target) and (target == prepaid_target or target.hand_size() > 0): declared.append(target)
-	if declared.is_empty() or actor.hand_size() == 0: return 1
+		if target_valid.call(target) and (target == source or target.hand_size() > 0): declared.append(target)
+	if declared.is_empty(): return 1
 	var intercepted = await _check_confirmed_skill_ei(actor, "装逼", can_continue)
 	if intercepted == CHOICE_INVALID: return CHOICE_INVALID
 	if intercepted == 1 or not can_continue.call(): return 1
-	if not await _select_hand_discard(actor, 1, true, can_continue): return 1
-	if await _await_hand_awakening(actor) == CHOICE_INVALID: return CHOICE_INVALID
 	var sequence_valid = func():
 		return current.call() and _has_character_body(actor) and not actor.is_dying()
-	await _settle_paid_zhuangbi(actor, declared, can_continue, target_valid, sequence_valid, false, prepaid_target)
+	await _settle_paid_zhuangbi(actor, declared, can_continue, target_valid, sequence_valid, false, source)
 	_restore_input_owner()
 	return 1
 
@@ -17467,6 +17501,15 @@ func _execute_campus_pending(p: Player, target: Player, owner: int) -> void:
 		return
 	if not valid.call():
 		return
+	# I05r-Q44: the initial payment covers both roles after reflection.
+	var reflected = await _maybe_reflect_terry_skill(target, p, "校园霸主", valid,
+		func(actor: Player, recipient: Player) -> int:
+			await _settle_campus_round(actor, recipient, func():
+				return (not _game_over and turn_manager.same_effect_context(revision)
+					and actor.is_alive() and recipient.is_alive()))
+			_sync_all_ui()
+			return 1)
+	if reflected != 0: return
 	# I05-D-Q18: prevention ends this original RPS, not its paid cost.
 	var payment = await _select_hand_discard_result(target, 1, true, valid, p, "campus")
 	if payment == HandDiscardOutcome.EFFECT_PREVENTED:
@@ -17486,17 +17529,21 @@ func _execute_campus_pending(p: Player, target: Player, owner: int) -> void:
 	_sync_all_ui()
 
 	for ct in campus_targets:
-		if _game_over or not _paid_skill_rps_valid(p, ct, revision): return
-		var r = await _do_ping_dian(p, ct, func(): return _paid_skill_rps_valid(p, ct, revision))
-		if r == RPS_INVALID or not _paid_skill_rps_valid(p, ct, revision): return
-		if r == RPS_WIN:
-			_public_result("%s 赢得拼点！对 %s 造成 1 点伤害！" % [p.player_name, ct.player_name])
-			await _deal_damage(p, ct, 1, EffectChain.DamageType.PHYSICAL)
-		else:
-			_public_result("%s 拼点失败，%s 赢得拼点！对你造成 1 点伤害！" % [p.player_name, ct.player_name])
-			await _deal_damage(ct, p, 1, EffectChain.DamageType.PHYSICAL)
+		if not await _settle_campus_round(p, ct, func(): return _paid_skill_rps_valid(p, ct, revision)):
+			return
 	_sync_all_ui()
 
+func _settle_campus_round(challenger: Player, opponent: Player, allowed: Callable) -> bool:
+	if not allowed.call(): return false
+	var r = await _do_ping_dian(challenger, opponent, allowed)
+	if r == RPS_INVALID or not allowed.call(): return false
+	if r == RPS_WIN:
+		_public_result("%s 赢得拼点！对 %s 造成 1 点伤害！" % [challenger.player_name, opponent.player_name])
+		await _deal_damage(challenger, opponent, 1, EffectChain.DamageType.PHYSICAL)
+	else:
+		_public_result("%s 拼点失败，%s 赢得拼点！对你造成 1 点伤害！" % [challenger.player_name, opponent.player_name])
+		await _deal_damage(opponent, challenger, 1, EffectChain.DamageType.PHYSICAL)
+	return true
 
 
 # ============================
