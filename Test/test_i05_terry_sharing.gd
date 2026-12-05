@@ -97,6 +97,8 @@ func run() -> void:
 	await verify_reflected_share_and_corruption()
 	await verify_reflected_basketball_match()
 	await verify_reflected_homophobia()
+	await verify_reflected_kaiwen_and_han()
+	await verify_gather_stays_across_mountains()
 	await verify_bridge_start()
 	await verify_opening_health_matrix()
 	await verify_kill_reward(false)
@@ -950,6 +952,78 @@ func verify_reflected_homophobia() -> void:
 		"恐同独立效果反弹给空手海因里希，泰瑞摸牌")
 	game.queue_free()
 	await process_frame
+
+
+func verify_reflected_kaiwen_and_han() -> void:
+	var game = Fixture.new().fixture(self)
+	game.lan_enabled = false
+	var kaiwen: Player = game.players[0]
+	var terry: Player = game.players[1]
+	kaiwen.general_name = "凯文·罗本"
+	terry.general_name = "泰瑞·谢尔"
+	game._kaiwen_override = func(): return true
+	game._corruption_choice_override = func(_actor, _batch, _stage, _allowed): return -1
+	game._terry_reflection_override = func(_actor, _source, effect, _allowed): return 0 if effect == "你个壊货" else -1
+	var contests: Array[Player] = []
+	game._rps_override = func(body):
+		contests.append(body)
+		return GameManager.RPS_ROCK if body == terry else GameManager.RPS_SCISSORS
+	await game._deal_damage(kaiwen, terry, 1, EffectChain.DamageType.PHYSICAL)
+	check(contests == [terry, kaiwen] and kaiwen.hp == 4 and terry.hp == 3
+		and terry.hand_size() == 2 and kaiwen.hand_size() == 0 and terry.terry_reflection_used,
+		"Q67 伤害照旧，反弹猜拳由泰瑞发起并摸两张")
+	game.queue_free()
+	await process_frame
+
+	for hp in [3, 4]:
+		game = Fixture.new().fixture(self)
+		game.lan_enabled = false
+		var philipp: Player = game.players[1]
+		terry = game.players[2]
+		var helper: Player = game.players[3]
+		philipp.general_name = "菲利普·霓虹"
+		philipp.philipp_han_enabled = true
+		philipp.hp = hp
+		philipp.philipp_han_marks = 3
+		terry.general_name = "泰瑞·谢尔"
+		terry.hp = 0
+		helper.append_hand_card_silent(null)
+		var rescue_hp: Array[int] = []
+		game._rescue_choice_override = func(actor, dying, _options):
+			if dying == terry and actor == philipp: return GameManager.RESCUE_HAN
+			if dying == terry and actor == helper:
+				rescue_hp.append(dying.hp)
+				return CardData.CardSubType.PEACH
+			return -1
+		game._terry_reflection_override = func(_actor, _source, effect, _allowed): return 0 if effect == "下番" else -1
+		await game._resolve_dying(terry, null, "terry_q68")
+		var history = game.action_history.entries.filter(func(entry): return "反弹【下番】" in entry.text)
+		check(terry.terry_reflection_used and philipp.hp == 4 and philipp.philipp_han_marks == 0
+			and terry.hp == 1 and rescue_hp == [0] and helper.hand_size() == 0,
+			"Q68 菲利普初始%d体力可被反弹，泰瑞等待下一位出桃" % hp)
+		check(not history.is_empty() and history.back().text.ends_with("回复%d点体力" % (4 - hp)),
+			"Q68 按菲利普缺血实际记录回复量")
+		game.queue_free()
+		await process_frame
+
+
+func verify_gather_stays_across_mountains() -> void:
+	var gather_cases = preload("res://Test/i04_gather_cases.gd").new()
+	var game: GameManager = gather_cases.fixture(self)
+	var jim: Player = game.players[0]
+	var terry: Player = game.players[2]
+	terry.general_name = "泰瑞·谢尔"
+	var jim_hp = jim.hp
+	var target_hp = terry.hp
+	var offered: Array[Player] = []
+	game._jim_gather_choice_override = func(_player, options, _valid): return options.find("lose")
+	game._terry_reflection_override = func(target, _source, _effect, _allowed):
+		offered.append(target)
+		return 0
+	check(not game._mountain_effect_reaches(jim, terry) and await game._activate_jushan(jim) == 1
+		and terry.hp == target_hp - 1 and jim.hp == jim_hp and offered.is_empty() and not terry.terry_reflection_used,
+		"Q69 聚山原效果作用另一侧，泰瑞隔山收不到反弹窗口")
+	await gather_cases.dispose(self, game)
 
 
 func verify_policy(game: GameManager, terry: Player, source: Player) -> void:

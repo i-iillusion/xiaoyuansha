@@ -5311,14 +5311,16 @@ func _confirm_terry_reflection(actor: Player, source: Player, effect_name: Strin
 
 # For targeted skills whose original payment already covers the rebound.
 func _maybe_reflect_terry_skill(target: Player, source: Player, skill: String, current: Callable, apply: Callable) -> int:
-	if not _can_terry_reflect(target, source, skill == "急救"): return 0
+	var during_rescue = skill in ["急救", "下番"]
+	if not _can_terry_reflect(target, source, during_rescue): return 0
 	return await _run_steve_borrowed_effect(target, "那是你！",
-		_resolve_terry_skill_reflection.bind(target, source, skill, current, apply))
+		_resolve_terry_skill_reflection.bind(target, source, skill, current, apply, during_rescue))
 
-func _resolve_terry_skill_reflection(actor: Player, source: Player, skill: String, current: Callable, apply: Callable) -> int:
+func _resolve_terry_skill_reflection(actor: Player, source: Player, skill: String, current: Callable, apply: Callable,
+		during_rescue: bool) -> int:
 	var generation = _dying_lifecycle_generation
 	var revision = turn_manager.get_context_revision()
-	var confirmed = await _confirm_terry_reflection(actor, source, skill, current, skill == "急救")
+	var confirmed = await _confirm_terry_reflection(actor, source, skill, current, during_rescue)
 	if confirmed != 1: return confirmed
 	var active = func():
 		return (not _game_over and generation == _dying_lifecycle_generation
@@ -10549,20 +10551,27 @@ func _resolve_kaiwen_point(kaiwen: Player, opponent: Player, valid: Callable) ->
 	var intercepted = await _check_confirmed_skill_ei(kaiwen, "你个壊货", valid)
 	if intercepted == CHOICE_INVALID or (intercepted == 0 and not valid.call()): return CHOICE_INVALID
 	if intercepted == 1: return 0
-	# RPS-06：每点伤害只猜一次，平局不重猜、不摸牌。
-	var contest = func(target: Player) -> int:
-		var result = await _do_ping_dian_once(kaiwen, target, valid)
-		if result == RPS_INVALID or not valid.call(): return CHOICE_INVALID
-		if result == RPS_WIN:
-			var batch = _draw_blank_cards(kaiwen, 2)
-			if await _resolve_corruption_batch(batch) == CHOICE_INVALID or not valid.call(): return CHOICE_INVALID
-		return 1
+	var reflected = await _maybe_reflect_terry_skill(opponent, kaiwen, "你个壊货", valid,
+		func(actor: Player, recipient: Player) -> int:
+			var can_contest = func(): return valid.call() and actor.is_alive() and recipient.is_alive()
+			if not can_contest.call(): return 1
+			return await _settle_kaiwen_point(actor, recipient, can_contest))
+	if reflected != 0: return reflected
 	var lose_kw = func(target: Player) -> int:
 		if not _has_character_body(target) or not target.is_alive() or not _mountain_effect_reaches(_retained_effect_anchor(kaiwen), target): return 0
-		return await contest.call(target)
+		return await _settle_kaiwen_point(kaiwen, target, valid)
 	if await _check_tim_breath(kaiwen, "你个壊货", [opponent], lose_kw) == CHOICE_INVALID or not valid.call():
 		return CHOICE_INVALID
-	return await contest.call(opponent)
+	return await _settle_kaiwen_point(kaiwen, opponent, valid)
+
+func _settle_kaiwen_point(initiator: Player, opponent: Player, valid: Callable) -> int:
+	# RPS-06: a tie ends this contest without a draw reward.
+	var result = await _do_ping_dian_once(initiator, opponent, valid)
+	if result == RPS_INVALID or not valid.call(): return CHOICE_INVALID
+	if result == RPS_WIN:
+		var batch = _draw_blank_cards(initiator, 2)
+		if await _resolve_corruption_batch(batch) == CHOICE_INVALID or not valid.call(): return CHOICE_INVALID
+	return 1
 
 # 询问是否发动【你个壊货】：玩家0弹窗，AI 默认发动（摸牌收益）
 func _ask_kaiwen(kaiwen: Player, opponent: Player, is_receive: bool, allowed: Callable = Callable()) -> int:
@@ -21859,7 +21868,22 @@ func _pay_philipp_han_rescue_effect(rescuer: Player, dying: Player) -> bool:
 			or not _has_character_body(rescuer) or rescuer.is_dead() or rescuer.general_reset_revision != reset:
 		return false
 	var before = dying.hp
-	dying.heal(rescuer.philipp_han_healing(amount, false))
+	var healing = rescuer.philipp_han_healing(amount, false)
+	var pending_rescue = func():
+		return (not _game_over and turn_manager.same_effect_context(revision) and generation == _dying_lifecycle_generation
+			and _dying_contexts.get(dying) == context and dying.is_dying()
+			and not rescuer.is_dead() and rescuer.general_reset_revision == reset)
+	var reflected = await _maybe_reflect_terry_skill(dying, rescuer, "下番", pending_rescue,
+		func(actor: Player, recipient: Player) -> int:
+			var hp_before = recipient.hp
+			recipient.heal(healing)
+			_history_event("skill", "%s 反弹【下番】，%s 回复%d点体力" % [
+				actor.player_name, recipient.player_name, recipient.hp - hp_before], actor, [recipient])
+			return 1)
+	if reflected != 0:
+		_sync_all_ui()
+		return reflected == 1
+	dying.heal(healing)
 	_history_event("skill", "%s 发动【下番】：弃置%d个番，%s回复%d点体力" % [
 		rescuer.player_name, amount, dying.player_name, dying.hp - before], rescuer, [dying])
 	_sync_all_ui()
