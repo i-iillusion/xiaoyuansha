@@ -55,6 +55,7 @@ const BENNY_SKILL_LOSS_TARGETS = {
 var _benny_skill_losses: Dictionary = {}
 var _benny_followers: Dictionary[Player, Player] = {}
 var _terry_shared_hands := preload("res://Scripts/TerrySharedHands.gd").new()
+var _terry_replacements: Array[Dictionary] = []
 var _jack_bird_skill_owner := -1
 var _jack_bird_skill_generation := 0
 var _jack_bird_fear_override: Callable = Callable()
@@ -1451,7 +1452,7 @@ func _terry_share_target_legal(actor: Player, target: Player) -> bool:
 		and _mountain_effect_reaches(actor, target) and not _terry_shared_hands.initiated_connection(actor, target)
 
 func _offer_terry_share(actor: Player, current: Callable) -> int:
-	if not _can_initiate_terry_share(actor) or _terry_shared_hands.has_initiated_connections(actor):
+	if not _can_initiate_terry_share(actor) or not _terry_shared_hands.can_choose_partner(actor):
 		return 0
 	return await _run_steve_borrowed_effect(actor, "共享", _choose_terry_share_partner.bind(actor, current))
 
@@ -1462,15 +1463,19 @@ func _choose_terry_share_partner(actor: Player, current: Callable) -> int:
 		if _terry_share_target_legal(actor, target):
 			candidates.append(target)
 			names.append(target.player_name)
-	if candidates.is_empty() or not _is_human(actor):
-		return 0
+	if candidates.is_empty(): return 0
 	var reset = actor.general_reset_revision
 	var allowed = func():
 		return current.call() and _can_initiate_terry_share(actor) and actor.general_reset_revision == reset \
-			and not _terry_shared_hands.has_initiated_connections(actor)
-	_set_input_player(actor)
-	var choice = await _show_choice_popup("【共享】选择搭档", names, allowed)
-	_restore_input_owner()
+			and _terry_shared_hands.can_choose_partner(actor)
+	var choice: int
+	if _is_human(actor):
+		_set_input_player(actor)
+		choice = await _show_choice_popup("【共享】选择搭档", names, allowed)
+		_restore_input_owner()
+	else:
+		var seats = candidates.map(func(candidate): return candidate.seat_index)
+		choice = seats.find(await _choose_ai_response(actor, "terry_share", seats))
 	if choice == CHOICE_INVALID or not current.call(): return CHOICE_INVALID
 	if choice < 0 or choice >= candidates.size() or not allowed.call(): return 0
 	var target = candidates[choice]
@@ -1491,6 +1496,20 @@ func _choose_terry_share_partner(actor: Player, current: Callable) -> int:
 			_history_event("skill", "%s 与 %s 建立【共享】" % [actor.player_name, partner.player_name], actor, [partner])
 	return 0
 
+func _settle_terry_replacements() -> int:
+	if _game_over or not _dying_contexts.is_empty() or yudaxi.is_active():
+		return 0
+	while not _terry_replacements.is_empty() and not _game_over:
+		var replacement: Dictionary = _terry_replacements.pop_front()
+		var actor: Player = replacement.actor
+		var current = func():
+			return (not _game_over and replacement.generation == _dying_lifecycle_generation
+				and turn_manager.same_effect_context(replacement.revision) and _has_character_body(actor)
+				and actor.is_alive() and actor.general_reset_revision == replacement.reset)
+		if current.call() and await _offer_terry_share(actor, current) == CHOICE_INVALID:
+			return CHOICE_INVALID
+	return 0
+
 func _can_borrow_terry_hand(borrower: Player, owner: Player) -> bool:
 	return _can_view_terry_hand(borrower, owner) and not _is_kneeling(borrower) \
 		and owner.hand_size() > int(_terry_shared_hands.protects_last_card(owner, borrower))
@@ -1502,6 +1521,7 @@ func _can_view_terry_hand(viewer: Player, owner: Player) -> bool:
 
 func observed_shared_hands(viewer: Player) -> Array[Dictionary]:
 	var hands: Array[Dictionary] = []
+	if not _terry_shared_hands.has_shared_pairs(): return hands
 	for owner in players:
 		if not _can_view_terry_hand(viewer, owner): continue
 		var concrete: Array[int] = []
@@ -1514,6 +1534,7 @@ func observed_shared_hands(viewer: Player) -> Array[Dictionary]:
 
 func _terry_borrow_options(borrower: Player, sub: int, response: bool) -> Array[Dictionary]:
 	var options: Array[Dictionary] = []
+	if not _terry_shared_hands.has_shared_pairs(): return options
 	for owner in players:
 		if _can_borrow_terry_hand(borrower, owner):
 			options.append_array(_terry_shared_hands.matching_cards(owner, sub, response))
@@ -4172,12 +4193,13 @@ func _sage_ping(wearer: Player, target: Player) -> bool:
 func _has_play_card(p: Player, sub: CardData.CardSubType) -> bool:
 	if _pending_determined_card != null:
 		return _pending_determined_card.sub_type == sub and p.determined_cards.has(_pending_determined_card)
-	return HandPayment.has_card(p, sub) or (_terry_supported_active_card(sub) \
+	return HandPayment.has_card(p, sub) or (_terry_shared_hands.has_shared_pairs() and _terry_supported_active_card(sub) \
 		and not _terry_borrow_options(p, sub, false).is_empty())
 
 func _terry_supported_active_card(sub: int) -> bool:
 	return (sub in TARGET_TRICKS or sub in GLOBAL_TRICKS or _is_ordinary_strike_sub(sub)
-		or sub in [CardData.CardSubType.WINE, CardData.CardSubType.PEACH, CardData.CardSubType.LIGHTNING])
+		or sub in [CardData.CardSubType.WINE, CardData.CardSubType.PEACH, CardData.CardSubType.LIGHTNING]
+		or not CardData.get_equipment_slot_type(sub).is_empty())
 
 func _is_ordinary_strike_sub(sub: CardData.CardSubType) -> bool:
 	return sub in [CardData.CardSubType.STRIKE, CardData.CardSubType.FIRE_STRIKE, CardData.CardSubType.THUNDER_STRIKE]
@@ -4258,13 +4280,59 @@ func _can_play_equipment_instance(p: Player, sub: CardData.CardSubType, use_pend
 	if not equipment_pool.is_claimed(sub):
 		return true
 	var receipt = _equipment_payment_receipt(p, sub, use_pending)
-	if receipt.is_empty() or receipt.blank:
-		return false
-	var zone: Array[CardBase] = receipt.zone
-	var card: CardBase = zone[receipt.index]
-	return equipment_pool.is_claimed_original(sub, card) and not deck._discard.has(card)
+	if not receipt.is_empty() and _equipment_payment_matches(sub, receipt.zone[receipt.index]):
+		return true
+	return use_pending and _pending_determined_card == null and not _shared_equipment_options(p, sub).is_empty()
+
+func _equipment_payment_matches(sub: int, card: CardBase) -> bool:
+	return not equipment_pool.is_claimed(sub) or (card != null \
+		and equipment_pool.is_claimed_original(sub, card) and not deck._discard.has(card))
+
+func _shared_equipment_options(p: Player, sub: int) -> Array[Dictionary]:
+	var options: Array[Dictionary] = []
+	for choice in _terry_borrow_options(p, sub, false):
+		if _equipment_payment_matches(sub, choice.card): options.append(choice)
+	return options
+
+func _take_equipment_play_payment(p: Player, slot: String, sub: CardData.CardSubType, old_sub: int,
+		old_card: CardBase, use_pending: bool = true) -> Dictionary:
+	var own = _equipment_payment_receipt(p, sub, use_pending)
+	var options: Array[Dictionary] = []
+	if use_pending and _pending_determined_card == null:
+		options = _shared_equipment_options(p, sub)
+	var own_available = not own.is_empty() and _equipment_payment_matches(sub, own.zone[own.index])
+	var pick = 0
+	var revision = turn_manager.get_context_revision()
+	var generation = _dying_lifecycle_generation
+	var current = func():
+		return (generation == _dying_lifecycle_generation and turn_manager.same_effect_context(revision)
+			and _can_use_play_skill(p) and p.equipment.get(slot, -1) == old_sub
+			and p.get_equipment_card(slot) == old_card)
+	if not options.is_empty():
+		pick = await _choose_terry_borrow(p, own_available, options, current)
+		if not current.call(): return {}
+	if pick == 0 and own_available:
+		var card = _take_play_card(p, sub) if use_pending else HandPayment.take_card(p, sub)
+		return {"card": card, "receipt": own, "owner": p}
+	if pick < 1 or pick > options.size(): return {}
+	var choice = options[pick - 1]
+	var owner: Player = choice.owner
+	var index = _terry_shared_hands.current_card_index(choice)
+	if index < 0: return {}
+	var zone: Array[CardBase] = owner.hand if choice.zone == "hand" else owner.determined_cards
+	var receipt = {"zone": zone, "index": index, "blank": choice.card == null, "pending": null,
+		"share_owner": owner, "owner_reset": owner.general_reset_revision, "generation": generation}
+	var valid = func(): return current.call() and _equipment_payment_matches(sub, choice.card)
+	var incoming = await _pay_terry_borrow(p, choice, sub, valid)
+	return {} if incoming == null else {"card": incoming, "receipt": receipt, "owner": owner}
 
 func _restore_equipment_payment(receipt: Dictionary, card: CardBase):
+	if receipt.has("share_owner"):
+		var owner: Player = receipt.share_owner
+		if receipt.generation != _dying_lifecycle_generation: return
+		if owner.is_dead() or owner.general_reset_revision != receipt.owner_reset:
+			deck.discard(card)
+			return
 	var zone: Array[CardBase] = receipt.zone
 	zone.insert(mini(receipt.index, zone.size()), null if receipt.blank else card)
 	if receipt.pending != null:
@@ -4305,10 +4373,8 @@ func _replace_play_equipment_if_current(p: Player, slot: String, sub: CardData.C
 
 func _pay_and_place_equipment(p: Player, slot: String, sub: CardData.CardSubType,
 		old_sub: int, old_card: CardBase, use_pending: bool = true) -> bool:
-	var receipt = _equipment_payment_receipt(p, sub, use_pending)
-	if receipt.is_empty():
-		return false
-	var incoming = _take_play_card(p, sub) if use_pending else HandPayment.take_card(p, sub)
+	var payment = await _take_equipment_play_payment(p, slot, sub, old_sub, old_card, use_pending)
+	var incoming: CardBase = payment.get("card")
 	if incoming == null:
 		return false
 	var prepared = await _prepare_heinrich_equipment(p, incoming, slot, old_sub, old_card)
@@ -4322,7 +4388,7 @@ func _pay_and_place_equipment(p: Player, slot: String, sub: CardData.CardSubType
 				p.equipment[slot] = old_sub
 		elif removed != null:
 			p.equip_card_to_slot(slot, removed)
-		_restore_equipment_payment(receipt, incoming)
+		_restore_equipment_payment(payment.receipt, incoming)
 		_abandon_card_actions([prepared.action])
 		return false
 	if removed != null:
@@ -4330,7 +4396,7 @@ func _pay_and_place_equipment(p: Player, slot: String, sub: CardData.CardSubType
 	var action: CardActionEvent = prepared.action
 	if action == null: action = _record_card_action(p, incoming)
 	if not Player.is_mount_slot(slot): _claim_equipment_name(sub, incoming)
-	if await _await_hand_awakening(p) == CHOICE_INVALID:
+	if await _await_hand_awakening(payment.owner) == CHOICE_INVALID:
 		_abandon_card_actions([action])
 		return false
 	_complete_card_actions([action])
@@ -5186,6 +5252,9 @@ func _confirm_terry_reflection(actor: Player, source: Player, effect_name: Strin
 		choice = await _show_choice_popup("对 %s 的【%s】发动【那是你！】？" % [source.player_name, effect_name],
 			["反弹"], allowed)
 		_restore_input_owner()
+	else:
+		choice = await _choose_ai_response(actor, "terry_reflect", [0], {
+			"targets": [ActorIdentity.key_for(players, unit_registry, source)], "effect": effect_name})
 	if choice == CHOICE_INVALID or not current.call(): return CHOICE_INVALID
 	if choice != 0 or not allowed.call(): return 0
 	actor.terry_reflection_used = true
@@ -5194,14 +5263,15 @@ func _confirm_terry_reflection(actor: Player, source: Player, effect_name: Strin
 	return 1
 
 func _resolve_terry_strike_reflection(actor: Player, source: Player, card: CardBase, sub: CardData.CardSubType,
-		element: EffectChain.DamageType, base_damage: int, response_count: int, current: Callable) -> int:
+		element: EffectChain.DamageType, base_damage: int, response_count: int, current: Callable,
+		whole_multi_strike: bool = false) -> int:
 	var confirmed = await _confirm_terry_reflection(actor, source, CardData.get_type_name(sub), current)
 	if confirmed != 1: return confirmed
 	var revision = turn_manager.get_context_revision()
 	var generation = _dying_lifecycle_generation
 	var targets: Array[Player] = [source]
 	var join = func(responder: Player) -> int:
-		if not responder.is_alive(): return 0
+		if whole_multi_strike or not responder.is_alive(): return 0
 		targets.append(responder)
 		return 1
 	if await _check_tim_breath(actor, "那是你！", targets, join) == CHOICE_INVALID: return CHOICE_INVALID
@@ -5219,6 +5289,24 @@ func _resolve_terry_strike_reflection(actor: Player, source: Player, card: CardB
 	if dealt and actor.is_alive() and not _game_over:
 		if await _try_calamity_transfer(actor) == CHOICE_INVALID: return CHOICE_INVALID
 	return 1
+
+func _reflect_multi_target_strike(source: Player, targets: Array[Player], action: CardActionEvent,
+		element: EffectChain.DamageType, damage: int) -> int:
+	if targets.size() < 2 or action.philipp_unrespondable:
+		return 0
+	var response_count = _sally_response_count(source)
+	var generation = _dying_lifecycle_generation
+	var revision = turn_manager.get_context_revision()
+	for target in targets:
+		if not _can_terry_reflect(target, source): continue
+		var current = func():
+			return (not _game_over and generation == _dying_lifecycle_generation
+				and turn_manager.same_effect_context(revision) and _has_character_body(target) and target.is_alive())
+		var reflected = await _run_steve_borrowed_effect(target, "那是你！",
+			_resolve_terry_strike_reflection.bind(target, source, action.card, action.sub_type,
+				element, damage, response_count, current, true))
+		if reflected != 0: return reflected
+	return 0
 
 func _prepare_strike_target(p: Player, target: Player, ignore_restrictions: bool, invalid_out: Array = [], awakening_target_bound: bool = false) -> bool:
 	# 【藤甲】：你不能成为【杀】的目标（目标选择已过滤，这里兜底防直调）
@@ -5388,6 +5476,11 @@ func execute_multi_strike(targets: Array[Player], sub: CardData.CardSubType):
 		names.append(t.player_name)
 	_update_debug("%s 使用【方天画戟】对 %s 打出【%s】（基础伤害 %d）" % [p.player_name, "、".join(names), CardData.get_type_name(sub), base_damage])
 
+	var reflected = await _reflect_multi_target_strike(p, targets, action, element, base_damage)
+	if reflected != 0:
+		if reflected == CHOICE_INVALID: _abandon_card_actions([action])
+		else: _complete_card_actions([action])
+		return
 	var dealt_any = false
 	for target in targets:
 		# 目标可能在前一个目标的结算中阵亡（如铁索传导波及）→ 跳过
@@ -5807,26 +5900,7 @@ func play_card(sub: CardData.CardSubType):
 				_sync_all_ui()
 				_reset_play_countdown_if_p0()
 				return
-			var receipt = _equipment_payment_receipt(p, sub)
-			if receipt.is_empty():
-				return
-			var equipped_card = _take_play_card(p, sub)
-			if equipped_card == null:
-				_update_debug("所选装备已不在牌区，取消装备")
-				return
-			var prepared = await _prepare_heinrich_equipment(p, equipped_card, "weapon")
-			if not prepared.proceed: return
-			if not p.equip_card_to_slot("weapon", equipped_card):
-				_restore_equipment_payment(receipt, equipped_card)
-				_abandon_card_actions([prepared.action])
-				return
-			var action: CardActionEvent = prepared.action
-			if action == null: action = _record_card_action(p, equipped_card)
-			_claim_equipment_name(sub, equipped_card)
-			if await _await_hand_awakening(p) == CHOICE_INVALID:
-				_abandon_card_actions([action])
-				return
-			_complete_card_actions([action])
+			if not await _pay_and_place_equipment(p, "weapon", sub, -1, null): return
 			_public_result("%s 装备了【%s】" % [p.player_name, CardData.get_type_name(sub)])
 			_sync_all_ui()
 			_reset_play_countdown_if_p0()
@@ -5867,26 +5941,7 @@ func play_card(sub: CardData.CardSubType):
 				_sync_all_ui()
 				_reset_play_countdown_if_p0()
 				return
-			var receipt = _equipment_payment_receipt(p, sub)
-			if receipt.is_empty():
-				return
-			var equipped_card = _take_play_card(p, sub)
-			if equipped_card == null:
-				_update_debug("所选装备已不在牌区，取消装备")
-				return
-			var prepared = await _prepare_heinrich_equipment(p, equipped_card, "armor")
-			if not prepared.proceed: return
-			if not p.equip_card_to_slot("armor", equipped_card):
-				_restore_equipment_payment(receipt, equipped_card)
-				_abandon_card_actions([prepared.action])
-				return
-			var action: CardActionEvent = prepared.action
-			if action == null: action = _record_card_action(p, equipped_card)
-			_claim_equipment_name(sub, equipped_card)
-			if await _await_hand_awakening(p) == CHOICE_INVALID:
-				_abandon_card_actions([action])
-				return
-			_complete_card_actions([action])
+			if not await _pay_and_place_equipment(p, "armor", sub, -1, null): return
 			_public_result("%s 装备了【%s】" % [p.player_name, CardData.get_type_name(sub)])
 			_sync_all_ui()
 			_reset_play_countdown_if_p0()
@@ -5896,22 +5951,20 @@ func play_card(sub: CardData.CardSubType):
 			# C-S3/E-04：普通坐骑及两种劣马均不打开抢先阻止窗口。
 			var target_slot: String = ""
 			if p.has_free_mount_slot():
-				var receipt = _equipment_payment_receipt(p, sub)
-				if receipt.is_empty():
-					return
-				var equipped_card = _take_play_card(p, sub)
+				var free_slot = p.get_free_mount_slot()
+				var payment = await _take_equipment_play_payment(p, free_slot, sub, -1, null)
+				var equipped_card: CardBase = payment.get("card")
 				if equipped_card == null:
-					_update_debug("所选装备已不在牌区，取消装备")
 					return
-				var prepared = await _prepare_heinrich_equipment(p, equipped_card, p.get_free_mount_slot())
+				var prepared = await _prepare_heinrich_equipment(p, equipped_card, free_slot)
 				if not prepared.proceed: return
 				if not p.equip_mount_card(equipped_card):
-					_restore_equipment_payment(receipt, equipped_card)
+					_restore_equipment_payment(payment.receipt, equipped_card)
 					_abandon_card_actions([prepared.action])
 					return
 				var action: CardActionEvent = prepared.action
 				if action == null: action = _record_card_action(p, equipped_card)
-				if await _await_hand_awakening(p) == CHOICE_INVALID:
+				if await _await_hand_awakening(payment.owner) == CHOICE_INVALID:
 					_abandon_card_actions([action])
 					return
 				_complete_card_actions([action])
@@ -5954,32 +6007,17 @@ func play_card(sub: CardData.CardSubType):
 			if p.equipment[target_slot] != selected_mount.sub \
 					or p.get_equipment_card(target_slot) != selected_mount.card:
 				return
-			# 支付失败的兜底需还到原手牌区，并保持任意牌未具体化。
-			var pending_card = _pending_determined_card
-			var payment_zone: Array[CardBase] = p.determined_cards
-			var payment_index := -1
-			if pending_card != null:
-				payment_index = payment_zone.find(pending_card)
-			else:
-				var payment = HandPayment._find_player_card(p, sub, false)
-				if not payment.is_empty():
-					payment_zone = payment.cards
-					payment_index = payment.index
-			if payment_index < 0:
-				return
-			var was_blank = payment_zone[payment_index] == null
-			var equipped_card = _take_play_card(p, sub)
+			var old_sub = p.equipment[target_slot]
+			var payment = await _take_equipment_play_payment(p, target_slot, sub, old_sub, selected_mount.card)
+			var equipped_card: CardBase = payment.get("card")
 			if equipped_card == null:
 				_update_debug("所选装备已不在牌区，取消装备")
 				return
-			var old_sub = p.equipment[target_slot]
 			var prepared = await _prepare_heinrich_equipment(p, equipped_card, target_slot, old_sub, selected_mount.card)
 			if not prepared.proceed: return
 			var result = p.replace_mount_card_result(target_slot, equipped_card)
 			if not result.success:
-				payment_zone.insert(mini(payment_index, payment_zone.size()), null if was_blank else equipped_card)
-				if pending_card != null:
-					_pending_determined_card = pending_card
+				_restore_equipment_payment(payment.receipt, equipped_card)
 				_abandon_card_actions([prepared.action])
 				_update_debug("坐骑替换失败，原牌已退回手牌区")
 				_sync_all_ui()
@@ -5988,7 +6026,7 @@ func play_card(sub: CardData.CardSubType):
 				deck.discard(result.replaced_card)
 			var action: CardActionEvent = prepared.action
 			if action == null: action = _record_card_action(p, equipped_card)
-			if await _await_hand_awakening(p) == CHOICE_INVALID:
+			if await _await_hand_awakening(payment.owner) == CHOICE_INVALID:
 				_abandon_card_actions([action])
 				return
 			_complete_card_actions([action])
@@ -7051,6 +7089,15 @@ func _resolve_borrowed_strike(first: Player, targets: Array, strike_sub: int, al
 	var element = EffectChain.DamageType.PHYSICAL
 	if strike_sub == CardData.CardSubType.FIRE_STRIKE: element = EffectChain.DamageType.FIRE
 	elif strike_sub == CardData.CardSubType.THUNDER_STRIKE: element = EffectChain.DamageType.THUNDER
+	var reflected = await _reflect_multi_target_strike(first, seen, strike_action, element, damage)
+	if reflected == CHOICE_INVALID:
+		_abandon_card_actions([strike_action])
+		return CHOICE_INVALID
+	if reflected == 1:
+		_complete_card_actions([strike_action])
+		if strike_action.settlement_completed: action_out.append(strike_action)
+		_sync_all_ui()
+		return 0
 	var dealt_any = false
 	for target in seen:
 		if _game_over or generation != _dying_lifecycle_generation or revision != turn_manager.get_context_revision():
@@ -7142,7 +7189,13 @@ func _resolve_prep_effect(p: Player, original_targets: Array, sub: int, actions:
 		var targets: Array[Player] = []
 		if replacements.is_empty(): targets.assign(original_targets)
 		elif target != null: targets.append(target)
-		await _resolve_paid_iron_chain(p, targets, actions, not replacements.is_empty())
+		if targets.size() == 1:
+			var reflected_chain = await _maybe_reflect_terry_single_trick(p, targets[0], sub, actions, allowed, revision)
+			if reflected_chain != 0:
+				if reflected_chain == CHOICE_INVALID: _abandon_card_actions(actions)
+				else: _complete_card_actions(actions)
+				return
+		await _resolve_paid_iron_chain(p, targets, actions, not replacements.is_empty(), reflection_source)
 		await maybe_offer_trick_review.call()
 		return
 	var fixed_valid = func():
@@ -7199,7 +7252,8 @@ func _resolve_prep_effect(p: Player, original_targets: Array, sub: int, actions:
 
 func _maybe_reflect_terry_single_trick(source: Player, target: Player, sub: int, actions: Array[CardActionEvent],
 		current: Callable, revision: int) -> int:
-	if sub not in [CardData.CardSubType.DUEL, CardData.CardSubType.SNATCH, CardData.CardSubType.DISMANTLE, CardData.CardSubType.BORROWED_SWORD]:
+	if sub not in [CardData.CardSubType.DUEL, CardData.CardSubType.SNATCH, CardData.CardSubType.DISMANTLE,
+			CardData.CardSubType.BORROWED_SWORD, CardData.CardSubType.IRON_CHAIN]:
 		return 0
 	if _is_philipp_unrespondable(actions) or not _can_terry_reflect(target, source):
 		return 0
@@ -8805,7 +8859,8 @@ func _execute_iron_chain(targets: Array[Player]):
 	var effect_sub = await _maybe_prep_fixed_effect(p, target, CardData.CardSubType.IRON_CHAIN, valid, replacements, targets.size() != 1, roster)
 	await _resolve_prep_effect(p, targets, effect_sub, actions, replacements, valid, revision, "", roster)
 
-func _resolve_paid_iron_chain(p: Player, targets: Array[Player], actions: Array[CardActionEvent], force_chained: bool = false):
+func _resolve_paid_iron_chain(p: Player, targets: Array[Player], actions: Array[CardActionEvent],
+		force_chained: bool = false, reflection_source: Player = null):
 	var revision = turn_manager.get_context_revision()
 	var generation = _dying_lifecycle_generation
 	var origin = _retained_effect_anchor(p)
@@ -8822,13 +8877,17 @@ func _resolve_paid_iron_chain(p: Player, targets: Array[Player], actions: Array[
 		if _game_over or generation != _dying_lifecycle_generation or revision != turn_manager.get_context_revision():
 			_abandon_card_actions(actions)
 			return
-		if not _has_character_body(t) or not t.is_alive() or _is_kneeling(t) or not _mountain_effect_reaches(origin,t): continue
+		if (not _has_character_body(t) or not t.is_alive() or (t != reflection_source and _is_kneeling(t))
+				or not _mountain_effect_reaches(origin, t)):
+			continue
 		var current = func(): return not _game_over and generation == _dying_lifecycle_generation \
 			and revision == turn_manager.get_context_revision() and _has_character_body(t) and t.is_alive()
 		var immune = await _peter_ignore_effect(t,targets,"iron_chain",current)
 		if immune == CHOICE_INVALID: _abandon_card_actions(actions); return
 		if immune == 1: continue
-		var jb_ic := await _check_jack_bird_distance_immunity(p, t, CardData.CardSubType.IRON_CHAIN, "铁索连环", current, not t.chained)
+		var jb_ic := 0
+		if t != reflection_source:
+			jb_ic = await _check_jack_bird_distance_immunity(p, t, CardData.CardSubType.IRON_CHAIN, "铁索连环", current, not t.chained)
 		if jb_ic == CHOICE_INVALID:
 			_abandon_card_actions(actions)
 			return
@@ -8839,7 +8898,7 @@ func _resolve_paid_iron_chain(p: Player, targets: Array[Player], actions: Array[
 		if nullified == NullificationOutcome.INVALIDATED or _game_over or generation != _dying_lifecycle_generation or revision != turn_manager.get_context_revision():
 			_abandon_card_actions(actions)
 			return
-		if not _has_character_body(t) or not t.is_alive() or _is_kneeling(t):
+		if not _has_character_body(t) or not t.is_alive() or (t != reflection_source and _is_kneeling(t)):
 			continue
 		if not _mountain_effect_reaches(origin,t): continue
 		if nullified == NullificationOutcome.NULLIFIED:
@@ -11150,6 +11209,13 @@ func _perform_lucas_interject_card(lucas: Player, gap_label: String, allowed: Ca
 			_abandon_card_actions([s_action])
 			return finish.call(CHOICE_INVALID)
 		var element := EffectChain.DamageType.FIRE if chosen_sub == CardData.CardSubType.FIRE_STRIKE else (EffectChain.DamageType.THUNDER if chosen_sub == CardData.CardSubType.THUNDER_STRIKE else EffectChain.DamageType.PHYSICAL)
+		var reflected = await _reflect_multi_target_strike(lucas, selected_targets, s_action, element, base_damage)
+		if reflected != 0:
+			if reflected == CHOICE_INVALID:
+				_abandon_card_actions([s_action])
+				return finish.call(CHOICE_INVALID)
+			_complete_card_actions([s_action])
+			return finish.call(1)
 		var dealt_any := false
 		for target in selected_targets:
 			if _game_over or generation != _dying_lifecycle_generation or not turn_manager.same_effect_context(revision):
@@ -14227,6 +14293,12 @@ func _perform_basketball_strike_effect(actor: Player, preset_targets: Array = []
 		_restore_input_owner()
 		return CHOICE_INVALID
 	_sync_all_ui()
+	var reflected = await _reflect_multi_target_strike(actor, chosen_targets, action, EffectChain.DamageType.PHYSICAL, base_damage)
+	if reflected != 0:
+		if reflected == CHOICE_INVALID: _abandon_card_actions([action])
+		else: _complete_card_actions([action])
+		_restore_input_owner()
+		return CHOICE_INVALID if reflected == CHOICE_INVALID else 0
 	var dealt_any := false
 	for target in chosen_targets:
 		if _game_over: break
@@ -17121,86 +17193,22 @@ func _execute_zhuangbi_effect(targets: Array[Player], owner: int, p: Player) -> 
 	if not target_valid.call(valid[0]):
 		return
 	_public_result("%s 发动【装逼】！弃置一张手牌（剩余 %d 张）" % [p.player_name, p.hand_size()])
-	# I05-P-Q13: immunity removes this recipient before its mandatory fee,
-	# RPS and denominator; retain the original declaration for every offer.
-	var declared: Array[Player] = valid.duplicate()
-	var participants: Array[Player] = []
-	for t in declared:
-		var immune = await _peter_ignore_effect(t,declared,"zhuangbi",func(): return target_valid.call(t))
-		if immune == CHOICE_INVALID: return
-		if immune != 1: participants.append(t)
-	# I05-D-Q17: only the protected recipient exits; retain the source fee.
-	valid = []
-	for t in participants:
-		var payment = await _select_hand_discard_result(t, 1, true, func():
-			return target_valid.call(t), p, "zhuangbi")
-		if payment == HandDiscardOutcome.EFFECT_PREVENTED:
-			_sync_all_ui()
-			continue
-		if payment != HandDiscardOutcome.PAID or not target_valid.call(t):
-			return
-		valid.append(t)
-	var lose_zb = func(t: Player) -> int:
-		if not target_valid.call(t) or t.hand_size() <= 0: return 0
-		var tp = await _select_hand_discard_result(t, 1, true, func(): return target_valid.call(t))
-		if tp != HandDiscardOutcome.PAID: return 0
-		if not valid.has(t): valid.append(t)
-		return 1
-	if await _check_tim_breath(p, "装逼", declared, lose_zb) == CHOICE_INVALID or not action_valid.call(): return
-	_update_debug("各目标弃置一张手牌，依次与 %s 拼点！" % p.player_name)
-	_sync_all_ui()
-
-	# 依次拼点（进行拼点：平局后继续，直到分出胜负）
-	var wins := 0
-	var losses := 0
-	var losers: Array[Player] = []  # 输给 p 的目标
-	for t in valid:
-		if not action_valid.call():
-			return
-		# 已付费但在轮到出拳前最终死亡的目标不参与此次拼点；
-		# 保留此前胜负，继续后续目标，费用不返还。
-		if t.is_dead():
-			continue
-		if not target_valid.call(t):
-			return
-		var r = await _do_ping_dian(p, t, func(): return target_valid.call(t))
-		if r == RPS_INVALID or not target_valid.call(t):
-			return
-		if r == RPS_WIN:
-			wins += 1
-			losers.append(t)
-		else:
-			losses += 1
-
-	var n = wins + losses  # 已实际参与拼点的人数，不含跳过的死者
-	if n == 0:
-		return
-	# 负责人2026-10-05：赢数>=ceil(n/2)成功，偶数各半亦成功。
-	var success = wins >= ceili(n / 2.0)
-	# 失败只结束当前出牌阶段，不额外授予弃牌阶段。
-	if losses * 2 > n:
-		_update_debug("%s 拼点输 %d/%d（一半以上），立刻结束出牌阶段！" % [p.player_name, losses, n])
-		_enter_discard_from_zhuangbi()
-		return
-	if not success: return
-	_update_debug("%s 拼点赢 %d/%d！输给你的角色受到 1 点伤害！" % [p.player_name, wins, n])
-	# TIME-04/手册3.4：成功已确定，来源最终死亡不取消剩余输家的无源伤害。
+	var generation = _dying_lifecycle_generation
+	var reflection_context = func():
+		return (not _game_over and generation == _dying_lifecycle_generation
+			and turn_manager.same_effect_context(revision) and _zhuangbi_execution_owner == owner
+			and _zhuangbi_execution_generation == owner and selection == _play_skill_selection_generation
+			and turn_manager.can_play_card() and _play_actor() == p)
+	for target in valid:
+		if not _can_terry_reflect(target, p): continue
+		var reflected = await _run_steve_borrowed_effect(target, "那是你！",
+			_reflect_zhuangbi.bind(target, p, valid, reflection_context))
+		if reflected != 0: return
 	var sequence_valid = func():
-		return not _game_over and _zhuangbi_execution_owner == owner and _zhuangbi_execution_generation == owner \
-			and selection == _play_skill_selection_generation and turn_manager.same_effect_context(revision) \
-			and _has_character_body(p) and not p.is_dying() and turn_manager.can_play_card() \
-			and _play_actor() == p
-	for t in losers:
-		if not sequence_valid.call():
-			return
-		if not t.is_alive():
-			continue
-		if _game_over:
-			break
-		var damage = await _deal_damage_result(p, t, 1, EffectChain.DamageType.PHYSICAL)
-		if damage.invalidated: return
-		if not sequence_valid.call(): break
-	# E03-R02-Q1已答：包括各半成功，均保留成功后再次发动的既有窗口。
+		return reflection_context.call() and _has_character_body(p) and not p.is_dying()
+	if not await _settle_paid_zhuangbi(p, valid, action_valid, target_valid, sequence_valid, true):
+		return
+	# E03-R02-Q1: success, including an even split, offers another activation.
 	var can_repeat = func():
 		return action_valid.call() and _has_character_body(p) \
 			and p.has_zhuangbi() and not _zhuangbi_blocked_this_phase
@@ -17213,7 +17221,115 @@ func _execute_zhuangbi_effect(targets: Array[Player], owner: int, p: Player) -> 
 			_set_input_player(p)
 			again = await _show_zhuangbi_again_prompt(can_repeat)
 		if again == 1 and can_repeat.call():
-			_start_zhuangbi_mode(owner)  # 同一有效执行成功后重新选择，不被自己的执行锁阻止。
+			_start_zhuangbi_mode(owner)
+
+func _reflect_zhuangbi(actor: Player, source: Player, original_targets: Array[Player], current: Callable) -> int:
+	var confirmed = await _confirm_terry_reflection(actor, source, "装逼", current)
+	if confirmed != 1: return confirmed
+	if await _check_tim_breath(actor, "那是你！", [source]) == CHOICE_INVALID: return CHOICE_INVALID
+	var can_continue = func():
+		return current.call() and _has_character_body(actor) and actor.is_alive() and not _is_kneeling(actor)
+	if not can_continue.call(): return 1
+	var reflected_targets: Array[Player] = [source]
+	for target in original_targets:
+		if target != actor: reflected_targets.append(target)
+	var target_valid = func(target):
+		return can_continue.call() and ((target == source and _has_character_body(source) and source.is_alive())
+			or (target != source and _paid_skill_target_allowed(actor, target)))
+	var declared: Array[Player] = []
+	for target in reflected_targets:
+		if target_valid.call(target) and target.hand_size() > 0: declared.append(target)
+	if declared.is_empty() or actor.hand_size() == 0: return 1
+	var intercepted = await _check_confirmed_skill_ei(actor, "装逼", can_continue)
+	if intercepted == CHOICE_INVALID: return CHOICE_INVALID
+	if intercepted == 1 or not can_continue.call(): return 1
+	if not await _select_hand_discard(actor, 1, true, can_continue): return 1
+	if await _await_hand_awakening(actor) == CHOICE_INVALID: return CHOICE_INVALID
+	var sequence_valid = func():
+		return current.call() and _has_character_body(actor) and not actor.is_dying()
+	await _settle_paid_zhuangbi(actor, declared, can_continue, target_valid, sequence_valid, false)
+	_restore_input_owner()
+	return 1
+
+func _settle_paid_zhuangbi(p: Player, declared: Array[Player], action_valid: Callable,
+		target_valid: Callable, sequence_valid: Callable, end_play_on_loss: bool) -> bool:
+	# I05-P-Q13: immunity removes this recipient before its mandatory fee,
+	# RPS and denominator; retain the original declaration for every offer.
+	var participants: Array[Player] = []
+	for t in declared:
+		var immune = await _peter_ignore_effect(t,declared,"zhuangbi",func(): return target_valid.call(t))
+		if immune == CHOICE_INVALID: return false
+		if immune != 1: participants.append(t)
+	# I05-D-Q17: only the protected recipient exits; retain the source fee.
+	var valid: Array[Player] = []
+	for t in participants:
+		var payment = await _select_hand_discard_result(t, 1, true, func():
+			return target_valid.call(t), p, "zhuangbi")
+		if payment == HandDiscardOutcome.EFFECT_PREVENTED:
+			_sync_all_ui()
+			continue
+		if payment != HandDiscardOutcome.PAID or not target_valid.call(t):
+			return false
+		valid.append(t)
+	var lose_zb = func(t: Player) -> int:
+		if not target_valid.call(t) or t.hand_size() <= 0: return 0
+		var tp = await _select_hand_discard_result(t, 1, true, func(): return target_valid.call(t))
+		if tp != HandDiscardOutcome.PAID: return 0
+		if not valid.has(t): valid.append(t)
+		return 1
+	if await _check_tim_breath(p, "装逼", declared, lose_zb) == CHOICE_INVALID or not action_valid.call(): return false
+	_update_debug("各目标弃置一张手牌，依次与 %s 拼点！" % p.player_name)
+	_sync_all_ui()
+
+	# 依次拼点（进行拼点：平局后继续，直到分出胜负）
+	var wins := 0
+	var losses := 0
+	var losers: Array[Player] = []  # 输给 p 的目标
+	for t in valid:
+		if not action_valid.call():
+			return false
+		# 已付费但在轮到出拳前最终死亡的目标不参与此次拼点；
+		# 保留此前胜负，继续后续目标，费用不返还。
+		if t.is_dead():
+			continue
+		if not target_valid.call(t):
+			return false
+		var r = await _do_ping_dian(p, t, func(): return target_valid.call(t))
+		if r == RPS_INVALID or not target_valid.call(t):
+			return false
+		if r == RPS_WIN:
+			wins += 1
+			losers.append(t)
+		else:
+			losses += 1
+
+	var n = wins + losses  # 已实际参与拼点的人数，不含跳过的死者
+	if n == 0:
+		return false
+	# 负责人2026-10-05：赢数>=ceil(n/2)成功，偶数各半亦成功。
+	var success = wins >= ceili(n / 2.0)
+	# 失败只结束当前出牌阶段，不额外授予弃牌阶段。
+	if losses * 2 > n:
+		if end_play_on_loss:
+			_update_debug("%s 拼点输 %d/%d（一半以上），立刻结束出牌阶段！" % [p.player_name, losses, n])
+			_enter_discard_from_zhuangbi()
+		else:
+			_update_debug("%s 拼点输 %d/%d（一半以上），反弹的【装逼】失败" % [p.player_name, losses, n])
+		return false
+	if not success: return false
+	_update_debug("%s 拼点赢 %d/%d！输给你的角色受到 1 点伤害！" % [p.player_name, wins, n])
+	# TIME-04/手册3.4：成功已确定，来源最终死亡不取消剩余输家的无源伤害。
+	for t in losers:
+		if not sequence_valid.call():
+			return false
+		if not t.is_alive():
+			continue
+		if _game_over:
+			break
+		var damage = await _deal_damage_result(p, t, 1, EffectChain.DamageType.PHYSICAL)
+		if damage.invalidated: return false
+		if not sequence_valid.call(): break
+	return true
 
 # 失败结束当前PLAY；普通回合自然往后，获赠PLAY恢复源START。
 func _enter_discard_from_zhuangbi():
@@ -20362,15 +20478,18 @@ func _resolve_dying(victim: Player, killer: Player, cause: String, chain: Effect
 				return _invalidate_dying_context(victim, context)
 			if not valid.call(): return _invalidate_dying_context(victim, context)
 	var fracture_actors: Array[Player] = []
-	var terry_replacement: Player = null
+	var terry_replacement: Dictionary = {}
 	if not _game_over and victim.is_dying():
 		fracture_actors = _sunny_time_fracture_actors(victim)
-		if is_instance_valid(context.killer) and _terry_shared_hands.initiated_connection(context.killer, victim):
-			terry_replacement = context.killer
+		if is_instance_valid(context.killer) and _can_initiate_terry_share(context.killer) \
+				and _terry_shared_hands.has_connection(context.killer, victim):
+			terry_replacement = {"actor": context.killer, "reset": context.killer.general_reset_revision,
+				"revision": revision, "generation": generation}
 		context.stage = DyingContext.Stage.FINAL_DEATH
 		var death_result = await _handle_death(victim, context.killer)
 		if death_result == CHOICE_INVALID or not valid.call():
 			return _invalidate_dying_context(victim, context)
+		if not terry_replacement.is_empty(): _terry_replacements.append(terry_replacement)
 	context.stage = DyingContext.Stage.FINISHED
 	_dying_contexts.erase(victim)
 	_sync_all_ui()
@@ -20379,12 +20498,7 @@ func _resolve_dying(victim: Player, killer: Player, cause: String, chain: Effect
 		if nested == CHOICE_INVALID or generation != _dying_lifecycle_generation or not turn_manager.same_effect_context(revision):
 			return _invalidate_dying_context(victim, context)
 	_check_win_condition(null, null)
-	if terry_replacement != null and not _game_over and _dying_contexts.is_empty() and not yudaxi.is_active():
-		var replacement_current = func():
-			return not _game_over and generation == _dying_lifecycle_generation \
-				and turn_manager.same_effect_context(revision) and _has_character_body(terry_replacement)
-		if await _offer_terry_share(terry_replacement, replacement_current) == CHOICE_INVALID:
-			return CHOICE_INVALID
+	if await _settle_terry_replacements() == CHOICE_INVALID: return CHOICE_INVALID
 	var in_current_end := turn_manager != null and (turn_manager.current_phase == TurnManager.Phase.END \
 		or _tuanfei_end_frames.has("%d:%d" % [generation, turn_manager.turn_id]))
 	if victim.is_dead() and not _game_over and turn_manager != null \
@@ -20884,6 +20998,7 @@ func reset_game_over_state():
 	_history_hp.clear()
 	for player in players: _history_hp[player] = player.hp
 	_dying_lifecycle_generation += 1
+	_terry_replacements.clear()
 	_steve_borrowed_frames.clear()
 	_active_character_judgments.clear()
 	_benny_skill_losses.clear()
@@ -21789,6 +21904,7 @@ func end_play_phase():
 func _has_play_menu_resource(p: Player) -> bool:
 	if p.hand_size() > 0 or can_declare_basic(p, CardData.CardSubType.PEACH) or _can_use_yes_ah(p):
 		return true
+	if not _terry_shared_hands.has_shared_pairs(): return false
 	for owner in players:
 		if not _can_borrow_terry_hand(p, owner): continue
 		for cards in [owner.hand, owner.determined_cards]:

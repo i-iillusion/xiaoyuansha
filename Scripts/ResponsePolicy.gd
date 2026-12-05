@@ -10,6 +10,12 @@ static func choose(view: Dictionary, kind: String, options: Array) -> int:
 		return options[0]
 	if kind in ["heinrich_meme", "benny_slander", "benny_speech"]:
 		return options[0] if _all_targets_hostile(view) else -1
+	if kind == "terry_share":
+		return _terry_share_partner(view, options)
+	if kind == "terry_reflect":
+		var harmful = ["杀", "火杀", "雷杀", "过河拆桥", "顺手牵羊", "决斗", "借刀杀人",
+			"乐不思蜀", "兵粮寸断", "火烧连营", "南蛮入侵", "万箭齐发", "装逼"]
+		return options[0] if view.response.get("effect", "") in harmful and _all_targets_hostile(view) else -1
 	if kind == "jack_speak_up":
 		if not _all_targets_hostile(view): return -1
 		var target = SimbaPolicy.body(view, view.response.targets[0])
@@ -45,6 +51,23 @@ static func choose(view: Dictionary, kind: String, options: Array) -> int:
 			if options.has(cost): return cost
 	return -1
 
+static func _terry_share_partner(view: Dictionary, options: Array) -> int:
+	var own = SimbaPolicy.body(view, view.actor)
+	var own_identity = own.get("identity", "")
+	var selected := -1
+	var most_cards = own.get("hand_count", 0) if view.mode == GameModes.FREE_FOR_ALL else -1
+	for seat in options:
+		var other = SimbaPolicy.body(view, seat)
+		var identity = other.get("identity", "")
+		var allied = ((own_identity in ["主公", "忠臣"] and identity in ["主公", "忠臣"])
+			or (own_identity == "反贼" and identity == "反贼"))
+		if view.mode != GameModes.FREE_FOR_ALL and not allied:
+			continue
+		var cards = other.get("hand_count", 0)
+		if cards > most_cards:
+			most_cards = cards
+			selected = seat
+	return selected
 
 # In identity games only confirm when all eligible fixed-seat targets are
 # publicly hostile. A hidden identity or a unit with no known side is enough

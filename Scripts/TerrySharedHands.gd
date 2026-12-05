@@ -2,6 +2,7 @@ extends RefCounted
 
 # Store the initiator separately because the last-card restriction is directional.
 var _partners_by_initiator: Dictionary[Player, Array] = {}
+var _previous_initiators: Dictionary[Player, bool] = {}
 
 
 func connect_players(initiator: Player, partner: Player) -> bool:
@@ -12,11 +13,15 @@ func connect_players(initiator: Player, partner: Player) -> bool:
 	if not _partners_by_initiator.has(initiator):
 		_partners_by_initiator[initiator] = []
 	_partners_by_initiator[initiator].append(partner)
+	_previous_initiators[initiator] = true
 	return true
 
 
 func has_connection(first: Player, second: Player) -> bool:
 	return initiated_connection(first, second) or initiated_connection(second, first)
+
+func has_shared_pairs() -> bool:
+	return not _partners_by_initiator.is_empty()
 
 
 func initiated_connection(initiator: Player, partner: Player) -> bool:
@@ -25,6 +30,16 @@ func initiated_connection(initiator: Player, partner: Player) -> bool:
 
 func has_initiated_connections(initiator: Player) -> bool:
 	return _partners_by_initiator.has(initiator)
+
+func can_choose_partner(player: Player) -> bool:
+	if not _previous_initiators.has(player):
+		return true
+	if has_initiated_connections(player):
+		return false
+	for initiator in _partners_by_initiator:
+		if initiated_connection(initiator, player):
+			return false
+	return true
 
 
 func protects_last_card(owner: Player, borrower: Player) -> bool:
@@ -66,6 +81,7 @@ func current_card_index(receipt: Dictionary) -> int:
 
 
 func disconnect_player(player: Player) -> void:
+	_previous_initiators.erase(player)
 	_partners_by_initiator.erase(player)
 	for initiator in _partners_by_initiator.keys():
 		var partners: Array = _partners_by_initiator[initiator]
@@ -76,3 +92,4 @@ func disconnect_player(player: Player) -> void:
 
 func clear() -> void:
 	_partners_by_initiator.clear()
+	_previous_initiators.clear()

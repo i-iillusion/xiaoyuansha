@@ -84,6 +84,10 @@ func run() -> void:
 	await verify_shared_uses(game, steve, terry)
 	game.queue_free()
 	await process_frame
+	await verify_whole_strike_and_zhuangbi()
+	await verify_bridge_start()
+	await verify_kill_reward(false)
+	await verify_kill_reward(true)
 	print("RESULT: %d asserts, %d failures" % [checks, failures])
 	quit(1 if failures else 0)
 
@@ -249,3 +253,148 @@ func verify_shared_uses(game: GameManager, terry: Player, owner: Player) -> void
 	var payment = await game._try_paixiong_block(victim, terry)
 	check(payment == GameManager.PaixiongOutcome.PAID and game.deck.discard_top() == arbitrary_cost,
 		"拍胸脯的弃牌可由共享具体牌支付")
+	var crossbow = CardBase.create(CardData.CardSubType.LIANNU)
+	game._claim_equipment_name(crossbow.sub_type, crossbow)
+	owner.determined_cards.append(crossbow)
+	await game.play_card(crossbow.sub_type)
+	check(terry.get_equipment_card("weapon") == crossbow and owner.determined_cards.is_empty(),
+		"可借走已占名的真实武器，替换借牌者自己的武器")
+	var mount = CardBase.create(CardData.CardSubType.MOUNT_PLUS)
+	owner.determined_cards.append(mount)
+	await game.play_card(mount.sub_type)
+	check(terry.get_mount_slots().any(func(slot): return terry.get_equipment_card(slot) == mount)
+		and owner.determined_cards.is_empty(), "共享坐骑真实牌落在借牌者空槽")
+
+
+func verify_whole_strike_and_zhuangbi() -> void:
+	var game = Fixture.new().fixture(self)
+	game.lan_enabled = false
+	var source: Player = game.players[0]
+	var terry: Player = game.players[1]
+	var other: Player = game.players[2]
+	terry.general_name = "泰瑞·谢尔"
+	source.append_hand_card_silent(null)
+	game._corruption_choice_override = func(_p, _batch, _stage, _valid): return -1
+	source.equip_card_to_slot("weapon", CardBase.create(CardData.CardSubType.FANGTIAN_HALBERD))
+	terry.equip_card_to_slot("weapon", CardBase.create(CardData.CardSubType.QINGLONG_BLADE))
+	game._dodge_override = func(): return false
+	game._terry_reflection_override = func(_actor, _source, _effect, _allowed): return 0
+	var before_other = other.hp
+	var strike_targets: Array[Player] = [other, terry]
+	await game.execute_multi_strike(strike_targets, CardData.CardSubType.STRIKE)
+	check(terry.terry_reflection_used and source.hp == 3 and terry.hp == 4 and other.hp == before_other,
+		"整张方天杀反打原出杀者，排在泰瑞前的目标也不受伤")
+	check(game.turn_manager._strike_actors_this_turn.has(terry.seat_index), "反杀以泰瑞作为青龙的用杀者")
+	terry.terry_reflection_used = false
+	source.general_name = "史蒂芬·彼特先斯"
+	for player in [source, terry, other]:
+		player.clear_hand_silent()
+		player.determined_cards.clear()
+		for count in 3:
+			player.append_hand_card_silent(null)
+	game._hand_discard_override = func(snapshot, count, _mandatory): return snapshot.defaults(count)
+	var challengers: Array[Player] = []
+	game._rps_override = func(player):
+		challengers.append(player)
+		return 0 if player == terry else 1
+	var rps_targets: Array[Player] = [terry, other]
+	await game._execute_zhuangbi(rps_targets)
+	check(terry.terry_reflection_used and source.hand_size() == 1 and terry.hand_size() == 2 and other.hand_size() == 2,
+		"原发动者先付一张，改为反弹目标时再付一张")
+	check(challengers == [terry, source, terry, other], "泰瑞作为改发者与原来源和剩余目标猜拳")
+	check(game.turn_manager.current_phase == TurnManager.Phase.PLAY and game._play_actor() == source,
+		"反弹装逼失败后当前史蒂芬继续出牌")
+	game.turn_manager.current_player_idx = terry.seat_index
+	check(game.turn_manager.can_play_card(), "失败没有在泰瑞的回合登记结束阶段")
+	game.turn_manager.current_player_idx = source.seat_index
+	source.append_hand_card_silent(null)
+	terry.terry_reflection_used = false
+	var chain_targets: Array[Player] = [terry]
+	await game._execute_iron_chain(chain_targets)
+	check(source.chained and not terry.chained and terry.terry_reflection_used,
+		"单目标铁索只反弹到原使用者")
+	verify_policy(game, terry, source)
+	game.queue_free()
+	await process_frame
+
+
+func verify_policy(game: GameManager, terry: Player, source: Player) -> void:
+	var view = game._ai_observation(terry)
+	view.mode = GameModes.FREE_FOR_ALL
+	view.response = {"effect": "杀", "targets": [source.seat_index]}
+	check(ResponsePolicy.choose(view, "terry_reflect", [0]) == 0, "乱斗 AI 可反弹伤害牌")
+	view.response.effect = "桃园结义"
+	check(ResponsePolicy.choose(view, "terry_reflect", [0]) == -1, "AI 保留有利的桃园")
+	view.mode = GameModes.CLASSIC
+	view.response.effect = "杀"
+	check(ResponsePolicy.choose(view, "terry_reflect", [0]) == -1, "身份局 AI 不反打身份未明的玩家")
+
+
+func verify_bridge_start() -> void:
+	var bridge = LanGameBridge.new()
+	root.add_child(bridge)
+	var roster: Array[Dictionary] = [
+		{"name": "泰瑞座位", "general": "泰瑞·谢尔"},
+		{"name": "搭档座位", "general": "稻草人"},
+	]
+	check(bridge.start(roster, GameModes.FREE_FOR_ALL, AiActionPacer.Speed.FAST), "两人房主开局成功")
+	var game = bridge.game
+	var terry: Player = game.players[0]
+	var partner: Player = game.players[1]
+	check(terry.max_hp == 1, "两人乱斗泰瑞开局体力上限为一")
+	var token := ""
+	for attempt in 30:
+		await process_frame
+		for control in bridge.snapshot(0).controls:
+			if control.text == "搭档座位" and not control.disabled: token = control.id
+		if not token.is_empty(): break
+	check(not token.is_empty(), "实际回合开始提供共享命令")
+	if not token.is_empty():
+		check(not bridge.submit(1, token), "搭档座位不能使用泰瑞选人令牌")
+		check(bridge.submit(0, token), "泰瑞以正确座位完成选择")
+		check(not bridge.submit(0, token), "已消耗选人令牌不能重放")
+		await process_frame
+		check(game._terry_shared_hands.has_connection(terry, partner), "正常 START 创建两座关系")
+		check(bridge.snapshot(1).shared_hands.size() == 1, "客户端座位收到自己的搭档牌面")
+	game._halt_countdown()
+	bridge.queue_free()
+	await process_frame
+
+
+func verify_kill_reward(terminal: bool) -> void:
+	var game = Fixture.new().fixture(self)
+	game.lan_enabled = false
+	game.game_mode = GameModes.CLASSIC
+	var ally: Player = game.players[0]
+	var terry: Player = game.players[1]
+	var partner: Player = game.players[2]
+	ally.identity = "忠臣"
+	ally.identity_revealed = true
+	terry.general_name = "泰瑞·谢尔"
+	terry.identity = "主公"
+	terry.identity_revealed = true
+	partner.identity = "反贼"
+	game.players[3].identity = "反贼"
+	game.players[4].identity = "内奸"
+	terry.clear_hand_silent()
+	terry.determined_cards.clear()
+	game._terry_shared_hands.connect_players(terry, partner)
+	if terminal:
+		game.players[3].mark_dead()
+		game.players[4].mark_dead()
+	var counts_at_choice: Array[int] = []
+	game._ai_response_override = func(_view, kind, options):
+		if kind == "terry_share":
+			counts_at_choice.append(terry.hand_size())
+			return ally.seat_index if options.has(ally.seat_index) else -1
+		return -1
+	partner.hp = 0
+	await game._resolve_dying(partner, terry, "terry_test")
+	check(partner.is_dead() and terry.hand_size() == 3, "击杀共享反贼照常摸三张")
+	if terminal:
+		check(game._game_over and counts_at_choice.is_empty(), "终局领完奖励直接判胜")
+	else:
+		check(counts_at_choice == [3] and game._terry_shared_hands.has_connection(terry, ally),
+			"对局继续时先领奖，再立即创建新共享")
+	game.queue_free()
+	await process_frame
