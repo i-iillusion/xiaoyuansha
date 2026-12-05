@@ -102,6 +102,7 @@ var _sally_woman_pending: Dictionary = {}
 var _sally_skill_pending: Dictionary = {}
 enum SallySkillOutcome { DECLINED, APPLIED, RESET_TERMINATED, COST_FATAL }
 var _simba_deed_choice_override: Callable = Callable()
+var _reflected_good_deeds_granted := false
 var _simba_emergency_choice_override: Callable = Callable()
 var _tuanfei_end_frames: Dictionary = {}
 var _tuanfei_round_ledger: RoundLedger
@@ -13703,10 +13704,18 @@ func _perform_philipp_lantern_effect(owner: Player) -> int:
 			var newly_sealed: Array[Player] = []
 			for st in seal_targets:
 				if not legal.has(st): continue
-				_philipp_seals[st] = {"source": owner, "turn": turn}
-				st.philipp_sealed = true
-				_on_tony_sealed(st)
-				_public_result("%s 对 %s 的【九莲宝灯】生效" % [owner.player_name, st.player_name])
+				var reflected = await _maybe_reflect_terry_skill(st, owner, "九莲宝灯", current,
+					func(actor: Player, recipient: Player) -> int:
+						_apply_philipp_seal(actor, recipient, owner, turn)
+						newly_sealed.append(recipient)
+						return 1)
+				if reflected == CHOICE_INVALID:
+					result = CHOICE_INVALID
+					break
+				if reflected == 1:
+					result = 1
+					continue
+				_apply_philipp_seal(owner, st, owner, turn)
 				newly_sealed.append(st)
 				result = 1
 			for st in newly_sealed:
@@ -13721,6 +13730,12 @@ func _perform_philipp_lantern_effect(owner: Player) -> int:
 	_restore_input_owner()
 	if owner.is_dead(): _advance_completed_card_play.call_deferred(revision, generation)
 	return result
+
+func _apply_philipp_seal(actor: Player, target: Player, expiry_owner: Player, turn: int) -> void:
+	_philipp_seals[target] = {"source": expiry_owner, "turn": turn}
+	target.philipp_sealed = true
+	_on_tony_sealed(target)
+	_public_result("%s 对 %s 的【九莲宝灯】生效" % [actor.player_name, target.player_name])
 
 func _collect_philipp_han(p: Player) -> void:
 	if not is_instance_valid(p) or not p.is_alive() or p.philipp_han_pending_marks == 0 or p.philipp_sealed:
@@ -18091,10 +18106,14 @@ func _simba_deeds_enabled(p: Player) -> bool:
 	return is_instance_valid(p) and _has_character_body(p) and not p.is_dead() \
 		and p.has_simba_deeds() and not _is_kneeling(p) and _skill_active_for_turn(p, "做好事")
 
+func _can_reclaim_good_deeds(owner: Player) -> bool:
+	return (owner.is_dying() and (_reflected_good_deeds_granted or _simba_deeds_enabled(owner))
+		and not owner.philipp_sealed and not _is_kneeling(owner) and _skill_active_for_turn(owner, "做好事"))
+
 func _good_deed_target_allowed(owner: Player, target: Player, reclaim: bool) -> bool:
 	if target == null or not _has_character_body(target) or target.is_dead() or _is_kneeling(target): return false
 	if not _can_target_body(owner, target) or not _mountain_effect_reaches(_retained_effect_anchor(owner), target): return false
-	if reclaim: return target.good_deed_marks_from(owner) > 0
+	if reclaim: return target.good_deed_marks_from(owner, _simba_deeds_enabled(owner)) > 0
 	return target != owner and target.is_alive()
 
 func _choose_good_deed_target(owner: Player, candidates: Array[Player], reclaim: bool, allowed: Callable) -> int:
@@ -18108,7 +18127,7 @@ func _choose_good_deed_target(owner: Player, candidates: Array[Player], reclaim:
 		var prompt = GoodDeedPrompt.new()
 		var names: Array[String] = []
 		for target in candidates:
-			var marks = target.good_deed_marks_from(owner) if reclaim else target.total_good_deed_marks()
+			var marks = target.good_deed_marks_from(owner, _simba_deeds_enabled(owner)) if reclaim else target.total_good_deed_marks()
 			names.append("%s · 体力%d/%d · 好事%d" % [target.player_name, target.hp, target.max_hp, marks])
 		prompt.setup("回收好事：选择一名角色，确认后回收其全部标记" if reclaim else "做好事：失去1体力，令另一名角色获得1额外体力和1好事", names)
 		var answer = ChoicePromptAnswer.new()
@@ -18171,6 +18190,19 @@ func _perform_good_deed_effect(owner: Player) -> int:
 			else:
 				for recipient in recipients:
 					if not _good_deed_target_allowed(owner, recipient, false): continue
+					var reflected = await _maybe_reflect_terry_skill(recipient, owner, "做好事",
+						func(): return (not _game_over and generation == _dying_lifecycle_generation
+							and turn_manager.same_effect_context(revision) and is_same(_simba_deed_pending, lease)),
+						func(actor: Player, reflected_target: Player) -> int:
+							if reflected_target.hp < reflected_target.max_hp:
+								if not reflected_target.receive_good_deed_from(actor, true): return 1
+								_reflected_good_deeds_granted = true
+								_public_result("%s 反弹【做好事】，%s 获得1额外体力和1好事" % [actor.player_name, reflected_target.player_name])
+							return 1)
+					if reflected == CHOICE_INVALID:
+						result = CHOICE_INVALID
+						break
+					if reflected == 1: continue
 					recipient.receive_good_deed_from(owner)
 					if recipient == target:
 						_history_event("skill", "%s 发动【做好事】：失去1体力，%s获得1额外体力和1好事" % [owner.player_name, recipient.player_name], owner, [recipient])
@@ -18178,17 +18210,18 @@ func _perform_good_deed_effect(owner: Player) -> int:
 						_public_result("%s 因【呼吸】失败触发【做好事】，获得1额外体力和1好事" % recipient.player_name)
 				_sync_all_ui()
 				# SI-Q3: ordinary rescue for the fee starts after granting the effect.
-				var dying = await _resolve_dying(owner, null, "good_deed_cost")
-				if dying == CHOICE_INVALID or generation != _dying_lifecycle_generation or revision != turn_manager.get_context_revision():
-					result = CHOICE_INVALID
-				else:
-					result = 1
+				if result != CHOICE_INVALID:
+					var dying = await _resolve_dying(owner, null, "good_deed_cost")
+					if dying == CHOICE_INVALID or generation != _dying_lifecycle_generation or revision != turn_manager.get_context_revision():
+						result = CHOICE_INVALID
+					else:
+						result = 1
 	if is_same(_simba_deed_pending, lease): _simba_deed_pending = {}
 	_restore_input_owner()
 	return result
 
 func _try_reclaim_good_deeds(owner: Player, allowed: Callable) -> int:
-	while owner.is_dying() and _simba_deeds_enabled(owner) and _skill_active_for_turn(owner, "做好事"):
+	while _can_reclaim_good_deeds(owner):
 		var candidates: Array[Player] = []
 		for target in _character_targets(owner):
 			if _good_deed_target_allowed(owner, target, true): candidates.append(target)
@@ -18197,7 +18230,7 @@ func _try_reclaim_good_deeds(owner: Player, allowed: Callable) -> int:
 		var registry = unit_registry.generation()
 		var space = terrain_markers()
 		var states = candidates.map(func(p): return [p.awakening_revision, p.hp, p.total_good_deed_marks()])
-		var valid = func(): return allowed.call() and _simba_deeds_enabled(owner) and owner.is_dying() \
+		var valid = func(): return allowed.call() and _can_reclaim_good_deeds(owner) \
 			and revision == owner.awakening_revision and registry == unit_registry.generation() and space == terrain_markers() \
 			and candidates.map(func(p): return [p.awakening_revision, p.hp, p.total_good_deed_marks()]) == states
 		var selected = await _choose_good_deed_target(owner, candidates, true, valid)
@@ -18217,14 +18250,14 @@ func _resolve_reclaim_good_deed_step(owner: Player, target: Player, allowed: Cal
 	if ei_gd == CHOICE_INVALID or not valid.call(): return CHOICE_INVALID
 	if ei_gd == 1: return 2
 	var hp_protected = _sally_hp_is_protected(target)
-	var amount = owner.reclaim_good_deeds_from_source(owner, target, hp_protected)
+	var amount = owner.reclaim_good_deeds_from_source(owner, target, hp_protected, _simba_deeds_enabled(owner))
 	var target_result = "其体力受【抽烟】保护" if hp_protected else "扣除其%d体力" % amount
 	_history_event("skill", "%s 回收%s的%d个【好事】：%s，自己回复%d体力" % [owner.player_name, target.player_name, amount, target_result, amount], owner, [target])
 	var extra_gd_reclaim: Array[Player] = []
 	var lose_gdr = func(t: Player) -> int:
 		if not _good_deed_target_allowed(owner, t, true): return 0
 		var t_prot = _sally_hp_is_protected(t)
-		owner.reclaim_good_deeds_from_source(owner, t, t_prot)
+		owner.reclaim_good_deeds_from_source(owner, t, t_prot, _simba_deeds_enabled(owner))
 		if t.is_dying(): extra_gd_reclaim.append(t)
 		return 1
 	if await _check_tim_breath(owner, "做好事", [target], lose_gdr) == CHOICE_INVALID or not allowed.call(): return CHOICE_INVALID
@@ -19098,6 +19131,14 @@ func _maybe_meiyong_pending(p: Player, owner: int) -> int:
 		if not granted_targets.has(t): granted_targets.append(t)
 		return 1
 	if await _check_tim_breath(p, "烂忠厚", granted_targets, lose_lzh) == CHOICE_INVALID or not valid.call(): return CHOICE_INVALID
+	if chosen_option == 1:
+		var redirected: Array[Player] = [chosen_target]
+		var reflected = await _maybe_reflect_terry_skill(chosen_target, p, "烂忠厚", valid,
+			func(_actor: Player, recipient: Player) -> int:
+				redirected[0] = recipient
+				return 1)
+		if reflected == CHOICE_INVALID or not valid.call(): return CHOICE_INVALID
+		chosen_target = redirected[0]
 	for gt in granted_targets.slice(1):
 		if not valid.call() or not _meiyong_target_valid(p, gt, chosen_option): continue
 		if chosen_option == 0:
@@ -19114,7 +19155,8 @@ func _maybe_meiyong_pending(p: Player, owner: int) -> int:
 		1:
 			turn_manager.granted_draw_target_idx = chosen_target.seat_index
 			turn_manager.granted_draw_completed = true
-			if await _run_meiyong_granted_nonplay(p, chosen_target, owner, TurnManager.Phase.DRAW) == CHOICE_INVALID: return CHOICE_INVALID
+			if await _run_meiyong_granted_nonplay(p, chosen_target, owner, TurnManager.Phase.DRAW, chosen_target == p) == CHOICE_INVALID:
+				return CHOICE_INVALID
 		2:
 			turn_manager.granted_play_target_idx = chosen_target.seat_index
 			turn_manager.granted_play_completed = true
@@ -19123,8 +19165,9 @@ func _maybe_meiyong_pending(p: Player, owner: int) -> int:
 	_sync_all_ui()
 	return 1
 
-func _run_meiyong_granted_nonplay(source: Player, target: Player, owner: int, phase: TurnManager.Phase) -> int:
-	var frame = turn_manager.begin_standalone_phase(TargetIdentity.key_for(players, unit_registry, target), phase)
+func _run_meiyong_granted_nonplay(source: Player, target: Player, owner: int, phase: TurnManager.Phase,
+		allow_current_actor := false) -> int:
+	var frame = turn_manager.begin_standalone_phase(TargetIdentity.key_for(players, unit_registry, target), phase, allow_current_actor)
 	if frame.is_empty(): return CHOICE_INVALID
 	var revision: int = frame.revision
 	var source_general = source.general_name
@@ -21157,6 +21200,7 @@ func reset_game_over_state():
 	_release_all_extra_turn_waiters()
 	for target in _philipp_seals: target.philipp_sealed = false
 	_philipp_seals.clear()
+	_reflected_good_deeds_granted = false
 	for target in _tim_penalties: target.tim_equip_nullified = false
 	_tim_penalties.clear()
 	_tim_penalty_pending = {}

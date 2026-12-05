@@ -430,34 +430,46 @@ var simba_emergency_enabled := false
 var tuanfei_extra_draws: int = 0
 var good_deed_marks: int = 0
 var steve_good_deed_marks: int = 0
+var reflected_good_deed_marks: Dictionary[int, int] = {}
 
 func total_good_deed_marks() -> int:
-	return good_deed_marks + steve_good_deed_marks
+	var amount = good_deed_marks + steve_good_deed_marks
+	for count in reflected_good_deed_marks.values(): amount += count
+	return amount
 
 func _good_deed_giver_is_steve(giver: Player) -> bool:
 	return is_instance_valid(giver) and giver.steve_learning_enabled and giver.general_name == "史蒂夫·UB"
 
-func good_deed_marks_from(giver: Player) -> int:
-	return steve_good_deed_marks if _good_deed_giver_is_steve(giver) else good_deed_marks
+func good_deed_marks_from(giver: Player, include_regular := true) -> int:
+	var amount = reflected_good_deed_marks.get(giver.get_instance_id(), 0)
+	if include_regular:
+		amount += steve_good_deed_marks if _good_deed_giver_is_steve(giver) else good_deed_marks
+	return amount
 
-func receive_good_deed_from(giver: Player) -> bool:
+func receive_good_deed_from(giver: Player, reflected := false) -> bool:
 	if is_dead() or unit_disappeared: return false
-	if _good_deed_giver_is_steve(giver):
+	if reflected:
+		var giver_id = giver.get_instance_id()
+		reflected_good_deed_marks = reflected_good_deed_marks.duplicate()
+		reflected_good_deed_marks[giver_id] = reflected_good_deed_marks.get(giver_id, 0) + 1
+	elif _good_deed_giver_is_steve(giver):
 		steve_good_deed_marks += 1
 	else:
 		good_deed_marks += 1
 	hp += 1
 	return true
 
-func reclaim_good_deeds_from_source(giver: Player, target: Player, protect_target_hp: bool = false) -> int:
+func reclaim_good_deeds_from_source(giver: Player, target: Player, protect_target_hp: bool = false, include_regular := true) -> int:
 	if is_dead() or unit_disappeared or not is_instance_valid(target) \
 			or target.is_dead() or target.unit_disappeared:
 		return 0
-	var from_steve := _good_deed_giver_is_steve(giver)
-	var amount := target.steve_good_deed_marks if from_steve else target.good_deed_marks
+	var amount := target.good_deed_marks_from(giver, include_regular)
 	if amount <= 0: return 0
-	if from_steve: target.steve_good_deed_marks = 0
-	else: target.good_deed_marks = 0
+	if include_regular:
+		if _good_deed_giver_is_steve(giver): target.steve_good_deed_marks = 0
+		else: target.good_deed_marks = 0
+	target.reflected_good_deed_marks = target.reflected_good_deed_marks.duplicate()
+	target.reflected_good_deed_marks.erase(giver.get_instance_id())
 	if not protect_target_hp: target.lose_hp(amount)
 	heal(amount)
 	return amount
@@ -548,6 +560,7 @@ const GENERAL_STATE_FIELDS = ["general_name", "gender", "awoken", "sally_first_d
 	"awake_choice", "awaken_effects_applied", "kneeling", "kneel_used", "terry_reflection_used", "facedown", "shensu_penalty",
 	"shensu_used_this_turn", "shensu_postponed_penalty", "prep_tokens", "fire_dragon_eggs", "jim_mountains_started", "jim_rebuild_pending",
 	"farm_empty_fields", "farm_good_fields", "farm_action_turn", "farm_hand_actions", "wrestle_round", "spy_used", "good_deed_marks", "steve_good_deed_marks", "tuanfei_extra_draws", "heinrich_meme_uses",
+	"reflected_good_deed_marks",
 	"philipp_han_marks", "philipp_han_pending_marks", "philipp_han_paid_turn", "philipp_english_round", "nathaniel_slim", "nathaniel_extra_draw",
 	"nathaniel_wine_loss_turn", "nathaniel_wine_rescue_pending", "nathaniel_auto_wine_bonus", "steve_native_nathaniel_form",
 	"jack_prestige", "jack_revenge_source_id", "_benny_damage_counts",

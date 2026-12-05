@@ -146,7 +146,7 @@ var _standalone_play_frame: Dictionary = {}
 func begin_standalone_play(actor: Variant) -> Dictionary:
 	return begin_standalone_phase(actor, Phase.PLAY)
 
-func begin_standalone_phase(actor: Variant, phase: Phase) -> Dictionary:
+func begin_standalone_phase(actor: Variant, phase: Phase, allow_current_actor := false) -> Dictionary:
 	if current_phase != Phase.START or not _standalone_play_frame.is_empty(): return {}
 	if typeof(actor) == TYPE_INT:
 		if actor < 0 or actor >= player_count: return {}
@@ -154,7 +154,8 @@ func begin_standalone_phase(actor: Variant, phase: Phase) -> Dictionary:
 		if actor.is_empty() or not actor_exists.is_valid() or not actor_exists.call(actor): return {}
 	else: return {}
 	var source = get_turn_actor_key()
-	if typeof(actor) == typeof(source) and actor == source: return {}
+	if typeof(actor) == typeof(source) and actor == source and (not allow_current_actor or phase != Phase.DRAW):
+		return {}
 	if phase not in [Phase.JUDGE, Phase.DRAW, Phase.PLAY]: return {}
 	var frame = {"source": current_player_idx, "turn": turn_id, "actor": actor, "phase": phase, "completed": false}
 	_standalone_play_frame = frame

@@ -87,6 +87,8 @@ func run() -> void:
 	await verify_whole_strike_and_zhuangbi()
 	await verify_reflected_paid_skills()
 	await verify_reflected_transfers_and_follower()
+	await verify_reflected_gift_and_good_deed()
+	await verify_reflected_lantern()
 	await verify_bridge_start()
 	await verify_kill_reward(false)
 	await verify_kill_reward(true)
@@ -463,6 +465,97 @@ func verify_reflected_transfers_and_follower() -> void:
 	check(not order.is_empty() and bridge.submit(terry.seat_index, order)
 		and benny.hand_size() == 0 and other.hp == 3 and game.benny_follower_owner_seat(benny) == -1,
 		"Q49 本尼按令付牌，反弹标记在命令中消耗")
+	bridge.game = null
+	bridge.queue_free()
+	game.queue_free()
+	await process_frame
+
+
+func verify_reflected_gift_and_good_deed() -> void:
+	var game = Fixture.new().fixture(self)
+	game.lan_enabled = false
+	var max_player: Player = game.players[0]
+	var terry: Player = game.players[1]
+	var simba: Player = game.players[2]
+	max_player.general_name = "麦克斯·欧尼斯特"
+	terry.general_name = "泰瑞·谢尔"
+	terry.max_hp = 4
+	game._corruption_choice_override = func(_actor, _batch, _stage, _allowed): return -1
+	game._terry_reflection_override = func(_actor, _source, _effect, _allowed): return 0
+	game._meiyong_override = func(): return true
+	game._meiyong_option_override = func(): return 1
+	game._meiyong_target_override = func(): return terry
+	var turn: TurnManager = game.turn_manager
+	turn.phase_changed.disconnect(game._on_phase_changed)
+	turn.current_phase = TurnManager.Phase.START
+	var granted = await game._maybe_meiyong(max_player)
+	check(granted == 1 and terry.terry_reflection_used
+		and max_player.hand_size() == 3 and terry.hand_size() == 0,
+		"Q50 麦克斯保留技能奖励并实际执行获赠摸牌 %s" % [str([granted, terry.terry_reflection_used, max_player.hand_size(), terry.hand_size()])])
+	check(turn.current_phase == TurnManager.Phase.START and turn.granted_draw_completed,
+		"Q50 获赠摸牌返回 START 并记录已结算")
+	turn.current_phase = TurnManager.Phase.DRAW
+	await game._do_draw(max_player.seat_index)
+	check(max_player.hand_size() == 3 and terry.hand_size() == 0 and turn.current_phase == TurnManager.Phase.PLAY,
+		"Q50 麦克斯跳过随后正常摸牌 %s" % [str([max_player.hand_size(), terry.hand_size(), turn.current_phase])])
+
+	simba.general_name = "辛巴·古德曼"
+	simba.simba_good_deeds_enabled = true
+	simba.max_hp = 5
+	simba.hp = 3
+	simba.good_deed_marks = 1
+	turn.current_player_idx = simba.seat_index
+	turn.play_actor_idx = simba.seat_index
+	terry.terry_reflection_used = false
+	game._simba_deed_choice_override = func(_actor, candidates, reclaim, _allowed):
+		return candidates.find(simba if reclaim else terry)
+	check(await game._perform_good_deed(simba) == 1 and simba.hp == 3 and simba.good_deed_marks_from(terry, false) == 1
+		and terry.total_good_deed_marks() == 0, "Q51 辛巴付费后被反弹，回复一体力并获得泰瑞标记")
+	terry.hp = 0
+	await game._resolve_dying(terry, null, "terry_q51")
+	check(terry.hp == 1 and simba.hp == 2 and simba.total_good_deed_marks() == 1 and simba.good_deed_marks_from(terry, false) == 0,
+		"Q51 泰瑞实际用回收获救，仅消耗自己反弹的标记")
+	terry.terry_reflection_used = false
+	simba.hp = 6
+	check(await game._perform_good_deed(simba) == 1 and simba.hp == 5 and simba.total_good_deed_marks() == 1
+		and terry.terry_reflection_used and terry.hp == 1 and terry.total_good_deed_marks() == 0,
+		"Q51 辛巴支付后仍满血，反弹无回复、无标记")
+	game.queue_free()
+	await process_frame
+
+
+func verify_reflected_lantern() -> void:
+	var game = Fixture.new().fixture(self)
+	var philipp: Player = game.players[0]
+	var terry: Player = game.players[1]
+	var rescuer: Player = game.players[2]
+	philipp.general_name = "菲利普·霓虹"
+	philipp.philipp_lantern_enabled = true
+	terry.general_name = "泰瑞·谢尔"
+	for _card in 6: rescuer.append_hand_card_silent(null)
+	game._rescue_choice_override = func(actor, dying, _options):
+		return CardData.CardSubType.PEACH if actor == rescuer and dying == philipp else -1
+	game._terry_reflection_override = func(_actor, _source, _effect, _allowed): return 0
+	var bridge = LanGameBridge.new()
+	root.add_child(bridge)
+	bridge.game = game
+	var completed: Array = []
+	var lantern_cases = preload("res://Test/i05_philipp_lantern_cases.gd").new()
+	lantern_cases.launch(game, philipp, completed)
+	await process_frame
+	var controls = preload("res://Test/i05_sally_smoking_action_cases.gd").new()
+	var token = controls.token(bridge, philipp.seat_index, terry.player_name)
+	check(not token.is_empty() and bridge.submit(philipp.seat_index, token), "Q52 菲利普在真实选人窗口确认")
+	await process_frame
+	check(completed == [1] and philipp.hp == 1 and philipp.philipp_sealed and not terry.philipp_sealed
+		and terry.terry_reflection_used and rescuer.hand_size() == 0,
+		"Q52 菲利普支付九体力并获救后，反弹令菲利普被封锁 %s" % [str([completed, philipp.hp, philipp.philipp_sealed, terry.philipp_sealed, terry.terry_reflection_used, rescuer.hand_size()])])
+	game.turn_manager.turn_id += 1
+	game._expire_philipp_seals(terry, false)
+	check(philipp.philipp_sealed, "Q52 轮到泰瑞时仍封锁")
+	game.turn_manager.turn_id += 1
+	game._expire_philipp_seals(philipp, false)
+	check(not philipp.philipp_sealed, "Q52 再次轮到菲利普时解除")
 	bridge.game = null
 	bridge.queue_free()
 	game.queue_free()
