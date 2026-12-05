@@ -5257,16 +5257,18 @@ func _execute_single_strike(p: Player, target: Player, card: CardBase, sub: Card
 
 var _terry_reflection_override: Callable
 
-func _can_terry_reflect(actor: Player, source: Player) -> bool:
+func _can_terry_reflect(actor: Player, source: Player, allow_dying := false) -> bool:
 	return (not _game_over and is_instance_valid(source) and source != actor and _has_character_body(source)
-		and not source.is_dead() and players.has(actor) and actor.is_alive() and not actor.philipp_sealed
+		and not source.is_dead() and players.has(actor)
+		and (actor.is_alive() or (allow_dying and actor.is_dying())) and not actor.philipp_sealed
 		and not _is_kneeling(actor) and not actor.terry_reflection_used and _skill_active_for_turn(actor, "那是你！")
 		and (actor.has_general_skill("泰瑞·谢尔") or actor.has_steve_borrowed_skill("那是你！")))
 
-func _confirm_terry_reflection(actor: Player, source: Player, effect_name: String, current: Callable) -> int:
-	if not _can_terry_reflect(actor, source): return 0
+func _confirm_terry_reflection(actor: Player, source: Player, effect_name: String, current: Callable, allow_dying := false) -> int:
+	if not _can_terry_reflect(actor, source, allow_dying): return 0
 	var reset = actor.general_reset_revision
-	var allowed = func(): return current.call() and actor.general_reset_revision == reset and _can_terry_reflect(actor, source)
+	var allowed = func():
+		return current.call() and actor.general_reset_revision == reset and _can_terry_reflect(actor, source, allow_dying)
 	var choice = -1
 	if _terry_reflection_override.is_valid():
 		choice = await _terry_reflection_override.call(actor, source, effect_name, allowed)
@@ -5287,14 +5289,14 @@ func _confirm_terry_reflection(actor: Player, source: Player, effect_name: Strin
 
 # For targeted skills whose original payment already covers the rebound.
 func _maybe_reflect_terry_skill(target: Player, source: Player, skill: String, current: Callable, apply: Callable) -> int:
-	if not _can_terry_reflect(target, source): return 0
+	if not _can_terry_reflect(target, source, skill == "急救"): return 0
 	return await _run_steve_borrowed_effect(target, "那是你！",
 		_resolve_terry_skill_reflection.bind(target, source, skill, current, apply))
 
 func _resolve_terry_skill_reflection(actor: Player, source: Player, skill: String, current: Callable, apply: Callable) -> int:
 	var generation = _dying_lifecycle_generation
 	var revision = turn_manager.get_context_revision()
-	var confirmed = await _confirm_terry_reflection(actor, source, skill, current)
+	var confirmed = await _confirm_terry_reflection(actor, source, skill, current, skill == "急救")
 	if confirmed != 1: return confirmed
 	var active = func():
 		return (not _game_over and generation == _dying_lifecycle_generation
@@ -18081,13 +18083,25 @@ func _execute_paipian_effect(p: Player, targets: Array[Player]) -> int:
 				_restore_input_owner()
 				return CHOICE_INVALID
 			_history_event("skill","%s 发动【拍片】：弃置1张手牌，令两名角色各回复1体力" % p.player_name,p,audience)
-			for target in audience:
-				var immune = await _peter_ignore_effect(target,audience,"paipian",valid,false)
+			var recipients: Array[Player] = audience.duplicate()
+			var healers: Dictionary[Player, Player] = {}
+			for index in audience.size():
+				var reflected = await _maybe_reflect_terry_skill(audience[index], p, "拍片", valid,
+					func(actor: Player, target: Player) -> int:
+						recipients[index] = target
+						healers[target] = actor
+						return 1)
+				if reflected == CHOICE_INVALID:
+					result = CHOICE_INVALID
+					break
+			for target in recipients:
+				if result == CHOICE_INVALID: break
+				var immune = await _peter_ignore_effect(target,recipients,"paipian",valid,false)
 				if immune == CHOICE_INVALID or not valid.call(): result = CHOICE_INVALID; break
 				if immune != 1:
 					var before = target.hp
 					target.heal(1)
-					_history_event("heal","%s 因【拍片】回复%d体力" % [target.player_name,target.hp-before],p,[target])
+					_history_event("heal","%s 因【拍片】回复%d体力" % [target.player_name,target.hp-before],healers.get(target, p),[target])
 			_sync_all_ui()
 	elif not intercepted[0] and paid != HandDiscardOutcome.DECLINED: result = CHOICE_INVALID
 	if is_same(_paipian_pending,lease): _paipian_pending = {}
@@ -18162,7 +18176,15 @@ func _resolve_simba_emergency_owner(owner: Player, target: Player, generation: i
 	if _game_over or owner.is_dead():
 		# Q17: resume the original victim's rescue without a grant.
 		return 2
-	if _has_character_body(target) and not target.is_dead():
+	var current = func():
+		return (not _game_over and generation == _dying_lifecycle_generation
+			and turn_manager.same_effect_context(revision) and not owner.is_dead() and _has_character_body(target))
+	var reflected = await _maybe_reflect_terry_skill(target, owner, "急救", current,
+		func(actor: Player, recipient: Player) -> int:
+			_grant_reflected_good_deed(actor, recipient, "急救")
+			return 1)
+	if reflected == CHOICE_INVALID: return CHOICE_INVALID
+	if reflected == 0 and _has_character_body(target) and not target.is_dead():
 		target.receive_good_deed_from(owner)
 		_history_event("skill", "%s 发动【急救】：失去1体力，%s获得1额外体力和1好事" % [owner.player_name, target.player_name], owner, [target])
 	_sync_all_ui()
@@ -18182,6 +18204,11 @@ func _simba_deeds_enabled(p: Player) -> bool:
 func _can_reclaim_good_deeds(owner: Player) -> bool:
 	return (owner.is_dying() and (_reflected_good_deeds_granted or _simba_deeds_enabled(owner))
 		and not owner.philipp_sealed and not _is_kneeling(owner) and _skill_active_for_turn(owner, "做好事"))
+
+func _grant_reflected_good_deed(actor: Player, recipient: Player, skill: String) -> void:
+	if not recipient.receive_good_deed_from(actor, true): return
+	_reflected_good_deeds_granted = true
+	_public_result("%s 反弹【%s】，%s 获得1额外体力和1好事" % [actor.player_name, skill, recipient.player_name])
 
 func _good_deed_target_allowed(owner: Player, target: Player, reclaim: bool) -> bool:
 	if target == null or not _has_character_body(target) or target.is_dead() or _is_kneeling(target): return false
@@ -18268,9 +18295,7 @@ func _perform_good_deed_effect(owner: Player) -> int:
 							and turn_manager.same_effect_context(revision) and is_same(_simba_deed_pending, lease)),
 						func(actor: Player, reflected_target: Player) -> int:
 							if reflected_target.hp < reflected_target.max_hp:
-								if not reflected_target.receive_good_deed_from(actor, true): return 1
-								_reflected_good_deeds_granted = true
-								_public_result("%s 反弹【做好事】，%s 获得1额外体力和1好事" % [actor.player_name, reflected_target.player_name])
+								_grant_reflected_good_deed(actor, reflected_target, "做好事")
 							return 1)
 					if reflected == CHOICE_INVALID:
 						result = CHOICE_INVALID

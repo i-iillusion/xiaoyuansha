@@ -92,7 +92,9 @@ func run() -> void:
 	await verify_reflected_judge_play_and_contests()
 	await verify_reflected_speech()
 	await verify_reflected_spy_and_slander()
+	await verify_reflected_filming_and_emergency()
 	await verify_bridge_start()
+	await verify_opening_health_matrix()
 	await verify_kill_reward(false)
 	await verify_kill_reward(true)
 	print("RESULT: %d asserts, %d failures" % [checks, failures])
@@ -733,6 +735,65 @@ func verify_reflected_spy_and_slander() -> void:
 	await process_frame
 
 
+func verify_reflected_filming_and_emergency() -> void:
+	var game = Fixture.new().fixture(self)
+	var sunny: Player = game.players[0]
+	var terry: Player = game.players[1]
+	var other: Player = game.players[2]
+	var simba: Player = game.players[3]
+	sunny.general_name = "桑尼·斯派"
+	terry.general_name = "泰瑞·谢尔"
+	sunny.hp = 2
+	terry.hp = 2
+	other.hp = 2
+	var fee = CardBase.create(CardData.CardSubType.DODGE)
+	sunny.determined_cards.append(fee)
+	game._hand_discard_override = func(snapshot, count, _mandatory): return snapshot.defaults(count)
+	game._terry_reflection_override = func(_actor, _source, _effect, _allowed): return 0
+	var targets: Array[Player] = [terry, other]
+	check(await game._execute_paipian(sunny, targets) == 1 and terry.terry_reflection_used
+		and sunny.hp == 3 and other.hp == 3 and terry.hp == 2 and game.deck._discard.count(fee) == 1,
+		"Q59 拍片只收原费用，桑尼和另一目标各回复一点")
+
+	simba.general_name = "辛巴·古德曼"
+	simba.simba_emergency_enabled = true
+	simba.hp = 3
+	terry.hp = 1
+	terry.terry_reflection_used = false
+	game._terry_reflection_override = Callable()
+	game._simba_emergency_choice_override = func(_owner, _victim, _allowed): return 0
+	game._simba_deed_choice_override = func(_owner, _candidates, _reclaim, _allowed): return -1
+	other.append_hand_card_silent(null)
+	var rescue_hp: Array[int] = []
+	game._rescue_choice_override = func(rescuer, dying, _options):
+		if dying != terry or rescuer != other: return -1
+		rescue_hp.append(dying.hp)
+		return CardData.CardSubType.PEACH
+	var bridge = LanGameBridge.new()
+	root.add_child(bridge)
+	bridge.game = game
+	var completed: Array = []
+	var resolve_hit = func():
+		completed.append(await game._deal_damage(sunny, terry, 1, EffectChain.DamageType.PHYSICAL))
+	resolve_hit.call()
+	await process_frame
+	var controls = preload("res://Test/i05_sally_smoking_action_cases.gd").new()
+	var token = controls.token(bridge, terry.seat_index, "反弹")
+	check(terry.is_dying() and simba.hp == 2 and rescue_hp.is_empty() and not token.is_empty(),
+		"Q60 泰瑞处于零体力，普通求救前出现反弹按钮")
+	check(not token.is_empty() and not bridge.submit(simba.seat_index, token) and bridge.submit(terry.seat_index, token),
+		"Q60 濒死泰瑞能提交真实反弹命令")
+	await process_frame
+	check(completed.size() == 1 and terry.terry_reflection_used and terry.hp == 1
+		and rescue_hp == [0] and other.hand_size() == 0 and terry.total_good_deed_marks() == 0
+		and simba.hp == 3 and simba.good_deed_marks_from(terry, false) == 1,
+		"Q60 急救令辛巴回复并拿到泰瑞标记，泰瑞仍需普通桃救回")
+	bridge.game = null
+	bridge.queue_free()
+	game.queue_free()
+	await process_frame
+
+
 func verify_policy(game: GameManager, terry: Player, source: Player) -> void:
 	var view = game._ai_observation(terry)
 	view.mode = GameModes.FREE_FOR_ALL
@@ -773,6 +834,47 @@ func verify_bridge_start() -> void:
 		check(bridge.snapshot(1).shared_hands.size() == 1, "客户端座位收到自己的搭档牌面")
 	game._halt_countdown()
 	bridge.queue_free()
+	await process_frame
+
+
+func verify_opening_health_matrix() -> void:
+	for count in range(3, 11): # The two-player room already has an opening/command test.
+		var bridge = LanGameBridge.new()
+		root.add_child(bridge)
+		var roster: Array[Dictionary] = []
+		for index in count:
+			roster.append({"name": "座位%d" % index, "general": "泰瑞·谢尔" if index == count - 1 else "稻草人"})
+		var started = bridge.start(roster, GameModes.FREE_FOR_ALL, AiActionPacer.Speed.FAST)
+		check(started, "%d 人房主开局" % count)
+		if started:
+			var terry: Player = bridge.game.players.back()
+			check(terry.hp == count - 1 and terry.max_hp == count - 1,
+				"%d 人乱斗房主按固定开局人数设置泰瑞体力" % count)
+			bridge.game._halt_countdown()
+		bridge.queue_free()
+		await process_frame
+	var starting = [GameManager.selected_players, GameManager.selected_mode, GameManager.selected_general,
+		GameManager.random_general, GameManager.random_identity]
+	GameManager.selected_players = 5
+	GameManager.selected_mode = GameModes.CLASSIC
+	GameManager.selected_general = "泰瑞·谢尔"
+	GameManager.random_general = false
+	GameManager.random_identity = false
+	var game = preload("res://Scenes/Game.tscn").instantiate()
+	game.auto_start = false
+	root.add_child(game)
+	game.start_game()
+	var lord: Player = game.players[0]
+	check(lord.identity == "主公" and lord.general_name == "泰瑞·谢尔"
+		and lord.hp == 5 and lord.max_hp == 5 and lord.identity_max_hp_bonus == 1,
+		"五人原生身份局泰瑞主公在四点基础上获得身份加成")
+	GameManager.selected_players = starting[0]
+	GameManager.selected_mode = starting[1]
+	GameManager.selected_general = starting[2]
+	GameManager.random_general = starting[3]
+	GameManager.random_identity = starting[4]
+	game._halt_countdown()
+	game.queue_free()
 	await process_frame
 
 
