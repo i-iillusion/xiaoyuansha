@@ -50,7 +50,7 @@ const BENNY_SKILL_LOSS_TARGETS = {
 	# 肉林生效时不累计中伤，封锁时由系统直接扣上限。
 	"纳撒尼尔·艾尔可霍": [],
 	"卢卡斯·托克": ["等一下听我说"],
-	"泰瑞·谢尔": ["共享"],
+	"泰瑞·谢尔": ["共享", "那是你！"],
 }
 var _benny_skill_losses: Dictionary = {}
 var _benny_followers: Dictionary[Player, Player] = {}
@@ -14715,6 +14715,23 @@ func _try_benny_slander_effect(record: DamageRecord) -> int:
 	var intercepted = await _check_confirmed_skill_ei(source, "恶意中伤他人", valid)
 	if intercepted == 1: return 0
 	if intercepted == CHOICE_INVALID or not valid.call(): return CHOICE_INVALID
+	var reflected = await _maybe_reflect_terry_skill(target, source, "恶意中伤他人", valid,
+		func(actor: Player, recipient: Player) -> int:
+			source.consume_benny_slander(target)
+			var same_effect = func():
+				return (not _game_over and generation == _dying_lifecycle_generation
+					and turn_manager.same_effect_context(revision) and recipient.is_alive() and recipient.max_hp > 0)
+			return await _settle_benny_slander_target(actor, recipient, same_effect, true))
+	if reflected != 0:
+		_restore_input_owner()
+		return reflected
+	return await _settle_benny_slander_target(source, target, valid)
+
+func _settle_benny_slander_target(source: Player, target: Player, valid: Callable, reflected := false) -> int:
+	if not valid.call(): return CHOICE_INVALID
+	var revision = turn_manager.get_context_revision()
+	var generation = _dying_lifecycle_generation
+	var target_reset = target.general_reset_revision
 	var skills = _benny_supported_skill_losses(target)
 	var selected := 0
 	if _is_human(target) and not target.philipp_sealed:
@@ -14729,7 +14746,8 @@ func _try_benny_slander_effect(record: DamageRecord) -> int:
 	# BN-Q11: the target cannot cancel; expiry chooses max HP loss.
 	var lost = "" if selected <= 0 else skills[selected - 1]
 	var lost_borrowed_sao = lost == "学习" and target.has_steve_borrowed_skill("苕")
-	if not _commit_benny_slander_choice(source, target, lost): return CHOICE_INVALID
+	var applied = _apply_benny_slander_choice(target, lost) if reflected else _commit_benny_slander_choice(source, target, lost)
+	if not applied: return CHOICE_INVALID
 	var outcome = "失去1点体力上限" if lost.is_empty() else "暂失【%s】" % lost
 	_public_result("%s 发动【恶意中伤他人】，%s %s" % [source.player_name, target.player_name, outcome])
 	if lost == "苕" or lost_borrowed_sao:
@@ -14741,7 +14759,7 @@ func _try_benny_slander_effect(record: DamageRecord) -> int:
 			return CHOICE_INVALID
 	if target.max_hp == 0 and await _resolve_dying(target, source, "benny_zero_max_hp") == CHOICE_INVALID:
 		return CHOICE_INVALID
-	if await _check_tim_breath(source, "恶意中伤他人", [target], _tim_breath_slander_lose) == CHOICE_INVALID:
+	if not reflected and await _check_tim_breath(source, "恶意中伤他人", [target], _tim_breath_slander_lose) == CHOICE_INVALID:
 		return CHOICE_INVALID
 	return 1
 
@@ -14763,11 +14781,16 @@ func _commit_benny_slander_choice(source: Player, target: Player, lost_skill: St
 			or not _skill_active_for_turn(source, "恶意中伤他人") \
 			or not source.has_benny_slander() or source.benny_damage_count(target) < 2:
 		return false
+	if not _apply_benny_slander_choice(target, lost_skill): return false
+	source.consume_benny_slander(target)
+	_sync_all_ui()
+	return true
+
+func _apply_benny_slander_choice(target: Player, lost_skill: String) -> bool:
 	if lost_skill.is_empty():
 		if target.max_hp <= 0: return false
 	elif not _apply_benny_skill_loss(target, lost_skill):
 		return false
-	source.consume_benny_slander(target)
 	if lost_skill.is_empty():
 		target.max_hp -= 1
 		target.hp = mini(target.hp, target.max_hp)
@@ -14927,9 +14950,6 @@ func _perform_benny_speech_effect(source: Player, ai_target: Player = null) -> i
 	if intercepted == 1: return 0
 	if intercepted == CHOICE_INVALID or not valid.call(): return CHOICE_INVALID
 	if not _benny_speech_candidates(source).has(target): return CHOICE_INVALID
-	var target_reset = target.general_reset_revision
-	var round_valid = func():
-		return valid.call() and _paid_skill_target_allowed(source, target) and target.general_reset_revision == target_reset
 	var borrowed = source.has_steve_borrowed_skill("科学演讲")
 	turn_manager.set_phase_skill_used("benny_speech", true, source.seat_index)
 	var speech_targets: Array[Player] = [target]
@@ -14951,6 +14971,21 @@ func _perform_benny_speech_effect(source: Player, ai_target: Player = null) -> i
 		if not is_instance_valid(sp_t) or not sp_t.is_alive() or not _paid_skill_target_allowed(source, sp_t): continue
 		var sp_reset = sp_t.general_reset_revision
 		var sp_valid = func(): return valid.call() and _paid_skill_target_allowed(source, sp_t) and sp_t.general_reset_revision == sp_reset
+		var reflected = await _maybe_reflect_terry_skill(sp_t, source, "科学演讲", sp_valid,
+			func(actor: Player, recipient: Player) -> int:
+				var can_contest = func(): return current.call() and actor.is_alive() and recipient.is_alive()
+				if not can_contest.call(): return 1
+				var contest = await _do_ping_dian(actor, recipient, can_contest)
+				if contest == RPS_INVALID or not can_contest.call(): return CHOICE_INVALID
+				if contest == RPS_WIN:
+					recipient.hp = 0
+					_sync_all_ui()
+					if await _resolve_dying(recipient, actor, "benny_speech") == CHOICE_INVALID: return CHOICE_INVALID
+				return 1)
+		if reflected != 0:
+			_sync_all_ui()
+			_restore_input_owner()
+			return reflected
 		var result = await _do_ping_dian(source, sp_t, sp_valid)
 		if result == RPS_INVALID or not sp_valid.call(): return CHOICE_INVALID
 		if result == RPS_LOSE:
@@ -15293,8 +15328,14 @@ func _resolve_benny_spy(body: Player, same_play: Callable) -> void:
 				choose_manually = false
 				selected = 0
 		recipients.append(candidates.pop_at(selected))
-	if current.call() and _commit_spy(body, recipients) == 1:
-		await _learn_steve_skill(body, "间谍")
+	if not current.call(): return
+	var reflected = await _try_reflect_spy(body, recipients, current)
+	if reflected != 0:
+		if reflected == 1:
+			body.spy_used = true
+			await _learn_steve_skill(body, "间谍")
+		return
+	if _commit_spy(body, recipients) == 1: await _learn_steve_skill(body, "间谍")
 
 func _resolve_benny_trick_order(body: Player, target: Player, sub: int, same_play: Callable, revision: int) -> void:
 	var is_snatch = sub == CardData.CardSubType.SNATCH
@@ -16535,6 +16576,11 @@ func _perform_spy_with_breath_effect(p: Player, recipients: Array[Player]) -> in
 		return 0
 	var first = recipients[0]
 	var second = recipients[1]
+	var revision = turn_manager.get_context_revision()
+	var generation = _dying_lifecycle_generation
+	var valid = func():
+		return (not _game_over and generation == _dying_lifecycle_generation
+			and turn_manager.same_effect_context(revision) and p.is_alive())
 	var rotated_tim: Array[Player] = []
 	p.spy_used = true
 	if await _learn_steve_skill(p, "间谍") == CHOICE_INVALID:
@@ -16550,20 +16596,41 @@ func _perform_spy_with_breath_effect(p: Player, recipients: Array[Player]) -> in
 		return CHOICE_INVALID
 	if not _has_character_body(first) or not _has_character_body(second) or first.is_dead() or second.is_dead():
 		return CHOICE_INVALID
+	var reflected = await _try_reflect_spy(p, recipients, valid)
+	if reflected != 0: return reflected
 	var ok := false
 	if rotated_tim.size() == 1 and is_instance_valid(rotated_tim[0]) and not rotated_tim[0].is_dead():
 		ok = _tim_rotate_non_lord_identities(p, first, second, rotated_tim[0])
 		if ok:
 			_history_event("skill", "%s 发动【间谍】并因【呼吸】三方轮换身份（%s、%s、%s）" % [p.player_name, first.player_name, second.player_name, rotated_tim[0].player_name], p, [first, second, rotated_tim[0]])
 	else:
-		if game_mode == MODE_AMBITIOUS_IDENTITY:
-			ok = _ambitious_state != null and _ambitious_state.valid() and _ambitious_state.exchange_non_lord_identities(first, second)
-		else:
-			ok = first.exchange_non_lord_identity(second)
+		ok = _exchange_spy_identities(first, second)
 		if ok:
 			_history_event("skill", "%s 发动【间谍】：交换 %s 与 %s 的身份" % [p.player_name, first.player_name, second.player_name], p, recipients)
 	_sync_all_ui()
 	return 1 if ok else CHOICE_INVALID
+
+func _try_reflect_spy(source: Player, recipients: Array[Player], valid: Callable) -> int:
+	for target in recipients:
+		var reflected = await _maybe_reflect_terry_skill(target, source, "间谍", valid,
+			func(actor: Player, replacement: Player) -> int:
+				var revised: Array[Player] = recipients.duplicate()
+				revised[revised.find(target)] = replacement
+				var first = revised[0]
+				var second = revised[1]
+				if first == second or not _spy_target_valid(actor, first) or not _spy_target_valid(actor, second):
+					return 1
+				if not _exchange_spy_identities(first, second): return CHOICE_INVALID
+				_history_event("skill", "%s 反弹【间谍】：交换 %s 与 %s 的身份" % [actor.player_name, first.player_name, second.player_name], actor, revised)
+				_sync_all_ui()
+				return 1)
+		if reflected != 0: return reflected
+	return 0
+
+func _exchange_spy_identities(first: Player, second: Player) -> bool:
+	if game_mode == MODE_AMBITIOUS_IDENTITY:
+		return _ambitious_state != null and _ambitious_state.valid() and _ambitious_state.exchange_non_lord_identities(first, second)
+	return first.exchange_non_lord_identity(second)
 
 func _tim_rotate_meiyong_entries(p: Player, a: Player, b: Player, pending: Array, tim: Player, action_valid: Callable) -> int:
 	if not _equipment_swap_target_valid(p, tim) or not action_valid.call():
@@ -17902,12 +17969,7 @@ func _commit_spy(p: Player, recipients: Array[Player]) -> int:
 	var second=recipients[1]
 	# No await, hp signal or UI update between two identities, cached ownership,
 	# and limited-use commitment. Q7 intentionally bypasses Peter's normal hook.
-	var exchanged: bool
-	if game_mode==MODE_AMBITIOUS_IDENTITY:
-		if _ambitious_state==null or not _ambitious_state.valid(): return CHOICE_INVALID
-		exchanged=_ambitious_state.exchange_non_lord_identities(first,second)
-	else: exchanged=first.exchange_non_lord_identity(second)
-	if not exchanged: return CHOICE_INVALID
+	if not _exchange_spy_identities(first, second): return CHOICE_INVALID
 	p.spy_used=true
 	_history_event("skill","%s 发动【间谍】：交换 %s 与 %s 的身份" % [p.player_name,first.player_name,second.player_name],p,recipients)
 	_sync_all_ui()

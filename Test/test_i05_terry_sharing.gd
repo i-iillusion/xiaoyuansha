@@ -90,6 +90,8 @@ func run() -> void:
 	await verify_reflected_gift_and_good_deed()
 	await verify_reflected_lantern()
 	await verify_reflected_judge_play_and_contests()
+	await verify_reflected_speech()
+	await verify_reflected_spy_and_slander()
 	await verify_bridge_start()
 	await verify_kill_reward(false)
 	await verify_kill_reward(true)
@@ -638,6 +640,95 @@ func verify_reflected_judge_play_and_contests() -> void:
 	check(other.tim_equip_nullified, "Q55 轮到泰瑞时惩罚仍在")
 	game._expire_tim_penalties(actor)
 	check(not other.tim_equip_nullified, "Q55 轮到蒂姆时解除惩罚")
+	game.queue_free()
+	await process_frame
+
+
+func verify_reflected_speech() -> void:
+	for wins in [true, false]:
+		var game = Fixture.new().fixture(self)
+		game.lan_enabled = false
+		var benny: Player = game.players[1]
+		var terry: Player = game.players[2]
+		var rescuer: Player = game.players[3]
+		var other: Player = game.players[4]
+		benny.general_name = "本尼·康绸尔"
+		benny.benny_follower_enabled = true
+		terry.general_name = "泰瑞·谢尔"
+		for follower in [terry, rescuer, other]: game._benny_followers[follower] = benny
+		rescuer.append_hand_card_silent(null)
+		game._rescue_choice_override = func(actor, dying, _options):
+			return CardData.CardSubType.PEACH if dying == benny and actor == rescuer else -1
+		game.turn_manager.current_player_idx = benny.seat_index
+		game.turn_manager.play_actor_idx = benny.seat_index
+		game._terry_reflection_override = func(_actor, _source, _effect, _allowed): return 0
+		var contests: Array[Player] = []
+		game._rps_override = func(body):
+			contests.append(body)
+			return GameManager.RPS_ROCK if body == (terry if wins else benny) else GameManager.RPS_SCISSORS
+		check(await game._perform_benny_speech(benny, terry) == 1 and contests == [terry, benny]
+			and terry.terry_reflection_used and game.turn_manager.phase_skill_used("benny_speech", benny.seat_index),
+			"Q56 反弹后泰瑞和本尼实际猜拳，原技能次数消耗")
+		check(not game._benny_followers.has(terry) and game._benny_followers.get(rescuer) == benny
+			and game._benny_followers.get(other) == benny, "Q56 只移除原目标的标记，反弹输了也保留本尼其余信徒")
+		check(benny.hp == (1 if wins else 4) and rescuer.hand_size() == (0 if wins else 1) and terry.hp == 4,
+			"Q56 反弹胜利时本尼降至零并可被一张桃救回")
+		game.queue_free()
+		await process_frame
+
+
+func verify_reflected_spy_and_slander() -> void:
+	var spy_cases = preload("res://Test/i05_sunny_spy_cases.gd").new()
+	for lord in [true, false]:
+		var game: GameManager = spy_cases.fixture(self)
+		var sunny: Player = game.players[0]
+		var terry: Player = game.players[1]
+		var other: Player = game.players[2]
+		sunny.identity = "主公" if lord else "忠臣"
+		game.players[3].identity = "忠臣" if lord else "主公"
+		terry.identity = "反贼"
+		other.identity = "内奸"
+		terry.general_name = "泰瑞·谢尔"
+		game._terry_reflection_override = func(_actor, _source, _effect, _allowed): return 0
+		var recipients: Array[Player] = [terry, other]
+		check(await game._perform_spy_with_breath(sunny, recipients) == 1 and sunny.spy_used and terry.terry_reflection_used,
+			"Q57 间谍与反弹的限定次数均消耗")
+		check(terry.identity == "反贼" and sunny.identity == ("主公" if lord else "内奸")
+			and other.identity == ("内奸" if lord else "忠臣"),
+			"Q57 主公参与则阻止交换，合法时桑尼与另一目标交换")
+		game.queue_free()
+		await process_frame
+
+	var game = Fixture.new().fixture(self)
+	var benny: Player = game.players[0]
+	var terry: Player = game.players[1]
+	benny.general_name = "本尼·康绸尔"
+	benny.benny_slander_enabled = true
+	terry.general_name = "泰瑞·谢尔"
+	benny.note_benny_damage_to(terry)
+	benny.note_benny_damage_to(terry)
+	game._terry_reflection_override = func(_actor, _source, _effect, _allowed): return 0
+	var record = DamageRecord.new(benny, terry, null, 1)
+	record.committed = true
+	var bridge = LanGameBridge.new()
+	root.add_child(bridge)
+	bridge.game = game
+	var completed: Array = []
+	var run_slander = func(): completed.append(await game._try_benny_slander(record))
+	run_slander.call()
+	await process_frame
+	var controls = preload("res://Test/i05_sally_smoking_action_cases.gd").new()
+	var choose = controls.token(bridge, benny.seat_index, "发动")
+	check(not choose.is_empty() and bridge.submit(benny.seat_index, choose), "Q58 本尼在第二次有效伤害后确认中伤")
+	var cost = controls.token(bridge, benny.seat_index, "失去1点体力上限")
+	check(not cost.is_empty() and not bridge.submit(terry.seat_index, cost) and bridge.submit(benny.seat_index, cost),
+		"Q58 反弹后选项只属于本尼")
+	await process_frame
+	check(completed == [1] and benny.hp == 3 and benny.max_hp == 3 and terry.max_hp == 4
+		and benny.benny_damage_count(terry) == 0 and terry.terry_reflection_used,
+		"Q58 本尼扣上限，原两次伤害资格消耗，泰瑞无需伤害计数")
+	bridge.game = null
+	bridge.queue_free()
 	game.queue_free()
 	await process_frame
 
