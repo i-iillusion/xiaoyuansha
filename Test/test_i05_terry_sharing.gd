@@ -307,12 +307,29 @@ func verify_whole_strike_and_zhuangbi() -> void:
 	game.turn_manager.current_player_idx = terry.seat_index
 	check(game.turn_manager.can_play_card(), "失败没有在泰瑞的回合登记结束阶段")
 	game.turn_manager.current_player_idx = source.seat_index
+	source.awoken = true
+	source.awaken_effects_applied = true
+	terry.terry_reflection_used = false
+	challengers.clear()
+	await game._execute_zhuangbi(rps_targets)
+	check(terry.terry_reflection_used and source.hand_size() == 0 and terry.hand_size() == 1 and other.hand_size() == 1,
+		"Q42 史蒂芬用末张牌发动时，已付的原费用抵作他的目标费用")
+	check(challengers == [terry, source, terry, other], "Q42 空手的原发动者仍与泰瑞猜拳")
+	check(game.turn_manager.current_phase == TurnManager.Phase.PLAY and game._play_actor() == source,
+		"Q42 反弹失败仍归还史蒂芬的出牌阶段")
 	source.append_hand_card_silent(null)
 	terry.terry_reflection_used = false
 	var chain_targets: Array[Player] = [terry]
 	await game._execute_iron_chain(chain_targets)
 	check(source.chained and not terry.chained and terry.terry_reflection_used,
 		"单目标铁索只反弹到原使用者")
+	source.chained = false
+	source.append_hand_card_silent(null)
+	terry.terry_reflection_used = false
+	var double_chain_targets: Array[Player] = [other, terry]
+	await game._execute_iron_chain(double_chain_targets)
+	check(source.chained and other.chained and not terry.chained and terry.terry_reflection_used,
+		"Q41 双目标铁索的另一名原目标仍横置，泰瑞的效果反给原使用者")
 	verify_policy(game, terry, source)
 	game.queue_free()
 	await process_frame

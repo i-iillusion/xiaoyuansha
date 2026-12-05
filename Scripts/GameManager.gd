@@ -7189,13 +7189,19 @@ func _resolve_prep_effect(p: Player, original_targets: Array, sub: int, actions:
 		var targets: Array[Player] = []
 		if replacements.is_empty(): targets.assign(original_targets)
 		elif target != null: targets.append(target)
-		if targets.size() == 1:
-			var reflected_chain = await _maybe_reflect_terry_single_trick(p, targets[0], sub, actions, allowed, revision)
-			if reflected_chain != 0:
-				if reflected_chain == CHOICE_INVALID: _abandon_card_actions(actions)
-				else: _complete_card_actions(actions)
+		var reflected_targets: Array[Player] = []
+		for chain_target in targets:
+			var reflected_chain = await _maybe_reflect_terry_single_trick(p, chain_target, sub, actions, allowed, revision)
+			if (reflected_chain == CHOICE_INVALID or _game_over or generation != _dying_lifecycle_generation
+					or not turn_manager.same_effect_context(revision)):
+				_abandon_card_actions(actions)
 				return
-		await _resolve_paid_iron_chain(p, targets, actions, not replacements.is_empty(), reflection_source)
+			if reflected_chain == 1: reflected_targets.append(chain_target)
+		if not reflected_targets.is_empty() and reflected_targets.size() == targets.size():
+			_complete_card_actions(actions)
+			return
+		# Q41: keep the original declaration for response eligibility. Only reflected segments are skipped.
+		await _resolve_paid_iron_chain(p, targets, actions, not replacements.is_empty(), reflection_source, reflected_targets)
 		await maybe_offer_trick_review.call()
 		return
 	var fixed_valid = func():
@@ -8860,7 +8866,7 @@ func _execute_iron_chain(targets: Array[Player]):
 	await _resolve_prep_effect(p, targets, effect_sub, actions, replacements, valid, revision, "", roster)
 
 func _resolve_paid_iron_chain(p: Player, targets: Array[Player], actions: Array[CardActionEvent],
-		force_chained: bool = false, reflection_source: Player = null):
+		force_chained: bool = false, reflection_source: Player = null, reflected_targets: Array[Player] = []):
 	var revision = turn_manager.get_context_revision()
 	var generation = _dying_lifecycle_generation
 	var origin = _retained_effect_anchor(p)
@@ -8877,7 +8883,7 @@ func _resolve_paid_iron_chain(p: Player, targets: Array[Player], actions: Array[
 		if _game_over or generation != _dying_lifecycle_generation or revision != turn_manager.get_context_revision():
 			_abandon_card_actions(actions)
 			return
-		if (not _has_character_body(t) or not t.is_alive() or (t != reflection_source and _is_kneeling(t))
+		if (reflected_targets.has(t) or not _has_character_body(t) or not t.is_alive() or (t != reflection_source and _is_kneeling(t))
 				or not _mountain_effect_reaches(origin, t)):
 			continue
 		var current = func(): return not _game_over and generation == _dying_lifecycle_generation \
@@ -17236,9 +17242,11 @@ func _reflect_zhuangbi(actor: Player, source: Player, original_targets: Array[Pl
 	var target_valid = func(target):
 		return can_continue.call() and ((target == source and _has_character_body(source) and source.is_alive())
 			or (target != source and _paid_skill_target_allowed(actor, target)))
+	# Q42: if the original use left its source empty-handed, that payment also covers their target fee.
+	var prepaid_target: Player = source if source.hand_size() == 0 else null
 	var declared: Array[Player] = []
 	for target in reflected_targets:
-		if target_valid.call(target) and target.hand_size() > 0: declared.append(target)
+		if target_valid.call(target) and (target == prepaid_target or target.hand_size() > 0): declared.append(target)
 	if declared.is_empty() or actor.hand_size() == 0: return 1
 	var intercepted = await _check_confirmed_skill_ei(actor, "装逼", can_continue)
 	if intercepted == CHOICE_INVALID: return CHOICE_INVALID
@@ -17247,12 +17255,12 @@ func _reflect_zhuangbi(actor: Player, source: Player, original_targets: Array[Pl
 	if await _await_hand_awakening(actor) == CHOICE_INVALID: return CHOICE_INVALID
 	var sequence_valid = func():
 		return current.call() and _has_character_body(actor) and not actor.is_dying()
-	await _settle_paid_zhuangbi(actor, declared, can_continue, target_valid, sequence_valid, false)
+	await _settle_paid_zhuangbi(actor, declared, can_continue, target_valid, sequence_valid, false, prepaid_target)
 	_restore_input_owner()
 	return 1
 
 func _settle_paid_zhuangbi(p: Player, declared: Array[Player], action_valid: Callable,
-		target_valid: Callable, sequence_valid: Callable, end_play_on_loss: bool) -> bool:
+		target_valid: Callable, sequence_valid: Callable, end_play_on_loss: bool, prepaid_target: Player = null) -> bool:
 	# I05-P-Q13: immunity removes this recipient before its mandatory fee,
 	# RPS and denominator; retain the original declaration for every offer.
 	var participants: Array[Player] = []
@@ -17263,6 +17271,10 @@ func _settle_paid_zhuangbi(p: Player, declared: Array[Player], action_valid: Cal
 	# I05-D-Q17: only the protected recipient exits; retain the source fee.
 	var valid: Array[Player] = []
 	for t in participants:
+		if t == prepaid_target:
+			if not target_valid.call(t): return false
+			valid.append(t)
+			continue
 		var payment = await _select_hand_discard_result(t, 1, true, func():
 			return target_valid.call(t), p, "zhuangbi")
 		if payment == HandDiscardOutcome.EFFECT_PREVENTED:
