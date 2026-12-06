@@ -150,6 +150,20 @@ func is_steve_study_suspended() -> bool:
 func has_steve_borrowed_skill(skill_id: String) -> bool:
 	return has_steve_learning() and steve_learned_skill == skill_id and not is_steve_study_suspended()
 
+const TOM_GENERAL := "汤姆·伊茨弥"
+const TOM_DUAL_CITIZEN := "双籍人"
+const TOM_FANPENG := "我是朱凡芃"
+const TOM_PENGYU := "我是朱芃宇"
+
+func has_tom_dual_citizen() -> bool:
+	return is_alive() and (has_general_skill(TOM_GENERAL) or has_steve_borrowed_skill(TOM_DUAL_CITIZEN))
+
+func has_tom_fanpeng() -> bool:
+	return is_alive() and ((has_general_skill(TOM_GENERAL) and not facedown) or has_steve_borrowed_skill(TOM_FANPENG))
+
+func has_tom_pengyu() -> bool:
+	return is_alive() and ((has_general_skill(TOM_GENERAL) and facedown) or has_steve_borrowed_skill(TOM_PENGYU))
+
 func has_steve_yingzi(version: YingziVersion) -> bool:
 	return has_steve_borrowed_skill("英姿") and steve_yingzi_version == version
 

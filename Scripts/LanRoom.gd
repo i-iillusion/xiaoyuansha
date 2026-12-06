@@ -197,6 +197,8 @@ func _state_changed(state: Dictionary) -> void:
 		text += "\n身份：" + (player.identity if player.identity != "" else ("暗置" if state.mode != GameModes.FREE_FOR_ALL else "无"))
 		if player.has("gender"):
 			text += "\n性别：" + PlayerObservation.gender_label(player.gender)
+		if player.general == Player.TOM_GENERAL:
+			text += "\n反面形态 · 我是朱芃宇" if player.facedown else "\n正面形态 · 我是朱凡芃"
 		for status in PlayerObservation.sally_labels(player.get("sally", {})):
 			text += "\n" + status
 		for status in PlayerObservation.nathaniel_labels(player.get("nathaniel", {})):

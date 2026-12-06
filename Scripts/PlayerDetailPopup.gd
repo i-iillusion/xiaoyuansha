@@ -380,9 +380,11 @@ func _populate():
 		_status_container.add_child(chain_status)
 		has_status = true
 
-	if _player.facedown:
+	if _player.facedown or _player.general_name == Player.TOM_GENERAL:
 		var facedown_status = Label.new()
 		facedown_status.text = "🃏 武将牌反面（下个回合开始前翻回，回合被跳过）"
+		if _player.general_name == Player.TOM_GENERAL:
+			facedown_status.text = "反面形态 · 【双籍人】【我是朱芃宇】" if _player.facedown else "正面形态 · 【双籍人】【我是朱凡芃】"
 		facedown_status.add_theme_color_override("font_color", Color(0.9, 0.7, 0.9))
 		facedown_status.add_theme_font_size_override("font_size", 14)
 		_status_container.add_child(facedown_status)

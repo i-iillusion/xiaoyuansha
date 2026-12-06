@@ -52,6 +52,7 @@ const BENNY_SKILL_LOSS_TARGETS = {
 	"卢卡斯·托克": ["等一下听我说"],
 	"泰瑞·谢尔": ["共享", "那是你！"],
 	"亨利·瑟提": ["沙场豪情", "有备而来"],
+	Player.TOM_GENERAL: [Player.TOM_FANPENG, Player.TOM_PENGYU],
 }
 var _henry_skill_owner := -1
 var _henry_skill_generation := 0
@@ -1407,8 +1408,9 @@ func _do_start_pending(pid: int, generation: int):
 	if not current.call(): return
 	_expire_philipp_seals(p, false)
 	_expire_tim_penalties(p)
+	_expire_tom_pengyu_at_start(p)
 	# 武将牌反面：翻回正面并跳过本回合（不摸牌/不出牌/不弃牌）
-	if p.facedown:
+	if p.facedown and p.general_name != Player.TOM_GENERAL:
 		p.facedown = false
 		_public_result("%s 武将牌翻回正面，本回合被跳过！" % p.player_name)
 		turn_manager.skip_full_turn = true
@@ -8580,6 +8582,176 @@ func _ask_chixiong_activate(target_name: String, allowed: Callable = Callable())
 
 # 结算雌雄双股剑：目标选择「弃置一张手牌」或「令使用者摸一张牌」
 # 目标没有手牌时只能选择令使用者摸一张牌（原版规则）
+var _tom_pengyu_controls: Array[Dictionary] = []
+var _tom_pengyu_resolving := false
+
+func _tom_forced_target_allowed(source: Player, target: Player) -> bool:
+	return _has_character_body(source) and _has_character_body(target) and target.is_alive() \
+		and not _is_kneeling(target) and _can_target_body(source, target) \
+		and _mountain_effect_reaches(_retained_effect_anchor(source), target)
+
+func _can_use_tom_pengyu(actor: Player) -> bool:
+	return _can_use_play_skill(actor) and actor.has_tom_pengyu() and actor.max_hp > 0 \
+		and _skill_active_for_turn(actor, Player.TOM_PENGYU)
+
+func _perform_tom_pengyu(actor: Player, preset: Player = null) -> int:
+	if _play_skill_execution_busy() or not _can_use_tom_pengyu(actor):
+		return 0
+	_tom_pengyu_resolving = true
+	var result: int = await _run_steve_borrowed_effect(actor, Player.TOM_PENGYU,
+		_perform_tom_pengyu_pending.bind(actor, preset))
+	_tom_pengyu_resolving = false
+	return result
+
+func _perform_tom_pengyu_pending(actor: Player, preset: Player) -> int:
+	var revision := turn_manager.get_context_revision()
+	var generation := _dying_lifecycle_generation
+	var reset := actor.general_reset_revision
+	var borrowed := actor.has_steve_borrowed_skill(Player.TOM_PENGYU)
+	var current := func(): return not _game_over and _dying_lifecycle_generation == generation \
+		and turn_manager.same_effect_context(revision) and actor.general_reset_revision == reset \
+		and _has_character_body(actor) and actor.is_alive()
+	var candidates: Array[Player] = _character_targets(actor).filter(func(body):
+		return _tom_forced_target_allowed(actor, body))
+	var target := preset
+	if target == null:
+		if candidates.is_empty(): return 0
+		if not _is_human(actor): return 0
+		_set_input_player(actor)
+		var names := candidates.map(func(body): return body.player_name)
+		var choice := await _show_choice_popup("【我是朱芃宇】选择一名角色", names, current, true, STEP_SECONDS, [], true)
+		if choice == CHOICE_INVALID or not current.call(): return CHOICE_INVALID
+		if choice < 0: return 0
+		target = candidates[choice]
+	var can_commit := func(): return current.call() and _can_use_tom_pengyu(actor) \
+		and _tom_forced_target_allowed(actor, target)
+	if not can_commit.call(): return CHOICE_INVALID
+	var intercepted := await _check_confirmed_skill_ei(actor, Player.TOM_PENGYU, can_commit)
+	if intercepted != 0:
+		return 0 if intercepted == 1 else CHOICE_INVALID
+	if not can_commit.call(): return CHOICE_INVALID
+	var created_turn := turn_manager.turn_id
+	actor.max_hp -= 1
+	actor.hp = mini(actor.hp, actor.max_hp)
+	_flip_character(actor)
+	if actor.max_hp == 0:
+		await _resolve_dying(actor, null, "benny_zero_max_hp")
+		return 1
+	var targets: Array[Player] = [target]
+	var add_breather := func(body: Player) -> int:
+		if not current.call() or not _tom_forced_target_allowed(actor, body):
+			return 0
+		if not targets.has(body):
+			targets.append(body)
+		return 1
+	if await _check_tim_breath(actor, Player.TOM_PENGYU, targets, add_breather) == CHOICE_INVALID:
+		return CHOICE_INVALID
+	if not current.call(): return CHOICE_INVALID
+	targets = targets.filter(func(body): return _tom_forced_target_allowed(actor, body))
+	if target in targets and target != actor:
+		var reflected := await _maybe_reflect_terry_skill(target, actor, Player.TOM_PENGYU, current,
+			func(controller: Player, recipient: Player) -> int:
+				if controller.is_alive() and _tom_forced_target_allowed(controller, recipient):
+					_register_tom_pengyu(controller, [recipient], actor, created_turn, false, true)
+				return 1)
+		if reflected != 0:
+			return reflected
+	if not targets.is_empty():
+		_register_tom_pengyu(actor, targets, actor, created_turn, borrowed, false)
+	return 1
+
+func _register_tom_pengyu(controller: Player, targets: Array[Player], anchor: Player, created_turn: int,
+		borrowed: bool, reflected: bool) -> void:
+	_tom_pengyu_controls.append({"controller": controller, "targets": targets.duplicate(), "anchor": anchor,
+		"created_turn": created_turn, "borrowed": borrowed, "reflected": reflected})
+	_history_event("skill", "%s 决定【我是朱芃宇】的指定目标" % controller.player_name, controller, targets)
+
+func _tom_pengyu_active(control: Dictionary) -> bool:
+	var controller: Player = control.controller
+	if not _has_character_body(controller) or not controller.is_alive() or controller.philipp_sealed:
+		return false
+	if control.borrowed:
+		return not controller.is_steve_study_suspended()
+	if control.reflected:
+		return true
+	return _skill_active_for_turn(controller, Player.TOM_PENGYU)
+
+func _expire_tom_pengyu_at_start(anchor: Player) -> void:
+	_tom_pengyu_controls = _tom_pengyu_controls.filter(func(control):
+		return control.anchor != anchor or turn_manager.turn_id <= int(control.created_turn))
+
+func _clear_tom_pengyu_controller(controller: Player) -> void:
+	_tom_pengyu_controls = _tom_pengyu_controls.filter(func(control): return control.controller != controller)
+
+func _choose_tom_dual_options(actor: Player, effect: String, labels: Array, enabled: Array[bool],
+		timeout: Array[int], allowed: Callable, exclusive_from: int = -1) -> Variant:
+	var reset := actor.general_reset_revision
+	var valid := func(): return allowed.call() and is_instance_valid(actor) \
+		and actor.general_reset_revision == reset and actor.has_tom_dual_citizen()
+	if not valid.call():
+		return CHOICE_INVALID
+	if not _is_human(actor):
+		var ai_choices := TomPolicy.dual_choices(effect, enabled)
+		return await _confirm_tom_dual_choices(actor, ai_choices, allowed)
+	_set_input_player(actor)
+	var answer := ChoicePromptAnswer.new()
+	var overlay := ColorRect.new()
+	overlay.color = Color(0, 0, 0, 0.55)
+	overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	overlay.mouse_filter = Control.MOUSE_FILTER_STOP
+	overlay.z_index = 100
+	var box := VBoxContainer.new()
+	box.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	box.alignment = BoxContainer.ALIGNMENT_CENTER
+	overlay.add_child(box)
+	var title := Label.new()
+	title.text = "【双籍人】%s：选择任意项" % effect
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	box.add_child(title)
+	var toggles: Array[Button] = []
+	for index in labels.size():
+		var option := Button.new()
+		option.text = labels[index]
+		option.custom_minimum_size = Vector2(360, 44)
+		option.toggle_mode = true
+		option.disabled = not enabled[index]
+		box.add_child(option)
+		toggles.append(option)
+	if exclusive_from >= 0:
+		for index in range(exclusive_from, toggles.size()):
+			toggles[index].toggled.connect(func(on: bool):
+				if not on: return
+				for option in range(exclusive_from, toggles.size()):
+					if option != index:
+						toggles[option].set_pressed_no_signal(false))
+	var picked: Array[int] = []
+	var confirm := Button.new()
+	confirm.text = "确认所选项"
+	confirm.custom_minimum_size = Vector2(360, 44)
+	confirm.pressed.connect(func():
+		for index in toggles.size():
+			if enabled[index] and toggles[index].button_pressed:
+				picked.append(index)
+		answer.submit(0), CONNECT_ONE_SHOT)
+	box.add_child(confirm)
+	var result := await _wait_choice_prompt(overlay, answer, valid)
+	if result == CHOICE_INVALID or not valid.call():
+		return CHOICE_INVALID
+	if result < 0:
+		return timeout.duplicate()
+	return await _confirm_tom_dual_choices(actor, picked, allowed)
+
+func _confirm_tom_dual_choices(actor: Player, picked: Array[int], allowed: Callable) -> Variant:
+	var reset := actor.general_reset_revision
+	return await _run_steve_borrowed_effect(actor, Player.TOM_DUAL_CITIZEN, func() -> Variant:
+		if await _learn_steve_skill(actor, Player.TOM_DUAL_CITIZEN) == CHOICE_INVALID or not allowed.call():
+			return CHOICE_INVALID
+		if await _check_tim_breath(actor, Player.TOM_DUAL_CITIZEN) == CHOICE_INVALID or not allowed.call() \
+				or actor.general_reset_revision != reset:
+			return CHOICE_INVALID
+		return picked
+	)
+
 func _resolve_chixiong(p: Player, target: Player, allowed: Callable = Callable(), invalid_out: Array = [], homophobia: bool = false) -> bool:
 	if _game_over or p == null or target == null or not p.is_alive() or not target.is_alive():
 		return false
@@ -8593,39 +8765,50 @@ func _resolve_chixiong(p: Player, target: Player, allowed: Callable = Callable()
 	var skill_name = "恐同" if homophobia else "雌雄双股剑"
 	_public_result("%s 发动【%s】，令 %s 选择：弃置一张手牌 / 令 %s 摸一张牌" % [p.player_name, skill_name, target.player_name, p.player_name])
 
-	if target.hand_size() <= 0:
-		var batch = _draw_blank_cards(p, 1)
-		_update_debug("%s 没有手牌，只能选择令 %s 摸一张牌（手牌 %d 张）" % [target.player_name, p.player_name, p.hand_size()])
-		if await _resolve_corruption_batch(batch) == CHOICE_INVALID or _game_over \
-				or generation != _dying_lifecycle_generation or revision != turn_manager.get_context_revision():
-			invalid_out.append(true)
+	var choices: Array[int] = []
+	if target.has_tom_dual_citizen():
+		var picked = await _choose_tom_dual_options(target, skill_name,
+			["弃置一张手牌", "令 %s 摸一张牌" % p.player_name], [target.hand_size() > 0, true], [], valid)
+		if not picked is Array or not valid.call():
 			return false
-		_sync_all_ui()
-		return true # Draw committed; a nested reaction may remove the original sword.
-
-	var choice = 0
-	if not homophobia and _chixiong_target_override.is_valid():
-		var result = await _chixiong_target_override.call()
-		choice = CHOICE_INVALID if typeof(result) == TYPE_INT and result == CHOICE_INVALID else (1 if result else 0)
-	elif _is_human(target):
-		_set_input_player(target)
-		if homophobia:
-			choice = await _show_choice_popup("你被【恐同】指定，请选择一项", ["令 %s 摸一张牌" % p.player_name, "弃置一张手牌"], valid, false)
-		else:
-			choice = await _show_chixiong_target_prompt(p.player_name, valid)
+		choices.assign(picked)
 	else:
-		# AI 目标：50% 概率弃一张手牌
-		choice = 1 if randi() % 2 == 0 else 0
+		if target.hand_size() <= 0:
+			var batch = _draw_blank_cards(p, 1)
+			_update_debug("%s 没有手牌，只能选择令 %s 摸一张牌（手牌 %d 张）" % [target.player_name, p.player_name, p.hand_size()])
+			if await _resolve_corruption_batch(batch) == CHOICE_INVALID or _game_over \
+					or generation != _dying_lifecycle_generation or revision != turn_manager.get_context_revision():
+				invalid_out.append(true)
+				return false
+			_sync_all_ui()
+			return true # Draw committed; a nested reaction may remove the original sword.
 
-	if choice == CHOICE_INVALID or not valid.call():
-		return false
-	if choice == 1:
+		var choice = 0
+		if not homophobia and _chixiong_target_override.is_valid():
+			var result = await _chixiong_target_override.call()
+			choice = CHOICE_INVALID if typeof(result) == TYPE_INT and result == CHOICE_INVALID else (1 if result else 0)
+		elif _is_human(target):
+			_set_input_player(target)
+			if homophobia:
+				choice = await _show_choice_popup("你被【恐同】指定，请选择一项", ["令 %s 摸一张牌" % p.player_name, "弃置一张手牌"], valid, false)
+			else:
+				choice = await _show_chixiong_target_prompt(p.player_name, valid)
+		else:
+			# AI 目标：50% 概率弃一张手牌
+			choice = 1 if randi() % 2 == 0 else 0
+
+		if choice == CHOICE_INVALID or not valid.call():
+			return false
+		choices.append(0 if choice == 1 else 1)
+	if choices.has(0):
 		# 已选择弃牌分支；烈火盾不替代雌雄失牌，快照失效重新选择。
 		while valid.call() and target.hand_size() > 0:
 			var outcome = await _select_hand_discard_result(target, 1, true, valid, p, "homophobia" if homophobia else "chixiong")
 			if outcome == HandDiscardOutcome.EFFECT_PREVENTED:
 				_sync_all_ui()
-				return true # No fallback draw; the chosen weapon effect was prevented.
+				if not choices.has(1):
+					return true # A prevented discard grants no fallback draw.
+				break
 			if outcome == HandDiscardOutcome.REACTION_INVALIDATED:
 				invalid_out.append(true)
 				return false
@@ -8638,7 +8821,7 @@ func _resolve_chixiong(p: Player, target: Player, allowed: Callable = Callable()
 				return false
 			if outcome == HandDiscardOutcome.INSUFFICIENT_CARDS:
 				break # 沿用已选弃牌期间手牌耗尽的处理，不改成摸牌分支。
-	else:
+	if choices.has(1):
 		var batch = _draw_blank_cards(p, 1)
 		_update_debug("%s 选择令 %s 摸一张牌（手牌 %d 张）" % [target.player_name, p.player_name, p.hand_size()])
 		if await _resolve_corruption_batch(batch) == CHOICE_INVALID or _game_over \
@@ -13435,6 +13618,7 @@ var _play_skill_selection_generation: int = 0
 
 # 序列化主动出牌技能入口；响应、觉醒与保命仍可在原执行中正常发生。
 func _play_skill_execution_busy(continuing_zhuangbi: int = -1) -> bool:
+	if _tom_pengyu_resolving: return true
 	if not _sally_skill_pending.is_empty(): return true
 	if not _sally_woman_pending.is_empty(): return true
 	if not _jiegui_discard_pending.is_empty(): return true
@@ -14914,22 +15098,58 @@ func _settle_benny_slander_target(source: Player, target: Player, valid: Callabl
 	var generation = _dying_lifecycle_generation
 	var target_reset = target.general_reset_revision
 	var skills = _benny_supported_skill_losses(target)
-	var selected := 0
-	if _is_human(target) and not target.philipp_sealed:
-		var options = ["失去1点体力上限"]
-		options.append_array(skills.map(func(skill_id): return "暂失【%s】" % skill_id))
+	var take_hp := false
+	var lost := ""
+	var dual := target.has_tom_dual_citizen()
+	if dual:
+		var options := ["失去1点体力上限"]
+		options.append_array(skills.map(func(skill_id): return "暂失一个技能：%s" % skill_id))
+		var enabled: Array[bool] = [true]
+		for skill in skills:
+			enabled.append(true)
+		if skills.is_empty():
+			options.append("暂失一个技能")
+			enabled.append(false)
 		var choice_valid = func(): return valid.call() and _benny_supported_skill_losses(target) == skills
-		_set_input_player(target)
-		selected = await _show_choice_popup("【恶意中伤他人】请选择一项", options, choice_valid, false)
-		if selected == CHOICE_INVALID or not choice_valid.call(): return CHOICE_INVALID
-	elif not skills.is_empty():
-		selected = 1
-	# BN-Q11: the target cannot cancel; expiry chooses max HP loss.
-	var lost = "" if selected <= 0 else skills[selected - 1]
+		var picked = await _choose_tom_dual_options(target, "恶意中伤他人", options, enabled, [], choice_valid, 1)
+		if not picked is Array or not choice_valid.call():
+			return CHOICE_INVALID
+		take_hp = picked.has(0)
+		for option in picked:
+			if option > 0:
+				lost = skills[option - 1]
+				break
+	else:
+		var selected := 0
+		if _is_human(target) and not target.philipp_sealed:
+			var options := ["失去1点体力上限"]
+			options.append_array(skills.map(func(skill_id): return "暂失【%s】" % skill_id))
+			var choice_valid = func(): return valid.call() and _benny_supported_skill_losses(target) == skills
+			_set_input_player(target)
+			selected = await _show_choice_popup("【恶意中伤他人】请选择一项", options, choice_valid, false)
+			if selected == CHOICE_INVALID or not choice_valid.call(): return CHOICE_INVALID
+		elif not skills.is_empty():
+			selected = 1
+		# BN-Q11: expiry chooses max HP loss.
+		take_hp = selected <= 0
+		lost = "" if take_hp else skills[selected - 1]
 	var lost_borrowed_sao = lost == "学习" and target.has_steve_borrowed_skill("苕")
-	var applied = _apply_benny_slander_choice(target, lost) if reflected else _commit_benny_slander_choice(source, target, lost)
-	if not applied: return CHOICE_INVALID
-	var outcome = "失去1点体力上限" if lost.is_empty() else "暂失【%s】" % lost
+	if dual:
+		if take_hp:
+			target.max_hp -= 1
+			target.hp = mini(target.hp, target.max_hp)
+		if not lost.is_empty() and not _apply_benny_skill_loss(target, lost):
+			return CHOICE_INVALID
+		if not reflected:
+			source.consume_benny_slander(target)
+		_sync_all_ui()
+	else:
+		var applied = _apply_benny_slander_choice(target, lost) if reflected else _commit_benny_slander_choice(source, target, lost)
+		if not applied: return CHOICE_INVALID
+	var outcomes: Array[String] = []
+	if take_hp: outcomes.append("失去1点体力上限")
+	if not lost.is_empty(): outcomes.append("暂失【%s】" % lost)
+	var outcome := "未选任何效果" if outcomes.is_empty() else "、".join(outcomes)
 	_public_result("%s 发动【恶意中伤他人】，%s %s" % [source.player_name, target.player_name, outcome])
 	if lost == "苕" or lost_borrowed_sao:
 		var declaration_valid = func():
@@ -14951,7 +15171,10 @@ func _benny_supported_skill_losses(target: Player) -> Array[String]:
 	var candidates: Array[String] = []
 	if target.philipp_sealed:
 		return candidates
-	candidates.assign(BENNY_SKILL_LOSS_TARGETS.get(target.general_name, []))
+	if target.general_name == Player.TOM_GENERAL:
+		candidates.append(Player.TOM_PENGYU if target.facedown else Player.TOM_FANPENG)
+	else:
+		candidates.assign(BENNY_SKILL_LOSS_TARGETS.get(target.general_name, []))
 	if target.general_name == "史蒂芬·彼特先斯" and target.awoken and STEPHEN_AWAKENED_IMMUNITIES.has(target.awake_choice):
 		candidates.append(STEPHEN_AWAKENED_IMMUNITIES[target.awake_choice])
 	for hsk in target.henry_skills:
@@ -20529,7 +20752,9 @@ func _try_soul_blade(source: Player, victim: Player) -> int:
 # 翻面 = 状态切换：正面↔反面；反面角色下个回合开始前自动翻回并跳过回合
 func _flip_character(p: Player):
 	p.facedown = not p.facedown
-	if p.facedown:
+	if p.facedown and p.general_name == Player.TOM_GENERAL:
+		_public_result("%s 武将牌翻面（反面）" % p.player_name)
+	elif p.facedown:
 		_public_result("%s 武将牌翻面（反面）：其下个回合将被跳过" % p.player_name)
 	else:
 		_public_result("%s 武将牌翻回正面" % p.player_name)
@@ -20961,14 +21186,22 @@ func _resolve_yingzi_start(p: Player, allowed: Callable) -> int:
 	var current = func():
 		return allowed.call() and p.is_alive() and p.has_nathaniel_yingzi() \
 			and _skill_active_for_turn(p, "英姿") and p.general_reset_revision == revision
-	var selected := 0
-	if _is_human(p):
-		_set_input_player(p)
-		selected = await _show_choice_popup("【英姿】选择一项，超时默认多摸一张", ["多摸一张牌", "增加一点体力上限"], current, false)
+	var choices: Array[int] = []
+	if p.has_tom_dual_citizen():
+		var picked = await _choose_tom_dual_options(p, "英姿", ["多摸一张牌", "增加一点体力上限"], [true, true], [0], current)
+		if not picked is Array or not current.call():
+			return CHOICE_INVALID
+		choices.assign(picked)
 	else:
-		selected = await _choose_ai_response(p, "nathaniel_yingzi", [0, 1])
-	if selected == CHOICE_INVALID or not current.call():
-		return CHOICE_INVALID
+		var selected := 0
+		if _is_human(p):
+			_set_input_player(p)
+			selected = await _show_choice_popup("【英姿】选择一项，超时默认多摸一张", ["多摸一张牌", "增加一点体力上限"], current, false)
+		else:
+			selected = await _choose_ai_response(p, "nathaniel_yingzi", [0, 1])
+		if selected == CHOICE_INVALID or not current.call():
+			return CHOICE_INVALID
+		choices.append(1 if selected == 1 else 0)
 	var yingzi_learn_override := Player.YingziVersion.NATHANIEL
 	var ei_ny := 0
 	if not p.is_skill_disabled_by_ei("英姿", turn_manager.turn_id):
@@ -20980,19 +21213,20 @@ func _resolve_yingzi_start(p: Player, allowed: Callable) -> int:
 	if ei_ny == CHOICE_INVALID: return CHOICE_INVALID
 	if ei_ny == 1: return 0
 	var lose_ny = func(t: Player) -> int:
-		if selected != 1:
+		if choices.has(0):
 			var b = _draw_blank_cards(t, 1)
 			_public_result("%s 因【呼吸】失败触发【英姿】，摸1张牌" % t.player_name)
 			if await _resolve_corruption_batch(b) == CHOICE_INVALID: return CHOICE_INVALID
-		else:
+		if choices.has(1):
 			t.max_hp += 1
 			_public_result("%s 因【呼吸】失败触发【英姿】，体力上限增加1点" % t.player_name)
 			if t.has_nathaniel_gain_weight() and await _resolve_nathaniel_form(t) == CHOICE_INVALID:
 				return CHOICE_INVALID
-		return 1
+		return 0 if choices.is_empty() else 1
 	if await _check_tim_breath(p, "英姿", [], lose_ny) == CHOICE_INVALID or not allowed.call(): return CHOICE_INVALID
-	if selected != 1:
+	if choices.has(0):
 		p.nathaniel_extra_draw = true
+	if not choices.has(1):
 		return 0
 	p.max_hp += 1
 	_public_result("%s 的【英姿】：体力上限增加1点" % p.player_name)
@@ -21286,6 +21520,7 @@ func _handle_death(victim: Player, killer: Player):
 	victim.mark_dead()
 	_dead_processed.append(victim)
 	_terry_shared_hands.disconnect_player(victim)
+	_clear_tom_pengyu_controller(victim)
 	_clear_benny_followers_for_death(victim)
 	_on_tony_final_death(victim)
 	_public_result("%s 阵亡！" % victim.player_name)
@@ -21649,6 +21884,8 @@ func reset_game_over_state():
 	_history_hp.clear()
 	for player in players: _history_hp[player] = player.hp
 	_dying_lifecycle_generation += 1
+	_tom_pengyu_controls.clear()
+	_tom_pengyu_resolving = false
 	_terry_replacements.clear()
 	_steve_borrowed_frames.clear()
 	_active_character_judgments.clear()
@@ -21828,6 +22065,7 @@ func _do_sage_save(p: Player):
 		unit_removed.emit(entry.id,UnitRegistry.Removal.SAGE_RESTORE)
 	# 清理全部区域；不是把旧手牌/装备重新发回。
 	_terry_shared_hands.disconnect_player(p)
+	_clear_tom_pengyu_controller(p)
 	_discard_all_cards(p, true)
 	_erase_benny_follower(p)
 	_benny_skill_losses.erase(p)
