@@ -115,11 +115,30 @@ func run() -> void:
 	await process_frame
 	check(yingzi == [0] and steve.nathaniel_extra_draw and steve.max_hp == steve_max + 1,
 		"Both Yingzi rewards are retained")
+	steve.clear_hand_silent()
+	yingzi.clear()
+	resolve_yingzi.call()
+	await process_frame
+	check(click(bridge, steve.seat_index, "多摸一张牌")
+		and click(bridge, steve.seat_index, "增加一点体力上限")
+		and click(bridge, steve.seat_index, "确认所选项"), "Yingzi can select both at the threshold")
+	await process_frame
+	check(yingzi == [0] and steve.max_hp == 5 and steve.steve_native_nathaniel_form == 1
+		and steve.hand_size() == 0, "Gain Weight waits for the draw")
+	check(await game._draw_phase_cards(steve) and steve.hand_size() == 3
+		and steve.steve_native_nathaniel_form == 2 and steve.nathaniel_gain_weight_after_draw == -1,
+		"Three cards enter Steve's hand before Gain Weight changes the form")
+
 	game._flip_character(tom)
 	var hp_before_control := tom.max_hp
-	check(await game._perform_tom_pengyu(tom, attacker) == 1
-		and tom.max_hp == hp_before_control - 1 and not tom.facedown
-		and game._tom_pengyu_controls.size() == 1, "Pengyu pays the ceiling cost, flips and registers one control")
+	var pengyu := control(bridge, tom.seat_index, Player.TOM_PENGYU)
+	check(not pengyu.is_empty() and not bridge.submit(attacker.seat_index, pengyu.get("id", "")),
+		"Only the play-phase owner can activate Pengyu")
+	check(click(bridge, tom.seat_index, Player.TOM_PENGYU)
+		and click(bridge, tom.seat_index, attacker.player_name), "The host exposes Pengyu and its target selection")
+	await process_frame
+	check(tom.max_hp == hp_before_control - 1 and not tom.facedown and game._tom_pengyu_controls.size() == 1,
+		"Pengyu pays the ceiling cost, flips and registers one control")
 	if game._tom_pengyu_controls.size() == 1:
 		var mark: Dictionary = game._tom_pengyu_controls[0]
 		check(mark.targets == [attacker] and mark.anchor == tom and game._tom_pengyu_active(mark),
@@ -134,6 +153,53 @@ func run() -> void:
 		check(game._tom_pengyu_controls.size() == 1, "Another player's START does not expire Pengyu")
 		game._expire_tom_pengyu_at_start(tom)
 		check(game._tom_pengyu_controls.is_empty(), "The creator's next START expires Pengyu")
+
+	game._benny_skill_losses.erase(tom)
+	steve.steve_learned_skill = Player.TOM_FANPENG
+	var rival: Player = game.players[3]
+	var original: Array[Player] = [rival]
+	var redirected: Array[Dictionary] = []
+	var resolve_targets = func():
+		redirected.append(await game._resolve_tom_card_targets(attacker, "决斗", original, func(): return true))
+	resolve_targets.call()
+	await process_frame
+	check(control(bridge, tom.seat_index, "发动").is_empty()
+		and click(bridge, steve.seat_index, "发动"), "Seat after the card user is asked before native Tom")
+	await process_frame
+	check(redirected.size() == 1 and redirected.back().targets == [steve]
+		and game._tom_locked_target(attacker) == steve
+		and control(bridge, tom.seat_index, "发动").is_empty(), "The first successful interceptor takes this card")
+	# Switching the borrowed skill preserves the established lock. Native Tom
+	# can then win the next card, taking over the rest of this source's turn.
+	steve.steve_learned_skill = Player.TOM_DUAL_CITIZEN
+	resolve_targets.call()
+	await process_frame
+	check(click(bridge, tom.seat_index, "发动"), "An existing lock does not suppress a new interceptor")
+	await process_frame
+	check(redirected.size() == 2 and redirected.back().targets == [tom]
+		and game._tom_locked_target(attacker) == tom, "A later successful activation takes over the existing lock")
+	steve.steve_learned_skill = Player.TOM_DUAL_CITIZEN
+	var later = await game._resolve_tom_card_targets(attacker, "南蛮入侵", [rival, steve], func(): return true)
+	check(later.targets == [tom] and later.forced, "Later multi-target cards are reduced to the current owner")
+	game.lan_enabled = false
+	var before_duel := tom.hp
+	var original_hp := rival.hp
+	var paid_duel := CardBase.create(CardData.CardSubType.DUEL)
+	var paid_actions: Array[CardActionEvent] = [game._record_card_action(attacker, paid_duel)]
+	await game._resolve_prep_effect(attacker, original, CardData.CardSubType.DUEL,
+		paid_actions, [], func(): return true, game.turn_manager.get_context_revision())
+	check(tom.hp == before_duel - 1 and rival.hp == original_hp and paid_actions[0].settlement_completed,
+		"The paid Duel damages only its redirected target")
+	game.lan_enabled = true
+	game.turn_manager.turn_id += 1
+	check(game._tom_locked_target(attacker) == null, "Locks expire when the turn changes")
+	game._register_tom_pengyu(tom, original, tom, game.turn_manager.turn_id, false, false)
+	resolve_targets.call()
+	await process_frame
+	check(click(bridge, tom.seat_index, "令 %s 不成为目标" % rival.player_name),
+		"Pengyu can remove the only target with a private response")
+	await process_frame
+	check(redirected.size() == 3 and redirected.back().targets.is_empty(), "Removing the only target pays the card for no effect")
 
 	bridge.game = null
 	bridge.queue_free()

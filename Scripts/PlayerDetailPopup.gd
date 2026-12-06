@@ -226,6 +226,8 @@ func _populate():
 				_add_skill_btn("做好事", sk)
 			elif _viewer == _player and _player.has_jiegui() and sk.begins_with("【姐贵】"):
 				_add_skill_btn("姐贵", sk)
+			elif _viewer == _player and _player.has_tom_pengyu() and sk.begins_with("【我是朱芃宇】"):
+				_add_skill_btn(Player.TOM_PENGYU, sk)
 			elif _viewer == _player and _player.has_sally_woman() and sk.begins_with("【女人】"):
 				_add_skill_btn("女人", sk)
 			elif _viewer == _player and SallySmokingState.enabled(_player) and (sk.begins_with("【抽烟】") or (sk.begins_with("【肺部手术】") and _player.sally_surgery_enabled)):
@@ -283,6 +285,8 @@ func _populate():
 	if (skills.is_empty() or _player.has_steve_learning()) and _viewer == _player and _player.has_jiegui() \
 			and not skills.any(func(text): return String(text).begins_with("【姐贵】")):
 		_add_skill_btn("姐贵", "【姐贵】出牌阶段，主动弃置自己的一件装备；无武器牌时视为装备雌雄双股剑")
+	if _viewer == _player and _player.has_steve_borrowed_skill(Player.TOM_PENGYU):
+		_add_skill_btn(Player.TOM_PENGYU, "【我是朱芃宇】出牌阶段，失去1点体力上限并选择一名角色，随后翻面")
 	if _viewer == _player and _player.has_sally_woman() and (skills.is_empty() or _player.has_steve_learning()) \
 			and not skills.any(func(text): return String(text).begins_with("【女人】")):
 		_add_skill_btn("女人", "【女人】出牌阶段，弃置1张手牌，使一名其他角色变为女性")

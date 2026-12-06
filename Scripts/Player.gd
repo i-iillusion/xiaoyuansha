@@ -35,6 +35,7 @@ var philipp_sealed := false
 var nathaniel_enabled := false
 var nathaniel_slim := false
 var nathaniel_extra_draw := false
+var nathaniel_gain_weight_after_draw := -1
 var nathaniel_wine_loss_turn := -1
 var nathaniel_wine_rescue_pending := false
 var nathaniel_auto_wine_bonus := 0
@@ -795,6 +796,7 @@ const GENERAL_STATE_FIELDS = ["general_name", "gender", "awoken", "sally_first_d
 	"farm_empty_fields", "farm_good_fields", "farm_action_turn", "farm_hand_actions", "wrestle_round", "spy_used", "good_deed_marks", "steve_good_deed_marks", "tuanfei_extra_draws", "heinrich_meme_uses",
 	"reflected_good_deed_marks",
 	"philipp_han_marks", "philipp_han_pending_marks", "philipp_han_paid_turn", "philipp_english_round", "nathaniel_slim", "nathaniel_extra_draw",
+	"nathaniel_gain_weight_after_draw",
 	"nathaniel_wine_loss_turn", "nathaniel_wine_rescue_pending", "nathaniel_auto_wine_bonus", "steve_native_nathaniel_form",
 	"jack_prestige", "jack_revenge_source_id", "_benny_damage_counts",
 	"basketball_marks", "playing_basketball", "steve_basketball_marks", "playing_steve_basketball", "tony_match_round",

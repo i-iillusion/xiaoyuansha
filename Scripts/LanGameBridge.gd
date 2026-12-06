@@ -138,12 +138,14 @@ func _refresh_commands() -> void:
 	var tony_actions: Array[String] = []
 	var jack_bird_actions: Array[String] = []
 	var henry_actions: Array[String] = []
+	var tom_can_pengyu := false
 	var tim_can_penalty := false
 	var benny_can_place := false
 	var benny_can_speak := false
 	if owner >= 0 and root == null and not _targeting():
 		var actor: Player = game.players[owner]
 		if game._can_use_play_skill(actor) and not game._play_skill_execution_busy():
+			tom_can_pengyu = game._can_use_tom_pengyu(actor)
 			benny_can_place = not game._benny_follower_candidates(actor).is_empty()
 			benny_can_speak = not game._benny_speech_candidates(actor).is_empty()
 			if actor.has_tim_penalty():
@@ -170,6 +172,7 @@ func _refresh_commands() -> void:
 	shape.append(tony_actions)
 	shape.append(jack_bird_actions)
 	shape.append(henry_actions)
+	shape.append(tom_can_pengyu)
 	shape.append(tim_can_penalty)
 	shape.append(benny_can_place)
 	shape.append(benny_can_speak)
@@ -211,6 +214,9 @@ func _refresh_commands() -> void:
 	for skill in henry_actions:
 		var token = _add_command(owner, "henry_skill", skill)
 		_controls.append({"id": token, "text": skill, "disabled": false, "toggle": false, "pressed": false, "hint": ""})
+	if tom_can_pengyu:
+		var token = _add_command(owner, "tom_pengyu", Player.TOM_PENGYU)
+		_controls.append({"id": token, "text": Player.TOM_PENGYU, "disabled": false, "toggle": false, "pressed": false, "hint": ""})
 	if tim_can_penalty:
 		var token = _add_command(owner, "tim_penalty", "惩罚游戏")
 		_controls.append({"id": token, "text": "惩罚游戏", "disabled": false, "toggle": false, "pressed": false, "hint": ""})
@@ -343,7 +349,7 @@ func submit(seat: int, token: String) -> bool:
 			event.button_index = MOUSE_BUTTON_LEFT
 			game._on_player_panel_click(event, panel)
 			panel.free()
-		"philipp_skill", "tony_skill", "jack_bird_skill", "henry_skill", "tim_penalty", "benny_follower", "benny_speech":
+		"philipp_skill", "tony_skill", "jack_bird_skill", "henry_skill", "tim_penalty", "benny_follower", "benny_speech", "tom_pengyu":
 			game._on_detail_skill_clicked(command.value, game.players[seat])
 		"kneel":
 			game._on_kneel_skill_clicked(game.players[seat])
