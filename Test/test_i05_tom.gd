@@ -230,6 +230,7 @@ func run() -> void:
 	await test_second_share_connection()
 	await test_homophobia_and_gang()
 	await test_rescue_rewrite()
+	await test_breath_reward_rewrite()
 
 	bridge.game = null
 	bridge.queue_free()
@@ -1042,6 +1043,50 @@ func test_homophobia_and_gang() -> void:
 		"A Peach played through Gang heals the final target and still spends one card")
 	game.queue_free()
 	await process_frame
+
+func test_breath_reward_rewrite() -> void:
+	for sub in [CardData.CardSubType.PEACH, CardData.CardSubType.WINE, CardData.CardSubType.STRIKE,
+			CardData.CardSubType.PEACH_GARDEN, CardData.CardSubType.DUEL,
+			CardData.CardSubType.INDULGENCE, CardData.CardSubType.LIANNU]:
+		var game = load("res://Test/h02_integration_cases.gd").new().fixture(self, 5, GameModes.FREE_FOR_ALL)
+		var tim: Player = game.players[1]
+		var original: Player = game.players[2]
+		var tom: Player = game.players[3]
+		var new_target: Player = game.players[4] if sub == CardData.CardSubType.LIANNU else tom
+		for p in game.players: p.clear_hand_silent()
+		tom.general_name = Player.TOM_GENERAL
+		original.hp = 2
+		new_target.hp = 2
+		if sub == CardData.CardSubType.LIANNU:
+			game._tom_pengyu_controls.append({"controller": tom, "targets": [new_target], "anchor": tom,
+				"created_turn": game.turn_manager.turn_id, "borrowed": false, "reflected": false})
+			tom.facedown = true
+		var reward := CardBase.create(sub)
+		tim.determined_cards.append(reward)
+		game._tim_breath_win_override = func(_tim, _actor, _options, _valid): return {"mode": "card", "sub": sub}
+		game._ai_response_override = func(_view, kind, _options):
+			if kind == "tom_fanpeng": return 0
+			if kind == "tom_pengyu": return 1
+			return -1
+		game._nullify_override = func(): return false
+		game._duel_respond_override = func(): return false
+		game._dodge_override = func(): return false
+		game._sacrifice_override = func(): return false
+		var result: int = await game._resolve_tim_breath_win(tim, original)
+		var final_effect := false
+		match sub:
+			CardData.CardSubType.PEACH, CardData.CardSubType.PEACH_GARDEN: final_effect = new_target.hp == 3
+			CardData.CardSubType.WINE: final_effect = new_target.wine_attack_bonus() == 1 and original.wine_attack_bonus() == 0
+			CardData.CardSubType.STRIKE, CardData.CardSubType.DUEL: final_effect = new_target.hp == 1
+			CardData.CardSubType.INDULGENCE:
+				final_effect = new_target.judgment_cards.has(reward) and original.judgment_cards.is_empty()
+			CardData.CardSubType.LIANNU:
+				final_effect = new_target.get_equipment_card("weapon") == reward and original.get_equipment_card("weapon") == null
+		check(result == 0 and final_effect and original.hp == 2 and tim.hand_size() == 0
+			and game._pending_card_actions.is_empty(),
+			"Paid Breath reward reaches only the rewritten target: " + reward.card_name)
+		game.queue_free()
+		await process_frame
 
 func test_rescue_rewrite() -> void:
 	for mode in ["other_peach", "self_peach", "self_wine"]:

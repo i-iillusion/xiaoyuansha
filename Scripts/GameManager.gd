@@ -4486,7 +4486,7 @@ func _resolve_tom_equipment(source: Player, card: CardBase, payer: Player = null
 	return true
 
 func _place_tom_equipment(source: Player, recipient: Player, controller: Player, card: CardBase,
-		category: String, current: Callable) -> bool:
+		category: String, current: Callable, declare_replaced_hidden := false) -> bool:
 	var valid = func(): return current.call() and _tom_forced_target_allowed(source, recipient)
 	if not valid.call(): return false
 	var candidates: Array[String] = []
@@ -4531,12 +4531,16 @@ func _place_tom_equipment(source: Player, recipient: Player, controller: Player,
 	if not is_hidden and not recipient.can_accept_equip_card_in_slot(slot, card): return false
 	var old_card = recipient.remove_equipment(slot) if recipient.equipment.has(slot) else null
 	var placed = recipient.equip_hidden_card_to_slot(slot, card) if is_hidden else recipient.equip_card_to_slot(slot, card)
-	if old_card != null: deck.discard(old_card)
+	var reveal_old = old_card != null and placed and declare_replaced_hidden and category != "mount" \
+		and old_card.sub_type == CardData.CardSubType.HIDDEN_EQUIPMENT
+	if old_card != null and not reveal_old: deck.discard(old_card)
 	if not placed: return false
 	if is_hidden:
 		_discard_exhausted_hidden_category(category)
 	elif not Player.is_mount_sub(card.sub_type):
 		_claim_equipment_name(card.sub_type, card)
+	if reveal_old:
+		await _declare_replaced_hidden_equipment(recipient, old_card, card.sub_type)
 	_public_result("%s 装备了【%s】" % [recipient.player_name, "暗置" + category if is_hidden else card.card_name])
 	return true
 
@@ -17200,15 +17204,33 @@ func _resolve_tim_breath_win(tim: Player, actor: Player, reviewable_breath_disca
 	var slot_kind = CardData.get_equipment_slot_type(chosen_sub)
 	var settled_breath_action: CardActionEvent = null
 	if not slot_kind.is_empty():
-		if actor.henry_universal_slots_active and actor.henry_equip_slot_count <= 0:
-			var zero_eq_action = _record_card_action(tim, used_card, CardActionEvent.Kind.USE, true, false, [actor])
-			if await _before_heinrich_card_effect(zero_eq_action, chosen_sub) == CHOICE_INVALID or not win_valid.call():
+		var eq_action = _record_card_action(tim, used_card, CardActionEvent.Kind.USE, true, false, [actor])
+		if await _before_heinrich_card_effect(eq_action, chosen_sub) == CHOICE_INVALID or not win_valid.call():
+			deck.discard(used_card)
+			_abandon_card_actions([eq_action])
+			return CHOICE_INVALID
+		var equip_redirect = await _resolve_tom_card_targets(tim, used_card.card_name, [actor], win_valid, true)
+		if equip_redirect.is_empty():
+			deck.discard(used_card)
+			_abandon_card_actions([eq_action])
+			return CHOICE_INVALID
+		if equip_redirect.forced or equip_redirect.targets.is_empty():
+			if equip_redirect.targets.is_empty() or not await _place_tom_equipment(
+					tim, equip_redirect.targets[0], equip_redirect.controller, used_card, slot_kind, win_valid, true):
 				deck.discard(used_card)
-				_abandon_card_actions([zero_eq_action])
+			if not win_valid.call() or await _await_hand_awakening(tim) == CHOICE_INVALID:
+				_abandon_card_actions([eq_action])
 				return CHOICE_INVALID
+			_complete_card_actions([eq_action])
+			if not _pending_steve_prep_learners.is_empty():
+				await _flush_steve_prep_learners()
+			_sync_all_ui()
+			await _after_tim_breath_card_win(eq_action)
+			return 0
+		if actor.henry_universal_slots_active and actor.henry_equip_slot_count <= 0:
 			deck.discard(used_card)
 			_public_result("%s 没有可用装备栏，【%s】空发入弃" % [actor.player_name, used_card.card_name])
-			_complete_card_actions([zero_eq_action])
+			_complete_card_actions([eq_action])
 			_sync_all_ui()
 			return 0
 		var target_slot: String = slot_kind
@@ -17226,6 +17248,7 @@ func _resolve_tim_breath_win(tim: Player, actor: Player, reviewable_breath_disca
 					var up = await _show_sao_reveal_picker(u_labels, win_valid, "【呼吸】%s 装备栏已满，选择要顶替的装备：" % actor.player_name, false)
 					if up == CHOICE_INVALID or not win_valid.call():
 						deck.discard(used_card)
+						_abandon_card_actions([eq_action])
 						return CHOICE_INVALID
 					target_slot = u_slots[0] if up < 0 or up >= u_slots.size() else u_slots[up]
 				else:
@@ -17244,15 +17267,11 @@ func _resolve_tim_breath_win(tim: Player, actor: Player, reviewable_breath_disca
 					var mp = await _show_sao_reveal_picker(m_labels, win_valid, "【呼吸】%s 坐骑槽已满，选择要顶替的一匹坐骑：" % actor.player_name, false)
 					if mp == CHOICE_INVALID or not win_valid.call():
 						deck.discard(used_card)
+						_abandon_card_actions([eq_action])
 						return CHOICE_INVALID
 					target_slot = m_slots[0] if mp < 0 or mp >= m_slots.size() else m_slots[mp]
 				else:
 					target_slot = m_slots[0]
-		var eq_action = _record_card_action(tim, used_card, CardActionEvent.Kind.USE, true, false, [actor])
-		if await _before_heinrich_card_effect(eq_action, chosen_sub) == CHOICE_INVALID or not win_valid.call():
-			deck.discard(used_card)
-			_abandon_card_actions([eq_action])
-			return CHOICE_INVALID
 		if slot_kind != "mount" and _actor_has_unreplaceable_equipment(actor, target_slot):
 			deck.discard(used_card)
 			_public_result("%s 装备栏位不可顶替，【%s】空发入弃" % [actor.player_name, used_card.card_name])
@@ -17293,9 +17312,14 @@ func _resolve_tim_breath_win(tim: Player, actor: Player, reviewable_breath_disca
 			_abandon_card_actions([d_action])
 			return CHOICE_INVALID
 		used_card.judgment_unrespondable = d_action.philipp_unrespondable
-		var jb_tim_delay := await _check_jack_bird_distance_immunity(tim, actor, chosen_sub, used_card.card_name, win_valid, true)
+		var delay_redirect = await _resolve_tom_delayed_targets(tim, actor, used_card, win_valid)
+		if delay_redirect.is_empty() or delay_redirect.targets.is_empty():
+			_settle_unplaced_tom_delayed(used_card, d_action, not delay_redirect.is_empty())
+			return CHOICE_INVALID if delay_redirect.is_empty() else 0
+		var delay_target: Player = delay_redirect.targets[0]
+		var jb_tim_delay := 0 if delay_redirect.forced else await _check_jack_bird_distance_immunity(tim, delay_target, chosen_sub, used_card.card_name, win_valid, true)
 		if jb_tim_delay == 0 and win_valid.call():
-			var reflected_delay = await _maybe_reflect_terry_delayed(tim, actor, used_card, win_valid)
+			var reflected_delay = await _maybe_reflect_terry_delayed(tim, delay_target, used_card, win_valid)
 			if reflected_delay != 0:
 				if reflected_delay == CHOICE_INVALID:
 					_abandon_card_actions([d_action])
@@ -17312,12 +17336,12 @@ func _resolve_tim_breath_win(tim: Player, actor: Player, reviewable_breath_disca
 			_complete_card_actions([d_action])
 			_sync_all_ui()
 			return 0
-		if _has_character_body(actor) and not actor.is_dead() and not actor.blocks_delayed_trick(chosen_sub) and not _has_delayed_card(actor, chosen_sub):
-			actor.judgment_cards.append(used_card)
-			_public_result("%s 对 %s 使用【%s】，置入其判定区" % [tim.player_name, actor.player_name, used_card.card_name])
+		if _has_character_body(delay_target) and not delay_target.is_dead() and not delay_target.blocks_delayed_trick(chosen_sub) and not _has_delayed_card(delay_target, chosen_sub):
+			delay_target.judgment_cards.append(used_card)
+			_public_result("%s 对 %s 使用【%s】，置入其判定区" % [tim.player_name, delay_target.player_name, used_card.card_name])
 		else:
 			deck.discard(used_card)
-			_public_result("%s 对 %s 使用【%s】无效，空发入弃" % [tim.player_name, actor.player_name, used_card.card_name])
+			_public_result("%s 对 %s 使用【%s】无效，空发入弃" % [tim.player_name, delay_target.player_name, used_card.card_name])
 		_complete_card_actions([d_action])
 		if d_action.settlement_completed:
 			settled_breath_action = d_action
@@ -17339,7 +17363,16 @@ func _resolve_tim_breath_win(tim: Player, actor: Player, reviewable_breath_disca
 			return CHOICE_INVALID
 		_sync_all_ui()
 		var element = EffectChain.DamageType.FIRE if chosen_sub == CardData.CardSubType.FIRE_STRIKE else (EffectChain.DamageType.THUNDER if chosen_sub == CardData.CardSubType.THUNDER_STRIKE else EffectChain.DamageType.PHYSICAL)
-		var dealt = await _execute_single_strike(tim, actor, used_card, chosen_sub, element, base_damage, true, [actor], true, s_action.philipp_unrespondable, [], rage)
+		var strike_redirect = await _resolve_tom_card_targets(tim, used_card.card_name, [actor], win_valid)
+		if strike_redirect.is_empty():
+			_abandon_card_actions([s_action])
+			return CHOICE_INVALID
+		var dealt = false
+		if not strike_redirect.targets.is_empty():
+			var strike_targets: Array[Player] = []
+			strike_targets.assign(strike_redirect.targets)
+			dealt = await _execute_single_strike(tim, strike_targets[0], used_card, chosen_sub, element, base_damage,
+				true, strike_targets, true, s_action.philipp_unrespondable, [], rage, 0, strike_redirect.forced)
 		if (dealt is int and dealt == CHOICE_INVALID) or revision != turn_manager.get_context_revision() or generation != _dying_lifecycle_generation:
 			_abandon_card_actions([s_action])
 			return CHOICE_INVALID
@@ -17364,13 +17397,18 @@ func _resolve_tim_breath_win(tim: Player, actor: Player, reviewable_breath_disca
 				or revision != turn_manager.get_context_revision() or generation != _dying_lifecycle_generation:
 			_abandon_card_actions([b_action])
 			return CHOICE_INVALID
-		if chosen_sub == CardData.CardSubType.PEACH:
-			if actor.hp < actor.max_hp:
-				_heal_with_staff(tim, actor)
+		var basic_redirect = await _resolve_tom_card_targets(tim, used_card.card_name, [actor], win_valid)
+		if basic_redirect.is_empty():
+			_abandon_card_actions([b_action])
+			return CHOICE_INVALID
+		if not basic_redirect.targets.is_empty():
+			var recipient: Player = basic_redirect.targets[0]
+			if chosen_sub == CardData.CardSubType.WINE:
+				_apply_wine_attack_bonus(recipient)
+			elif recipient.hp < recipient.max_hp:
+				_heal_with_staff(tim, recipient)
 			else:
-				_public_result("%s 对满血 %s 使用【桃】，空发入弃" % [tim.player_name, actor.player_name])
-		else:
-			_apply_wine_attack_bonus(actor)
+				_public_result("%s 对满血 %s 使用【桃】，空发入弃" % [tim.player_name, recipient.player_name])
 		_complete_card_actions([b_action])
 		if b_action.settlement_completed:
 			settled_breath_action = b_action
@@ -17389,10 +17427,25 @@ func _resolve_tim_breath_win(tim: Player, actor: Player, reviewable_breath_disca
 		_abandon_card_actions([t_action])
 		return CHOICE_INVALID
 	var t_actions: Array[CardActionEvent] = [t_action]
+	var reward_target = actor
+	var forced := false
+	if chosen_sub != CardData.CardSubType.BORROWED_SWORD:
+		var trick_redirect = await _resolve_tom_card_targets(tim, used_card.card_name, t_scope, win_valid)
+		if trick_redirect.is_empty():
+			_abandon_card_actions(t_actions)
+			return CHOICE_INVALID
+		if trick_redirect.targets.is_empty():
+			_complete_card_actions(t_actions)
+			_sync_all_ui()
+			await _after_tim_breath_card_win(t_action)
+			return 0
+		t_scope.assign(trick_redirect.targets)
+		reward_target = t_scope[0]
+		forced = trick_redirect.forced
 	var action_valid = func():
 		return not _game_over and generation == _dying_lifecycle_generation and turn_manager.same_effect_context(revision) \
-			and _has_character_body(tim) and _has_character_body(actor) and actor.is_alive() and not _is_kneeling(actor)
-	var reflected = await _maybe_reflect_terry_single_trick(tim, actor, chosen_sub, t_actions, action_valid, revision)
+			and _has_character_body(tim) and _has_character_body(reward_target) and reward_target.is_alive() and not _is_kneeling(reward_target)
+	var reflected = await _maybe_reflect_terry_single_trick(tim, reward_target, chosen_sub, t_actions, action_valid, revision)
 	if reflected == 0 and chosen_sub in GLOBAL_TRICKS:
 		reflected = await _maybe_reflect_terry_group(tim, chosen_sub, t_actions, action_valid, revision, t_scope, true)
 	if reflected != 0:
@@ -17406,7 +17459,7 @@ func _resolve_tim_breath_win(tim: Player, actor: Player, reviewable_breath_disca
 		CardData.CardSubType.DUEL:
 			turn_manager.use_card("duel", TurnManager.INDEPENDENT_CARD_USE)
 			if action_valid.call():
-				var dr = await _play_duel(tim, actor, true, _is_philipp_unrespondable(t_actions), true)
+				var dr = await _play_duel(tim, reward_target, true, _is_philipp_unrespondable(t_actions), true, forced)
 				if (dr is int and dr == CHOICE_INVALID) or not turn_manager.same_effect_context(revision) or generation != _dying_lifecycle_generation:
 					_abandon_card_actions(t_actions)
 					return CHOICE_INVALID
@@ -17414,24 +17467,24 @@ func _resolve_tim_breath_win(tim: Player, actor: Player, reviewable_breath_disca
 			if t_action.settlement_completed and deck.discard_top() == used_card:
 				reviewable_breath_discards.append(used_card)
 		CardData.CardSubType.SNATCH, CardData.CardSubType.DISMANTLE:
-			if not action_valid.call() or (actor.hand_size() == 0 and actor.get_equip_slots().is_empty() and actor.judgment_cards.is_empty()):
+			if not action_valid.call() or (reward_target.hand_size() == 0 and reward_target.get_equip_slots().is_empty() and reward_target.judgment_cards.is_empty()):
 				turn_manager.use_card("steal", TurnManager.INDEPENDENT_CARD_USE)
-				_public_result("%s 对无牌可动 %s 使用【%s】，空发入弃" % [tim.player_name, actor.player_name, used_card.card_name])
+				_public_result("%s 对无牌可动 %s 使用【%s】，空发入弃" % [tim.player_name, reward_target.player_name, used_card.card_name])
 				_complete_card_actions(t_actions)
 			else:
 				var original_mounts: Array[CardBase] = []
 				if chosen_sub == CardData.CardSubType.DISMANTLE:
-					for slot in actor.get_mount_slots():
-						var mount = actor.get_equipment_card(slot)
+					for slot in reward_target.get_mount_slots():
+						var mount = reward_target.get_equipment_card(slot)
 						if mount != null and mount.sub_type in [CardData.CardSubType.MOUNT_PLUS, CardData.CardSubType.MOUNT_MINUS]:
 							original_mounts.append(mount)
-				await _resolve_paid_steal(tim, actor, chosen_sub == CardData.CardSubType.SNATCH, "", t_actions, action_valid, true, TurnManager.INDEPENDENT_CARD_USE, false)
+				await _resolve_paid_steal(tim, reward_target, chosen_sub == CardData.CardSubType.SNATCH, "", t_actions, action_valid, true, TurnManager.INDEPENDENT_CARD_USE, false, false, forced)
 				# UB-Q23 follows the discarded mount at the top, not Dismantle itself.
 				var top = deck.discard_top()
 				if t_action.settlement_completed and original_mounts.has(top):
 					reviewable_breath_discards.append(top)
 		CardData.CardSubType.IRON_CHAIN:
-			await _resolve_paid_iron_chain(tim, [actor], t_actions)
+			await _resolve_paid_iron_chain(tim, t_scope, t_actions, false, null, [], forced)
 		CardData.CardSubType.BORROWED_SWORD:
 			if not action_valid.call() or not actor.has_any_weapon() or _get_strike_targets(actor).is_empty():
 				turn_manager.use_card("borrowed_sword", TurnManager.INDEPENDENT_CARD_USE)
@@ -17441,17 +17494,17 @@ func _resolve_tim_breath_win(tim: Player, actor: Player, reviewable_breath_disca
 				var b_valid = func(): return not _game_over and generation == _dying_lifecycle_generation and turn_manager.same_effect_context(revision) and _has_character_body(tim) and _has_character_body(actor)
 				await _resolve_paid_borrowed_sword(tim, actor, t_actions, b_valid, TurnManager.INDEPENDENT_CARD_USE)
 		CardData.CardSubType.BARBARIAN_INVASION:
-			await _resolve_paid_aoe(tim, CardData.CardSubType.STRIKE, "南蛮入侵", "杀", t_actions, revision, [actor], TurnManager.INDEPENDENT_CARD_USE, true)
+			await _resolve_paid_aoe(tim, CardData.CardSubType.STRIKE, "南蛮入侵", "杀", t_actions, revision, t_scope, TurnManager.INDEPENDENT_CARD_USE, true, null, t_scope, forced)
 		CardData.CardSubType.VOLLEY_OF_ARROWS:
-			await _resolve_paid_aoe(tim, CardData.CardSubType.DODGE, "万箭齐发", "闪", t_actions, revision, [actor], TurnManager.INDEPENDENT_CARD_USE, true)
+			await _resolve_paid_aoe(tim, CardData.CardSubType.DODGE, "万箭齐发", "闪", t_actions, revision, t_scope, TurnManager.INDEPENDENT_CARD_USE, true, null, t_scope, forced)
 		CardData.CardSubType.PEACH_GARDEN:
-			await _resolve_paid_peach_garden(tim, t_actions, revision, [actor], TurnManager.INDEPENDENT_CARD_USE, true)
+			await _resolve_paid_peach_garden(tim, t_actions, revision, t_scope, TurnManager.INDEPENDENT_CARD_USE, true, t_scope, forced)
 			if t_action.settlement_completed and deck.discard_top() == used_card:
 				reviewable_breath_discards.append(used_card)
 		CardData.CardSubType.HARVEST:
-			await _resolve_paid_harvest(tim, t_actions, revision, [actor], TurnManager.INDEPENDENT_CARD_USE, true)
+			await _resolve_paid_harvest(tim, t_actions, revision, t_scope, TurnManager.INDEPENDENT_CARD_USE, true, t_scope, forced)
 		CardData.CardSubType.DISARM:
-			await _resolve_paid_disarm(tim, t_actions, revision, [actor], TurnManager.INDEPENDENT_CARD_USE, true)
+			await _resolve_paid_disarm(tim, t_actions, revision, t_scope, TurnManager.INDEPENDENT_CARD_USE, true, t_scope, forced)
 		_:
 			_complete_card_actions(t_actions)
 	if not _pending_steve_prep_learners.is_empty():
