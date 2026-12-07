@@ -1511,6 +1511,11 @@ func _choose_terry_share_partner(actor: Player, current: Callable) -> int:
 		return 1
 	var breath = await _check_tim_breath(actor, "共享", [target], join_share)
 	if breath == CHOICE_INVALID or not current.call(): return CHOICE_INVALID
+	var redirected = await _offer_tom_fanpeng(actor, "共享", allowed)
+	if redirected is int: return CHOICE_INVALID
+	if redirected is Player:
+		target = redirected
+		additional_partners.clear()
 	if not allowed.call() or not _terry_share_target_legal(actor, target): return 0
 	var reflected = await _maybe_reflect_terry_skill(target, actor, "共享", allowed,
 		func(initiator: Player, partner: Player) -> int:
@@ -8814,13 +8819,14 @@ func _ask_chixiong_activate(target_name: String, allowed: Callable = Callable())
 var _tom_fanpeng_locks: Dictionary = {}
 var _tom_pengyu_controls: Array[Dictionary] = []
 
-func _tom_can_intercept(actor: Player, source: Player) -> bool:
-	return actor != source and source.is_alive() and actor.has_tom_fanpeng() \
+func _tom_can_intercept(actor: Player, source: Player, allow_dying_source := false) -> bool:
+	return actor != source and (source.is_alive() or (allow_dying_source and source.is_dying())) \
+		and actor.has_tom_fanpeng() \
 		and not _is_kneeling(actor) and _skill_active_for_turn(actor, Player.TOM_FANPENG) \
 		and _tom_forced_target_allowed(source, actor)
 
-func _confirm_tom_fanpeng(actor: Player, source: Player, effect: String, current: Callable) -> int:
-	var valid = func(): return current.call() and _tom_can_intercept(actor, source)
+func _confirm_tom_fanpeng(actor: Player, source: Player, effect: String, current: Callable, allow_dying_source: bool) -> int:
+	var valid = func(): return current.call() and _tom_can_intercept(actor, source, allow_dying_source)
 	var chosen: int
 	if _is_human(actor):
 		_set_input_player(actor)
@@ -8859,12 +8865,14 @@ func _tom_locked_target(source: Player) -> Player:
 		return null if owner.is_steve_study_suspended() else owner
 	return owner if _skill_active_for_turn(owner, Player.TOM_FANPENG) else null
 
-func _offer_tom_fanpeng(source: Player, effect: String, current: Callable) -> Variant:
+func _offer_tom_fanpeng(source: Player, effect: String, current: Callable, allow_dying_source := false) -> Variant:
+	if not players.any(func(actor): return actor != source and actor.has_tom_fanpeng()):
+		return null
 	var winner: Player
 	for actor in _character_order_from(source):
-		if not _tom_can_intercept(actor, source): continue
+		if not _tom_can_intercept(actor, source, allow_dying_source): continue
 		var accepted = await _run_steve_borrowed_effect(actor, Player.TOM_FANPENG,
-			_confirm_tom_fanpeng.bind(actor, source, effect, current))
+			_confirm_tom_fanpeng.bind(actor, source, effect, current, allow_dying_source))
 		if accepted == CHOICE_INVALID or not current.call(): return CHOICE_INVALID
 		if accepted == 1: winner = actor
 	return winner
@@ -11172,7 +11180,11 @@ func _resolve_kaiwen_point(kaiwen: Player, opponent: Player, valid: Callable) ->
 	var intercepted = await _check_confirmed_skill_ei(kaiwen, "你个壊货", valid)
 	if intercepted == CHOICE_INVALID or (intercepted == 0 and not valid.call()): return CHOICE_INVALID
 	if intercepted == 1: return 0
-	var reflected = await _maybe_reflect_terry_skill(opponent, kaiwen, "你个壊货", valid,
+	var redirected = await _offer_tom_fanpeng(kaiwen, "你个壊货", valid)
+	if redirected is int: return CHOICE_INVALID
+	if redirected is Player: opponent = redirected
+	var contest_valid = func(): return valid.call() and opponent.is_alive()
+	var reflected = await _maybe_reflect_terry_skill(opponent, kaiwen, "你个壊货", contest_valid,
 		func(actor: Player, recipient: Player) -> int:
 			var can_contest = func(): return valid.call() and actor.is_alive() and recipient.is_alive()
 			if not can_contest.call(): return 1
@@ -11181,9 +11193,9 @@ func _resolve_kaiwen_point(kaiwen: Player, opponent: Player, valid: Callable) ->
 	var lose_kw = func(target: Player) -> int:
 		if not _has_character_body(target) or not target.is_alive() or not _mountain_effect_reaches(_retained_effect_anchor(kaiwen), target): return 0
 		return await _settle_kaiwen_point(kaiwen, target, valid)
-	if await _check_tim_breath(kaiwen, "你个壊货", [opponent], lose_kw) == CHOICE_INVALID or not valid.call():
+	if await _check_tim_breath(kaiwen, "你个壊货", [opponent], lose_kw) == CHOICE_INVALID or not contest_valid.call():
 		return CHOICE_INVALID
-	return await _settle_kaiwen_point(kaiwen, opponent, valid)
+	return await _settle_kaiwen_point(kaiwen, opponent, contest_valid)
 
 func _settle_kaiwen_point(initiator: Player, opponent: Player, valid: Callable) -> int:
 	# RPS-06: a tie ends this contest without a draw reward.
@@ -14962,6 +14974,14 @@ func _activate_tony_give_basketball_effect(p: Player, preset_target: Player = nu
 				or not continuation.call() or not _skill_active_for_turn(p, "篮球"):
 			result = CHOICE_INVALID
 		else:
+			var redirected = await _offer_tom_fanpeng(p, "篮球", continuation)
+			if redirected is int:
+				if is_same(_tony_skill_pending, lease): _tony_skill_pending = {}
+				_restore_input_owner()
+				return CHOICE_INVALID
+			if redirected is Player:
+				target = redirected
+				added.clear()
 			var legal = _tony_give_targets(p)
 			if legal.has(target):
 				var reflected = await _maybe_reflect_terry_skill(target, p, "篮球", continuation,
@@ -15101,6 +15121,14 @@ func _perform_basketball_strike_effect(actor: Player, preset_targets: Array = []
 		_abandon_card_actions([action])
 		_restore_input_owner()
 		return CHOICE_INVALID
+	var strike_valid = func(): return not _game_over and generation == _dying_lifecycle_generation \
+		and turn_manager.same_effect_context(revision)
+	var redirect = await _resolve_tom_card_targets(actor, "杀", chosen_targets, strike_valid)
+	if redirect.is_empty():
+		_abandon_card_actions([action])
+		_restore_input_owner()
+		return CHOICE_INVALID
+	chosen_targets.assign(redirect.targets)
 	_sync_all_ui()
 	var reflected = await _reflect_multi_target_strike(actor, chosen_targets, action, EffectChain.DamageType.PHYSICAL, base_damage)
 	if reflected != 0:
@@ -15113,7 +15141,7 @@ func _perform_basketball_strike_effect(actor: Player, preset_targets: Array = []
 		if _game_over: break
 		if not is_instance_valid(target) or not target.is_alive(): continue
 		var records: Array = []
-		var dealt = await _execute_single_strike(actor, target, card, CardData.CardSubType.STRIKE, EffectChain.DamageType.PHYSICAL, base_damage, false, chosen_targets, true, action.philipp_unrespondable, records, rage)
+		var dealt = await _execute_single_strike(actor, target, card, CardData.CardSubType.STRIKE, EffectChain.DamageType.PHYSICAL, base_damage, redirect.forced, chosen_targets, true, action.philipp_unrespondable, records, rage, 0, redirect.forced)
 		if (dealt is int and dealt == CHOICE_INVALID) or generation != _dying_lifecycle_generation or revision != turn_manager.get_context_revision():
 			_abandon_card_actions([action])
 			_restore_input_owner()
@@ -15155,14 +15183,21 @@ func _perform_basketball_match(owner: Player) -> int:
 	var revision = turn_manager.get_context_revision()
 	var round_id = turn_manager.rounds.round_id
 	owner.tony_match_round = round_id
-	if await _check_tim_breath(owner, "篮球比赛", participants) == CHOICE_INVALID:
-		if is_same(_tony_skill_pending, lease): _tony_skill_pending = {}
-		_restore_input_owner()
-		return CHOICE_INVALID
 	var frame_valid = func():
 		return not _game_over and generation == _dying_lifecycle_generation \
 			and revision == turn_manager.get_context_revision() \
 			and is_same(_tony_skill_pending, lease) and players.has(owner)
+	var intercepted = await _offer_tom_fanpeng(owner, "篮球比赛", frame_valid)
+	if intercepted is int or (intercepted is Player and _basketball_marks_from(intercepted, owner) == 0):
+		if is_same(_tony_skill_pending, lease): _tony_skill_pending = {}
+		_sync_all_ui()
+		_restore_input_owner()
+		return CHOICE_INVALID if intercepted is int else 1
+	if intercepted is Player: participants.assign([intercepted])
+	if await _check_tim_breath(owner, "篮球比赛", participants) == CHOICE_INVALID:
+		if is_same(_tony_skill_pending, lease): _tony_skill_pending = {}
+		_restore_input_owner()
+		return CHOICE_INVALID
 	var result = 0
 	for target in participants:
 		if not _can_terry_reflect(target, owner) or _has_reflected_basketball_source(target): continue
@@ -15465,6 +15500,13 @@ func _try_benny_slander_effect(record: DamageRecord) -> int:
 	var intercepted = await _check_confirmed_skill_ei(source, "恶意中伤他人", valid)
 	if intercepted == 1: return 0
 	if intercepted == CHOICE_INVALID or not valid.call(): return CHOICE_INVALID
+	var redirected = await _offer_tom_fanpeng(source, "恶意中伤他人", valid)
+	if redirected is int: return CHOICE_INVALID
+	if redirected is Player and redirected != target:
+		var reset = redirected.general_reset_revision
+		var apply_redirect = func(): return valid.call() and _tom_forced_target_allowed(source, redirected) \
+			and redirected.general_reset_revision == reset and redirected.max_hp > 0
+		return await _settle_benny_slander_target(source, redirected, apply_redirect, false, target)
 	var reflected = await _maybe_reflect_terry_skill(target, source, "恶意中伤他人", valid,
 		func(actor: Player, recipient: Player) -> int:
 			source.consume_benny_slander(target)
@@ -15477,7 +15519,8 @@ func _try_benny_slander_effect(record: DamageRecord) -> int:
 		return reflected
 	return await _settle_benny_slander_target(source, target, valid)
 
-func _settle_benny_slander_target(source: Player, target: Player, valid: Callable, reflected := false) -> int:
+func _settle_benny_slander_target(source: Player, target: Player, valid: Callable, reflected := false,
+		qualification_target: Player = null) -> int:
 	if not valid.call(): return CHOICE_INVALID
 	var revision = turn_manager.get_context_revision()
 	var generation = _dying_lifecycle_generation
@@ -15526,10 +15569,15 @@ func _settle_benny_slander_target(source: Player, target: Player, valid: Callabl
 		if not lost.is_empty() and not _apply_benny_skill_loss(target, lost):
 			return CHOICE_INVALID
 		if not reflected:
-			source.consume_benny_slander(target)
+			source.consume_benny_slander(target if qualification_target == null else qualification_target)
 		_sync_all_ui()
 	else:
-		var applied = _apply_benny_slander_choice(target, lost) if reflected else _commit_benny_slander_choice(source, target, lost)
+		var applied: bool
+		if reflected or qualification_target != null:
+			applied = _apply_benny_slander_choice(target, lost)
+			if applied and not reflected: source.consume_benny_slander(qualification_target)
+		else:
+			applied = _commit_benny_slander_choice(source, target, lost)
 		if not applied: return CHOICE_INVALID
 	var outcomes: Array[String] = []
 	if take_hp: outcomes.append("失去1点体力上限")
@@ -18072,6 +18120,12 @@ func _activate_jushan_effect(p: Player) -> int:
 		if paid == HandDiscardOutcome.PAID:
 			if authorized.call():
 				turn_manager.set_phase_skill_used("jushan",true,p.seat_index)
+				if not targets.is_empty():
+					var redirected = await _offer_tom_fanpeng(p, "聚山", frame_valid)
+					if redirected is int:
+						if is_same(_jim_mountain_skill_pending, lease): _jim_mountain_skill_pending = {}
+						return CHOICE_INVALID
+					if redirected is Player: targets.assign([redirected])
 				_history_event("skill","%s 发动【聚山】：%s" % [p.player_name,"较少侧回复体力" if key == "heal" else "较多侧失去体力"],p,targets)
 				var lose_js = func(t: Player) -> int:
 					if not t.is_alive() or _is_kneeling(t) or _is_mountain_body(t): return 0
@@ -19029,6 +19083,12 @@ func _execute_paipian_effect(p: Player, targets: Array[Player]) -> int:
 	if paid == HandDiscardOutcome.PAID:
 		if not valid.call(): result = CHOICE_INVALID
 		else:
+			var redirected = await _offer_tom_fanpeng(p, "拍片", valid)
+			if redirected is int:
+				if is_same(_paipian_pending, lease): _paipian_pending = {}
+				_restore_input_owner()
+				return CHOICE_INVALID
+			if redirected is Player: audience.assign([redirected])
 			result = 1
 			var lose_pp = func(t: Player) -> int:
 				if not _paipian_target_valid(p, t): return 0
@@ -19038,7 +19098,7 @@ func _execute_paipian_effect(p: Player, targets: Array[Player]) -> int:
 				if is_same(_paipian_pending,lease): _paipian_pending = {}
 				_restore_input_owner()
 				return CHOICE_INVALID
-			_history_event("skill","%s 发动【拍片】：弃置1张手牌，令两名角色各回复1体力" % p.player_name,p,audience)
+			_history_event("skill","%s 发动【拍片】：弃置1张手牌，令指定角色各回复1体力" % p.player_name,p,audience)
 			var recipients: Array[Player] = audience.duplicate()
 			var healers: Dictionary[Player, Player] = {}
 			for index in audience.size():
@@ -19135,6 +19195,9 @@ func _resolve_simba_emergency_owner(owner: Player, target: Player, generation: i
 	var current = func():
 		return (not _game_over and generation == _dying_lifecycle_generation
 			and turn_manager.same_effect_context(revision) and not owner.is_dead() and _has_character_body(target))
+	var redirected = await _offer_tom_fanpeng(owner, "急救", current, true)
+	if redirected is int: return CHOICE_INVALID
+	if redirected is Player: target = redirected
 	var reflected = await _maybe_reflect_terry_skill(target, owner, "急救", current,
 		func(actor: Player, recipient: Player) -> int:
 			_grant_reflected_good_deed(actor, recipient, "急救")
@@ -19244,6 +19307,16 @@ func _perform_good_deed_effect(owner: Player) -> int:
 				# Q10: the fee was paid, but Breath ended the skill before the grant.
 				result = 1
 			else:
+				var committed = func(): return not _game_over and generation == _dying_lifecycle_generation \
+					and turn_manager.same_effect_context(revision) and is_same(_simba_deed_pending, lease) \
+					and not owner.is_dead()
+				var redirected = await _offer_tom_fanpeng(owner, "做好事", committed, true)
+				if redirected is int:
+					recipients.clear()
+					result = CHOICE_INVALID
+				elif redirected is Player:
+					target = redirected
+					recipients.assign([target])
 				for recipient in recipients:
 					if not _good_deed_target_allowed(owner, recipient, false): continue
 					var reflected = await _maybe_reflect_terry_skill(recipient, owner, "做好事",
@@ -19303,6 +19376,9 @@ func _resolve_reclaim_good_deed_step(owner: Player, target: Player, allowed: Cal
 	var ei_gd = await _check_confirmed_skill_ei(owner, "做好事", valid)
 	if ei_gd == CHOICE_INVALID or not valid.call(): return CHOICE_INVALID
 	if ei_gd == 1: return 2
+	var redirected = await _offer_tom_fanpeng(owner, "做好事", valid, true)
+	if redirected is int: return CHOICE_INVALID
+	if redirected is Player: target = redirected
 	var hp_protected = _sally_hp_is_protected(target)
 	var amount = owner.reclaim_good_deeds_from_source(owner, target, hp_protected, _simba_deeds_enabled(owner))
 	var target_result = "其体力受【抽烟】保护" if hp_protected else "扣除其%d体力" % amount
@@ -19318,6 +19394,7 @@ func _resolve_reclaim_good_deed_step(owner: Player, target: Player, allowed: Cal
 	for et in extra_gd_reclaim:
 		if await _resolve_dying(et, null, "good_deed_reclaim") == CHOICE_INVALID or not allowed.call(): return CHOICE_INVALID
 	_sync_all_ui()
+	if amount == 0: return 0
 	# SI-Q5b: the owner is already healed before nested target rescue.
 	if owner.is_alive() and target.is_dying():
 		var context: DyingContext = _dying_contexts.get(owner)
@@ -19459,6 +19536,14 @@ func _resolve_gay_payment(p: Player, target: Player, x: int, valid: Callable) ->
 	if not valid.call() or x > mini(p.max_hp, target.max_hp):
 		return
 	_gay_used = true
+	var current = func(): return valid.call(false)
+	var intercepted = await _offer_tom_fanpeng(p, "Gay", current)
+	if intercepted is int: return
+	if intercepted is Player:
+		target = intercepted
+		if target.gender != p.gender:
+			_sync_all_ui()
+			return
 	var extra_gay: Array[Player] = []
 	var lose_gay = func(t: Player) -> int:
 		if not _gay_target_valid(p, t): return 0
@@ -19467,7 +19552,6 @@ func _resolve_gay_payment(p: Player, target: Player, x: int, valid: Callable) ->
 	if await _check_tim_breath(p, "Gay", [target], lose_gay) == CHOICE_INVALID or not valid.call(false): return
 	var audience: Array[Player] = [p, target]
 	audience.append_array(extra_gay)
-	var current = func(): return valid.call(false)
 	var redirected: Array[Player] = [p, target]
 	var reflected = await _maybe_reflect_terry_skill(target, p, "Gay", current,
 		func(actor: Player, recipient: Player) -> int:

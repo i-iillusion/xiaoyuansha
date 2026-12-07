@@ -220,6 +220,14 @@ func run() -> void:
 	await test_benny_orders()
 	await test_granted_draw()
 	await test_redirected_medicine()
+	await test_simba_dying_source()
+	await test_other_skill_targets()
+	await test_reclaim_uses_redirected_marks()
+	await test_consecutive_reclaim()
+	await test_redirected_slander()
+	await test_empty_match_and_gay()
+	await test_basketball_gift()
+	await test_second_share_connection()
 
 	bridge.game = null
 	bridge.queue_free()
@@ -751,3 +759,247 @@ func test_redirected_medicine() -> void:
 			"Medicine takes up to two cards from Tom and leaves all original recipients untouched: %d" % hand_size)
 		game.queue_free()
 		await process_frame
+
+func test_simba_dying_source() -> void:
+	for emergency in [false, true]:
+		var game = load("res://Test/h02_integration_cases.gd").new().fixture(self, 5, GameModes.FREE_FOR_ALL)
+		var simba: Player = game.players[0]
+		var original: Player = game.players[1]
+		var attacker: Player = game.players[2]
+		var tom: Player = game.players[3]
+		var helper: Player = game.players[4]
+		for body in game.players: body.clear_hand_silent()
+		simba.general_name = "辛巴·古德曼"
+		simba.simba_good_deeds_enabled = not emergency
+		simba.simba_emergency_enabled = emergency
+		simba.hp = 1
+		tom.general_name = Player.TOM_GENERAL
+		tom.hp = 3
+		original.hp = 1
+		helper.hand.assign([null, null])
+		var rescues: Array[Player] = []
+		var offered_after_payment: Array[bool] = []
+		game._ai_response_override = func(_view, kind, _options):
+			if kind != "tom_fanpeng": return -1
+			offered_after_payment.append(simba.is_dying() and tom.total_good_deed_marks() == 0 and rescues.is_empty())
+			return 0
+		game._simba_deed_choice_override = func(_owner, candidates, reclaim, _allowed):
+			return -1 if reclaim else candidates.find(original)
+		game._simba_emergency_choice_override = func(_owner, _target, _valid): return 0
+		game._rescue_choice_override = func(responder, victim, options):
+			if responder == helper and options.has(CardData.CardSubType.PEACH):
+				rescues.append(victim)
+				return CardData.CardSubType.PEACH
+			return -1
+		game._sacrifice_override = func(): return false
+		if emergency:
+			await game._deal_damage(attacker, original, 1, EffectChain.DamageType.PHYSICAL)
+		else:
+			check(await game._perform_good_deed(simba) == 1, "Paid Good Deed completes through Simba's own rescue")
+		check(offered_after_payment == [true] and tom.facedown and tom.hp == 4
+			and tom.good_deed_marks_from(simba) == 1 and original.total_good_deed_marks() == 0,
+			"Tom takes the effect after Simba pays down to zero: emergency=%s" % emergency)
+		check(rescues == ([simba, original] if emergency else [simba]) and simba.hp == 1 and original.hp == 1,
+			"Ordinary rescue starts after the redirect: emergency=%s" % emergency)
+		game.queue_free()
+		await process_frame
+
+func test_other_skill_targets() -> void:
+	for logic in ["paipian", "kaiwen"]:
+		var game = load("res://Test/h02_integration_cases.gd").new().fixture(self, 5, GameModes.FREE_FOR_ALL)
+		var owner: Player = game.players[0]
+		var first: Player = game.players[1]
+		var second: Player = game.players[2]
+		var tom: Player = game.players[3]
+		tom.general_name = Player.TOM_GENERAL
+		for body in game.players:
+			body.clear_hand_silent()
+			body.hp = 2
+		game._ai_response_override = func(_view, kind, _options): return 0 if kind == "tom_fanpeng" else -1
+		if logic == "paipian":
+			owner.general_name = "桑尼·斯派"
+			game._paipian_rules_enabled = true
+			owner.hand.append(null)
+			game._hand_discard_override = func(snapshot, count, _mandatory): return snapshot.defaults(count)
+			var audience: Array[Player] = [first, second]
+			check(await game._execute_paipian(owner, audience) == 1 and owner.hand_size() == 0
+				and first.hp == 2 and second.hp == 2 and tom.hp == 3 and tom.facedown,
+				"Filming pays for one heal to Tom and does not heal its original two targets")
+		else:
+			owner.general_name = "凯文·罗本"
+			game._kaiwen_override = func(): return true
+			var orders: Array[Player] = []
+			game._rps_override = func(body):
+				orders.append(body)
+				return GameManager.RPS_SCISSORS if body == tom else GameManager.RPS_ROCK
+			await game._try_kaiwen_deal(owner, first, 1)
+			check(orders == [owner, tom] and owner.hand_size() == 2 and tom.facedown,
+				"Kevin contests Tom exactly once and keeps his regular win reward")
+		game.queue_free()
+		await process_frame
+
+func test_reclaim_uses_redirected_marks() -> void:
+	for count in [0, 1]:
+		var game = load("res://Test/h02_integration_cases.gd").new().fixture(self, 5, GameModes.FREE_FOR_ALL)
+		var simba: Player = game.players[0]
+		var original: Player = game.players[1]
+		var tom: Player = game.players[2]
+		simba.general_name = "辛巴·古德曼"
+		simba.simba_good_deeds_enabled = true
+		simba.hp = 0
+		original.good_deed_marks = 2
+		tom.general_name = Player.TOM_GENERAL
+		tom.good_deed_marks = count
+		var hp := tom.hp
+		var original_hp := original.hp
+		var offered: Array[bool] = []
+		game._simba_deed_choice_override = func(_owner, candidates, reclaim, _allowed):
+			if not reclaim or not offered.is_empty(): return -1
+			offered.append(true)
+			return candidates.find(original)
+		game._ai_response_override = func(_view, kind, _options): return 0 if kind == "tom_fanpeng" else -1
+		check(await game._try_reclaim_good_deeds(simba, func(): return true) == 0 and tom.facedown
+			and simba.hp == count and tom.hp == hp - count and tom.good_deed_marks == 0
+			and original.hp == original_hp and original.good_deed_marks == 2,
+			"Reclaim only uses the redirected target's own marks: %d" % count)
+		game.queue_free()
+		await process_frame
+
+func test_consecutive_reclaim() -> void:
+	var game = load("res://Test/h02_integration_cases.gd").new().fixture(self, 5, GameModes.FREE_FOR_ALL)
+	var simba: Player = game.players[0]
+	var first: Player = game.players[1]
+	var second: Player = game.players[2]
+	simba.general_name = "辛巴·古德曼"
+	simba.simba_good_deeds_enabled = true
+	simba.hp = -2
+	first.good_deed_marks = 1
+	second.good_deed_marks = 2
+	var sequence: Array[int] = []
+	var first_hp := first.hp
+	var second_hp := second.hp
+	game._simba_deed_choice_override = func(_owner, candidates, reclaim, _allowed):
+		if not reclaim: return -1
+		sequence.append(simba.hp)
+		return candidates.find(first if sequence.size() == 1 else second)
+	check(await game._try_reclaim_good_deeds(simba, func(): return true) == 0
+		and sequence == [-2, -1] and simba.hp == 1
+		and first.good_deed_marks == 0 and second.good_deed_marks == 0
+		and first.hp == first_hp - 1 and second.hp == second_hp - 2,
+		"Simba can reclaim from two different targets while the same rescue is pending")
+	game.queue_free()
+	await process_frame
+
+func test_redirected_slander() -> void:
+	var game = load("res://Test/h02_integration_cases.gd").new().fixture(self, 5, GameModes.FREE_FOR_ALL)
+	var benny: Player = game.players[0]
+	var original: Player = game.players[1]
+	var tom: Player = game.players[2]
+	benny.general_name = "本尼·康绸尔"
+	benny.benny_slander_enabled = true
+	original.general_name = "史蒂芬·彼特先斯"
+	tom.general_name = Player.TOM_GENERAL
+	benny.note_benny_damage_to(tom)
+	benny.note_benny_damage_to(original)
+	benny.note_benny_damage_to(original)
+	var record := DamageRecord.new(benny, original, null, 1)
+	record.committed = true
+	game.lan_enabled = true
+	var bridge := LanGameBridge.new()
+	root.add_child(bridge)
+	bridge.game = game
+	var result: Array[int] = []
+	var invoke = func(): result.append(await game._try_benny_slander(record))
+	var max_before := tom.max_hp
+	invoke.call()
+	await process_frame
+	check(click(bridge, benny.seat_index, "发动"), "Benny confirms the original character's accrued trigger")
+	await process_frame
+	check(click(bridge, tom.seat_index, "发动"), "Tom intercepts Slander despite having only one previous hit")
+	await process_frame
+	check(click(bridge, tom.seat_index, "失去1点体力上限")
+		and click(bridge, tom.seat_index, "暂失一个技能：我是朱芃宇")
+		and click(bridge, tom.seat_index, "确认所选项"), "The redirected effect uses Tom's Dual Citizen menu")
+	await process_frame
+	check(result == [1] and tom.max_hp == max_before - 1 and game._benny_has_skill_loss(tom, Player.TOM_PENGYU)
+		and benny.benny_damage_count(tom) == 1 and benny.benny_damage_count(original) == 0,
+		"Only the original target's trigger is consumed while Tom takes both effects")
+	bridge.game = null
+	bridge.queue_free()
+	game.queue_free()
+	await process_frame
+
+func test_empty_match_and_gay() -> void:
+	for skill in ["篮球比赛", "Gay"]:
+		var game = load("res://Test/h02_integration_cases.gd").new().fixture(self, 5, GameModes.FREE_FOR_ALL)
+		var owner: Player = game.players[0]
+		var original: Player = game.players[1]
+		var tom: Player = game.players[2]
+		tom.general_name = Player.TOM_GENERAL
+		game._ai_response_override = func(_view, kind, _options): return 0 if kind == "tom_fanpeng" else -1
+		if skill == "篮球比赛":
+			owner.general_name = "托尼·巴斯基得博"
+			owner.tony_match_enabled = true
+			for seat in range(1, game.players.size()):
+				var body: Player = game.players[seat]
+				body.playing_basketball = true
+				body.basketball_marks = 0 if body == tom else 1
+			var owner_marks := owner.basketball_marks
+			check(await game._perform_basketball_match(owner) == 1 and tom.facedown
+				and owner.tony_match_round == game.turn_manager.rounds.round_id and owner.basketball_marks == owner_marks
+				and original.basketball_marks == 1 and tom.basketball_marks == 0,
+				"The committed match ends without moving marks when Tom has none from Tony")
+		else:
+			owner.general_name = "比尔·盖伊"
+			owner.gender = "male"
+			original.gender = "male"
+			tom.gender = "female"
+			owner.hp = 2
+			original.hp = 2
+			tom.hp = 2
+			owner.hand.assign([null])
+			game._hand_discard_override = func(snapshot, count, _mandatory): return snapshot.defaults(count)
+			await game._resolve_gay_payment(owner, original, 1, func(_unused := true): return true)
+			check(tom.facedown and game._gay_used and owner.hand_size() == 0
+				and owner.hp == 2 and original.hp == 2 and tom.hp == 2,
+				"A target of different gender consumes the paid Gay without healing anyone")
+		game.queue_free()
+		await process_frame
+
+func test_basketball_gift() -> void:
+	var game = load("res://Test/h02_integration_cases.gd").new().fixture(self, 5, GameModes.FREE_FOR_ALL)
+	var tony: Player = game.players[0]
+	var original: Player = game.players[1]
+	var tom: Player = game.players[2]
+	tony.general_name = "托尼·巴斯基得博"
+	tony.tony_basketball_enabled = true
+	tony.basketball_marks = 3
+	tom.general_name = Player.TOM_GENERAL
+	game._ai_response_override = func(_view, kind, _options): return 0 if kind == "tom_fanpeng" else -1
+	check(await game._activate_tony_give_basketball(tony, original, 2) == 1 and tom.facedown
+		and tony.basketball_marks == 1 and tom.basketball_marks == 2 and tom.playing_basketball
+		and original.basketball_marks == 0, "The redirected gift preserves the amount and original mark source")
+	game.queue_free()
+	await process_frame
+
+func test_second_share_connection() -> void:
+	var game = load("res://Test/h02_integration_cases.gd").new().fixture(self, 5, GameModes.FREE_FOR_ALL)
+	var terry: Player = game.players[1]
+	var original: Player = game.players[2]
+	var tom: Player = game.players[3]
+	var steve: Player = game.players[4]
+	terry.general_name = "泰瑞·谢尔"
+	tom.general_name = Player.TOM_GENERAL
+	steve.general_name = "史蒂夫·UB"
+	steve.steve_learning_enabled = true
+	game._terry_shared_hands.connect_players(steve, tom)
+	game._ai_response_override = func(view, kind, _options):
+		if kind == "terry_share": return original.seat_index
+		return 0 if kind == "tom_fanpeng" and view.actor == tom.seat_index else -1
+	await game._offer_terry_share(terry, func(): return true)
+	check(tom.facedown and game._terry_shared_hands.initiated_connection(terry, tom)
+		and game._terry_shared_hands.initiated_connection(steve, tom)
+		and not game._terry_shared_hands.initiated_connection(terry, original),
+		"Tom retains the existing Steve connection and becomes Terry's independent partner")
+	game.queue_free()
+	await process_frame
