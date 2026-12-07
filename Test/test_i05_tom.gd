@@ -166,18 +166,26 @@ func run() -> void:
 	check(control(bridge, tom.seat_index, "发动").is_empty()
 		and click(bridge, steve.seat_index, "发动"), "Seat after the card user is asked before native Tom")
 	await process_frame
-	check(redirected.size() == 1 and redirected.back().targets == [steve]
-		and game._tom_locked_target(attacker) == steve
-		and control(bridge, tom.seat_index, "发动").is_empty(), "The first successful interceptor takes this card")
-	# Switching the borrowed skill preserves the established lock. Native Tom
-	# can then win the next card, taking over the rest of this source's turn.
-	steve.steve_learned_skill = Player.TOM_DUAL_CITIZEN
+	check(redirected.is_empty() and game._tom_locked_target(attacker) == steve
+		and click(bridge, tom.seat_index, "发动"), "The same card continues to the next eligible seat")
+	await process_frame
+	check(redirected.size() == 1 and redirected.back().targets == [tom]
+		and game._tom_locked_target(attacker) == tom, "The last successful interceptor takes this card and later cards")
+	steve.steve_learned_skill = Player.TOM_FANPENG
 	resolve_targets.call()
 	await process_frame
-	check(click(bridge, tom.seat_index, "发动"), "An existing lock does not suppress a new interceptor")
+	check(click(bridge, steve.seat_index, "发动"), "An existing lock does not suppress another interceptor")
 	await process_frame
-	check(redirected.size() == 2 and redirected.back().targets == [tom]
-		and game._tom_locked_target(attacker) == tom, "A later successful activation takes over the existing lock")
+	check(redirected.size() == 2 and redirected.back().targets == [steve]
+		and game._tom_locked_target(attacker) == steve, "A later card can change the owner again")
+	game._flip_character(tom)
+	resolve_targets.call()
+	await process_frame
+	check(click(bridge, steve.seat_index, "放弃"), "Steve can decline after taking over")
+	await process_frame
+	check(click(bridge, tom.seat_index, "发动"), "The next holder is offered after a decline")
+	await process_frame
+	check(redirected.size() == 3 and redirected.back().targets == [tom], "The third card returns to Tom")
 	steve.steve_learned_skill = Player.TOM_DUAL_CITIZEN
 	var later = await game._resolve_tom_card_targets(attacker, "南蛮入侵", [rival, steve], func(): return true)
 	check(later.targets == [tom] and later.forced, "Later multi-target cards are reduced to the current owner")
@@ -199,7 +207,11 @@ func run() -> void:
 	check(click(bridge, tom.seat_index, "令 %s 不成为目标" % rival.player_name),
 		"Pengyu can remove the only target with a private response")
 	await process_frame
-	check(redirected.size() == 3 and redirected.back().targets.is_empty(), "Removing the only target pays the card for no effect")
+	check(redirected.size() == 4 and redirected.back().targets.is_empty(), "Removing the only target pays the card for no effect")
+
+	await test_borrowed_sword()
+	await test_pair_skills()
+	await test_contest_skills()
 
 	bridge.game = null
 	bridge.queue_free()
@@ -207,3 +219,161 @@ func run() -> void:
 	await process_frame
 	print("RESULT: %d asserts, %d failures" % [checks, failures])
 	quit(1 if failures else 0)
+
+func test_borrowed_sword() -> void:
+	for mode in ["no_weapon", "refuse", "self_strike", "erase_second"]:
+		var game = load("res://Test/h02_integration_cases.gd").new().fixture(self, 5, GameModes.FREE_FOR_ALL)
+		var user: Player = game.players[0]
+		var original_first: Player = game.players[1]
+		var original_second: Player = game.players[2]
+		var tom: Player = game.players[3]
+		tom.general_name = Player.TOM_GENERAL
+		if mode == "erase_second":
+			tom.facedown = true
+			var protected_targets: Array[Player] = [original_second]
+			game._register_tom_pengyu(tom, protected_targets, tom, game.turn_manager.turn_id, false, false)
+		for p in game.players: p.clear_hand_silent()
+		var original_weapon := CardBase.create(CardData.CardSubType.LIANNU)
+		original_first.equip_card_to_slot("weapon", original_weapon)
+		var tom_weapon := CardBase.create(CardData.CardSubType.QINGGANG_SWORD)
+		if mode in ["refuse", "self_strike"]:
+			tom.equip_card_to_slot("weapon", tom_weapon)
+			tom.hand.append(null)
+		game._borrowed_second_target_override = func(candidates): return candidates.find(original_second)
+		game._ai_response_override = func(_view, kind, _options):
+			if kind == "tom_fanpeng": return 0
+			if kind == "tom_pengyu": return 1
+			return -1
+		var forced_strike: Array[Player] = []
+		game._borrowed_strike_override = func(first, second, _options):
+			forced_strike.assign([first, second])
+			return CardData.CardSubType.STRIKE if mode == "self_strike" else -1
+		game._nullify_override = func(): return false
+		game._dodge_override = func(): return false
+		var tom_hp := tom.hp
+		var second_hp := original_second.hp
+		var card := CardBase.create(CardData.CardSubType.BORROWED_SWORD)
+		var actions: Array[CardActionEvent] = [game._record_card_action(user, card)]
+		game.deck.discard(card)
+		await game._resolve_paid_borrowed_sword(user, original_first, actions)
+		check(actions[0].settlement_completed and game.turn_manager.borrowed_sword_count_this_turn == 1,
+			"Redirected Borrow pays once and settles: " + mode)
+		check(original_first.get_equipment_card("weapon") == original_weapon and original_second.hp == second_hp,
+			"Original Borrow targets keep their weapon and HP: " + mode)
+		if mode == "self_strike":
+			check(forced_strike == [tom, tom] and tom.hp == tom_hp - 1 and tom.hand_size() == 0
+				and tom.get_equipment_card("weapon") == tom_weapon and game.turn_manager.strike_count_this_turn == 0,
+				"Tom can use one Strike on himself and keep the real weapon")
+		elif mode == "refuse":
+			check(forced_strike == [tom, tom] and tom.get_equipment_card("weapon") == null
+				and user.determined_cards.has(tom_weapon), "Refusing the redirected Strike transfers the real weapon to the user")
+		else:
+			check(forced_strike.is_empty() and tom.hp == tom_hp, "No weapon or a removed target leaves Borrow without effect")
+		game.queue_free()
+		await process_frame
+
+func test_pair_skills() -> void:
+	for skill in ["间谍", "没用", "惩罚游戏", "强首裂颅"]:
+		var mode = GameModes.CLASSIC if skill == "间谍" else GameModes.FREE_FOR_ALL
+		var game = load("res://Test/h02_integration_cases.gd").new().fixture(self, 5, mode)
+		var actor: Player = game.players[0]
+		var first: Player = game.players[1]
+		var second: Player = game.players[2]
+		var tom: Player = game.players[3]
+		tom.general_name = Player.TOM_GENERAL
+		for p in game.players: p.clear_hand_silent()
+		first.hand.append(null)
+		second.hand.append(null)
+		game._ai_response_override = func(_view, kind, _options): return 0 if kind == "tom_fanpeng" else -1
+		var pair: Array[Player] = [first, second]
+		var unexpected_reactions: Array = []
+		game._rps_override = func(body):
+			unexpected_reactions.append(body)
+			return GameManager.RPS_ROCK
+		match skill:
+			"间谍":
+				actor.general_name = "桑尼·斯派"
+				game._spy_rules_enabled = true
+				first.identity = "反贼"
+				second.identity = "内奸"
+				check(await game._perform_spy_with_breath(actor, pair) == 1 and actor.spy_used
+					and first.identity == "反贼" and second.identity == "内奸", "Redirecting Spy spends the charge without exchanging identities")
+			"没用":
+				actor.general_name = "麦克斯·欧尼斯特"
+				actor.hand.append(null)
+				game._hand_discard_override = func(snapshot, count, _mandatory): return snapshot.defaults(count)
+				var bow = CardBase.create(CardData.CardSubType.QILING_BOW)
+				var sword = CardBase.create(CardData.CardSubType.QINGGANG_SWORD)
+				first.equip_card_to_slot("weapon", bow)
+				second.equip_card_to_slot("weapon", sword)
+				var swaps = [{"a": first, "b": second, "slot_a": "weapon", "slot_b": "weapon",
+					"zone": "weapon", "ok": true, "card_a": bow, "card_b": sword}]
+				await game._commit_lanzhonghou_swap(actor, first, second, swaps, func(): return true)
+				check(first.get_equipment_card("weapon") == bow and second.get_equipment_card("weapon") == sword
+					and actor.hand_size() == 0 and game._lanzhonghou_used, "Redirecting equipment swap leaves both cards in place and spends its fee")
+			"惩罚游戏":
+				actor.general_name = "蒂姆·斯哈"
+				actor.tim_penalty_enabled = true
+				check(await game._perform_tim_penalty(actor, pair) == 1
+					and game.turn_manager.phase_skill_used("tim_penalty", actor.seat_index)
+					and unexpected_reactions.is_empty(), "Redirecting Punishment Game consumes the phase use before any RPS")
+			"强首裂颅":
+				actor.general_name = "亨利·瑟提"
+				actor.henry_skills.assign(["强首裂颅"])
+				game._henry_qiangshou_strike_override = func(source, responder, other, current):
+					unexpected_reactions.append([source, responder, other, current])
+					return -1
+				await game._perform_henry_qiangshou(actor, pair)
+				check(game.turn_manager.phase_skill_used("henry_qiangshou", actor.seat_index)
+					and unexpected_reactions.is_empty(), "Redirecting Qiangshou consumes the phase use before either strike prompt")
+		check(tom.facedown and game._tom_locked_target(actor) == tom, "Redirecting a pair skill flips Tom and establishes a lock: " + skill)
+		game.queue_free()
+		await process_frame
+
+func test_contest_skills() -> void:
+	for skill in ["贪污", "装逼", "校园霸主", "科学演讲"]:
+		var game = load("res://Test/h02_integration_cases.gd").new().fixture(self, 5, GameModes.FREE_FOR_ALL)
+		var actor: Player = game.players[0]
+		var target: Player = game.players[2]
+		var tom: Player = game.players[3]
+		tom.general_name = Player.TOM_GENERAL
+		for p in game.players: p.clear_hand_silent()
+		game._ai_response_override = func(_view, kind, _options): return 0 if kind == "tom_fanpeng" else -1
+		game._hand_discard_override = func(snapshot, count, _mandatory): return snapshot.defaults(count)
+		game._rps_override = func(body): return GameManager.RPS_SCISSORS if body == tom else GameManager.RPS_ROCK
+		var hp := tom.hp
+		var original_hp := target.hp
+		match skill:
+			"贪污":
+				actor.general_name = "桑尼·斯派"
+				game._corruption_choice_override = func(_actor, _batch, _stage, _valid): return 0
+				var batch = game._draw_blank_cards(target, 2)
+				check(await game._run_corruption_batch(actor, batch, func(): return true) == 1
+					and target.hand_size() == 2 and actor.hand_size() == 0 and tom.facedown,
+					"Redirected Greed goes through RPS without taking the original batch")
+			"装逼", "校园霸主":
+				actor.general_name = "史蒂芬·彼特先斯" if skill == "装逼" else "杰基·斯特朗"
+				actor.hand.assign([null, null])
+				target.hand.append(null)
+				if skill == "装逼":
+					game._zhuangbi_again_override = func(): return false
+					var targets: Array[Player] = [target]
+					await game._execute_zhuangbi(targets)
+				else:
+					await game._execute_campus_dominator(actor, target)
+				check(tom.hp == hp - 1 and target.hp == original_hp and target.hand_size() == 1
+					and actor.hand_size() == 1 and tom.facedown, "The empty-handed redirected target still contests " + skill)
+			"科学演讲":
+				actor = game.players[1]
+				actor.general_name = "本尼·康绸尔"
+				actor.benny_follower_enabled = true
+				game.turn_manager.current_player_idx = actor.seat_index
+				game.turn_manager.play_actor_idx = actor.seat_index
+				for follower in [game.players[0], target, game.players[4]]:
+					game._apply_benny_follower(actor, follower)
+				check(await game._perform_benny_speech(actor, target) == 1 and tom.is_dead()
+					and game.benny_follower_owner_seat(target) == actor.seat_index
+					and game.turn_manager.phase_skill_used("benny_speech", actor.seat_index),
+					"Redirected Speech keeps the original follower and contests with Tom")
+		game.queue_free()
+		await process_frame

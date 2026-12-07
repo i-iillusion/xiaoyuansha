@@ -3326,21 +3326,27 @@ func _run_corruption_batch(actor: Player, batch: ExtraDrawBatch, valid: Callable
 	var ei_cor = await _check_confirmed_skill_ei(actor, "贪污", valid)
 	if ei_cor == CHOICE_INVALID: return CHOICE_INVALID
 	if ei_cor == 1: return 0
-	_history_event("skill","%s 发动【贪污】"%actor.player_name,actor,[batch.owner])
-	if await _check_tim_breath(actor, "贪污", [batch.owner]) == CHOICE_INVALID or not valid.call(): return CHOICE_INVALID
-	var reflected = await _maybe_reflect_terry_skill(batch.owner, actor, "贪污", valid,
+	var redirected = await _offer_tom_fanpeng(actor, "贪污", valid)
+	if redirected is int: return CHOICE_INVALID
+	var target: Player = batch.owner if redirected == null else redirected
+	var contest_valid = func(): return valid.call() and (target == batch.owner or _tom_forced_target_allowed(actor, target))
+	_history_event("skill","%s 发动【贪污】"%actor.player_name,actor,[target])
+	if await _check_tim_breath(actor, "贪污", [target]) == CHOICE_INVALID or not contest_valid.call(): return CHOICE_INVALID
+	var reflected = await _maybe_reflect_terry_skill(target, actor, "贪污", contest_valid,
 		func(_initiator: Player, _recipient: Player) -> int: return 1)
 	if reflected != 0: return reflected
-	while valid.call():
-		var result=await _do_ping_dian_once_with_quren(actor,batch.owner,valid)
-		if result==RPS_INVALID or not valid.call(): return CHOICE_INVALID
+	while contest_valid.call():
+		var result=await _do_ping_dian_once_with_quren(actor,target,contest_valid)
+		if result==RPS_INVALID or not contest_valid.call(): return CHOICE_INVALID
 		if result==RPS_LOSE:
 			_flip_character(actor)
 			return 1
-		if result==RPS_WIN: return await _take_corruption_cards(actor,batch,batch.remaining_count(),valid)
-		choice=await _corruption_choice(actor,batch,"tie",valid)
-		if not valid.call() or choice not in [-1,0,1]: return CHOICE_INVALID
-		if choice!=1: return await _take_corruption_cards(actor,batch,1,valid) # Q6 timeout: take one.
+		if result==RPS_WIN:
+			return 1 if target != batch.owner else await _take_corruption_cards(actor,batch,batch.remaining_count(),valid)
+		choice=await _corruption_choice(actor,batch,"tie",contest_valid)
+		if not contest_valid.call() or choice not in [-1,0,1]: return CHOICE_INVALID
+		if choice!=1:
+			return 1 if target != batch.owner else await _take_corruption_cards(actor,batch,1,valid) # Q6 timeout: take one.
 	return CHOICE_INVALID
 
 func _take_corruption_cards(actor: Player, batch: ExtraDrawBatch, amount: int, valid: Callable) -> int:
@@ -7016,11 +7022,11 @@ func _choose_borrowed_second_target(user: Player, first: Player, allowed: Callab
 func _borrowed_strike_has_card(first: Player, sub: int) -> bool:
 	return HandPayment.has_card(first, sub) or not _terry_borrow_options(first, sub, false).is_empty()
 
-func _choose_borrowed_strike(first: Player, second: Player, allowed: Callable, mandatory: bool = false) -> int:
+func _choose_borrowed_strike(first: Player, second: Player, allowed: Callable, mandatory: bool = false, forced_self := false) -> int:
 	var snapshot = HandSelection.new(first)
 	var valid = func():
 		return allowed.call() and first.hand == snapshot.hand and first.determined_cards == snapshot.determined \
-			and _get_strike_targets(first).has(second)
+			and ((forced_self and first == second) or _get_strike_targets(first).has(second))
 	if not valid.call(): return CHOICE_INVALID
 	if first.philipp_sealed: return -1
 	var options: Array = []
@@ -7045,7 +7051,7 @@ func _choose_borrowed_strike(first: Player, second: Player, allowed: Callable, m
 # Q19/Q21：只选择本次杀的目标，不支付；固定目标不可取消。
 func _choose_borrowed_strike_targets(first: Player, second: Player, sub: int, allowed: Callable,
 		ignore_distance: bool = false, skill_name: String = "借刀", keep_extras_on_timeout: bool = true,
-		extra_targets_ignore_distance: bool = true) -> Variant:
+		extra_targets_ignore_distance: bool = true, forced_self := false) -> Variant:
 	if first == null or second == null or not _has_character_body(first): return CHOICE_INVALID
 	var revision = turn_manager.get_context_revision()
 	var generation = _dying_lifecycle_generation
@@ -7066,7 +7072,7 @@ func _choose_borrowed_strike_targets(first: Player, second: Player, sub: int, al
 			and (weapon == null or cur_fang == weapon) \
 			and first.hand == snapshot.hand and first.determined_cards == snapshot.determined \
 			and _borrowed_strike_has_card(first, sub) and (not allowed.is_valid() or allowed.call())
-	if not valid.call() or not primary_legal.has(second): return CHOICE_INVALID
+	if not valid.call() or (not (forced_self and first == second) and not primary_legal.has(second)): return CHOICE_INVALID
 	if not first.has_effective_weapon(CardData.CardSubType.FANGTIAN_HALBERD): return [second]
 	var selected: Variant = [second]
 	if _borrowed_extra_targets_override.is_valid():
@@ -7144,24 +7150,52 @@ func _resolve_paid_borrowed_sword(user: Player, first: Player, actions: Array[Ca
 	var initial_weapons: Dictionary = {}
 	for ws in initial_wslots:
 		initial_weapons[ws] = _equipment_resource_for_pick(first, ws)
-	var second_confirmed: Array[bool] = [false]
-	var valid = func():
+	var context = func(): return not _game_over and generation == _dying_lifecycle_generation \
+		and turn_manager.same_effect_context(revision) and _has_character_body(user) \
+		and (not allowed.is_valid() or allowed.call())
+	var before_second = func():
 		var same_weapons := not initial_wslots.is_empty() and initial_wslots.all(func(ws): return _equipment_resource_for_pick(first, ws) == initial_weapons[ws] and initial_weapons[ws] != null)
-		return not _game_over and generation == _dying_lifecycle_generation and turn_manager.same_effect_context(revision) \
-			and _has_character_body(user) and _has_character_body(first) and user != first \
-			and (user.is_alive() or (second_confirmed[0] and user.is_dead())) and first.is_alive() \
-			and not _is_kneeling(user) and not _is_kneeling(first) and same_weapons and (not allowed.is_valid() or allowed.call())
-	if not valid.call() or not turn_manager.can_use("borrowed_sword", -1, quota_actor):
+		return context.call() and _has_character_body(first) and user != first and user.is_alive() \
+			and first.is_alive() and not _is_kneeling(user) and not _is_kneeling(first) and same_weapons
+	if not before_second.call() or not turn_manager.can_use("borrowed_sword", -1, quota_actor):
 		_abandon_card_actions(actions)
 		return
 	turn_manager.use_card("borrowed_sword", quota_actor)
-	var second = await _choose_borrowed_second_target(user, first, valid)
-	if not second is Player or not valid.call():
+	var second = await _choose_borrowed_second_target(user, first, before_second)
+	if not second is Player or not before_second.call():
 		_abandon_card_actions(actions)
 		return
-	second_confirmed[0] = true
+	var redirect = await _resolve_tom_card_targets(user, "借刀杀人", [first, second], context)
+	if redirect.is_empty():
+		_abandon_card_actions(actions)
+		return
+	if redirect.forced and redirect.targets.size() == 1:
+		var body: Player = redirect.targets[0]
+		await _settle_borrowed_sword(user, body, body, actions, context, true)
+	elif redirect.targets.size() == 2:
+		await _settle_borrowed_sword(user, first, second, actions, context, false)
+	else:
+		_complete_card_actions(actions)
+		_sync_all_ui()
+
+func _settle_borrowed_sword(user: Player, first: Player, second: Player, actions: Array[CardActionEvent],
+		context: Callable, forced_self: bool) -> void:
+	var initial_wslots := first.get_weapon_slots()
+	var initial_weapons: Dictionary = {}
+	for slot in initial_wslots:
+		var weapon = _equipment_resource_for_pick(first, slot)
+		if weapon != null: initial_weapons[slot] = weapon
+	if initial_weapons.is_empty():
+		_complete_card_actions(actions)
+		_sync_all_ui()
+		return
+	var valid = func():
+		return context.call() and _has_character_body(first) and first.is_alive() and not _is_kneeling(first) \
+			and not _is_kneeling(user) and initial_weapons.keys().all(func(slot):
+				return _equipment_resource_for_pick(first, slot) == initial_weapons[slot])
+
 	_history_event("target", "%s 指定 %s 对 %s 出杀" % [user.player_name, first.player_name, second.player_name], user, [first, second])
-	var jb_bs := await _check_jack_bird_distance_immunity(user, first, CardData.CardSubType.BORROWED_SWORD, "借刀杀人", valid, true)
+	var jb_bs := 0 if forced_self else await _check_jack_bird_distance_immunity(user, first, CardData.CardSubType.BORROWED_SWORD, "借刀杀人", valid, true)
 	if jb_bs == CHOICE_INVALID or not valid.call():
 		_abandon_card_actions(actions)
 		return
@@ -7179,7 +7213,7 @@ func _resolve_paid_borrowed_sword(user: Player, first: Player, actions: Array[Ca
 		_history_event("nullified", "借刀杀人被无懈抵消", user, [first])
 		_sync_all_ui()
 		return
-	var strike_sub = await _choose_borrowed_strike(first, second, valid, mandatory_strike)
+	var strike_sub = await _choose_borrowed_strike(first, second, valid, mandatory_strike, forced_self)
 	if strike_sub == CHOICE_INVALID or not valid.call():
 		_abandon_card_actions(actions)
 		return
@@ -7190,7 +7224,8 @@ func _resolve_paid_borrowed_sword(user: Player, first: Player, actions: Array[Ca
 			_complete_card_actions(actions)
 			_sync_all_ui()
 			return
-		var live_wslots := first.get_weapon_slots()
+		var live_wslots: Array[String] = []
+		live_wslots.assign(initial_weapons.keys())
 		var chosen_wslot := live_wslots[0] if live_wslots.size() == 1 else await _ask_borrowed_weapon_slot(user, first, live_wslots, valid)
 		if chosen_wslot.is_empty() or not valid.call() or not live_wslots.has(chosen_wslot):
 			_abandon_card_actions(actions)
@@ -7212,20 +7247,19 @@ func _resolve_paid_borrowed_sword(user: Player, first: Player, actions: Array[Ca
 		user.determined_cards.append(taken)
 		if taken.sub_type == CardData.CardSubType.HIDDEN_EQUIPMENT:
 			var transfer_valid = func():
-				return not _game_over and generation == _dying_lifecycle_generation and turn_manager.same_effect_context(revision) \
-					and _has_character_body(first) and _has_character_body(user) and first.is_alive() and user.is_alive() \
-					and user.determined_cards.has(taken) and (not allowed.is_valid() or allowed.call())
+				return context.call() and _has_character_body(first) and first.is_alive() and user.is_alive() \
+					and user.determined_cards.has(taken)
 			if await _declare_stolen_hidden_equipment(first, user, taken, transfer_valid) == CHOICE_INVALID:
 				_abandon_card_actions(actions)
 				return
 		_complete_card_actions(actions)
 		_sync_all_ui()
 		return
-	var targets = await _choose_borrowed_strike_targets(first, second, strike_sub, valid)
+	var targets = await _choose_borrowed_strike_targets(first, second, strike_sub, valid, false, "借刀", true, true, forced_self)
 	if not targets is Array or not valid.call():
 		_abandon_card_actions(actions)
 		return
-	var result = await _resolve_borrowed_strike(first, targets, strike_sub, valid)
+	var result = await _resolve_borrowed_strike(first, targets, strike_sub, valid, false, false, "", [], 0, true, forced_self)
 	if result == CHOICE_INVALID:
 		_abandon_card_actions(actions)
 		return
@@ -7238,7 +7272,7 @@ func _resolve_paid_borrowed_sword(user: Player, first: Player, actions: Array[Ca
 # 借刀要求的杀：固定目标及方天附加目标共用一次支付和完整结算。
 # targets是已确认的合法目标集合，本层不决定追加选择、超时或重新选人。
 func _resolve_borrowed_strike(first: Player, targets: Array, strike_sub: int, allowed: Callable,
-		ignore_distance: bool = false, consume_ordinary_quota: bool = false, tim_breath_skill: String = "", action_out: Array = [], extra_damage: int = 0, extra_targets_ignore_distance: bool = true) -> int:
+		ignore_distance: bool = false, consume_ordinary_quota: bool = false, tim_breath_skill: String = "", action_out: Array = [], extra_damage: int = 0, extra_targets_ignore_distance: bool = true, forced_self := false) -> int:
 	var revision = turn_manager.get_context_revision()
 	var generation = _dying_lifecycle_generation
 	if first == null or not _has_character_body(first) or not first.is_alive() or _game_over: return CHOICE_INVALID
@@ -7250,7 +7284,7 @@ func _resolve_borrowed_strike(first: Player, targets: Array, strike_sub: int, al
 	for ti in targets.size():
 		var target = targets[ti]
 		var legal_set = primary_legal if ti == 0 else extra_legal
-		if not target is Player or not legal_set.has(target) or seen.has(target): return CHOICE_INVALID
+		if not target is Player or seen.has(target) or (not legal_set.has(target) and not (forced_self and ti == 0 and target == first)): return CHOICE_INVALID
 		seen.append(target)
 	var actor_key: Variant = null
 	if consume_ordinary_quota:
@@ -7269,7 +7303,7 @@ func _resolve_borrowed_strike(first: Player, targets: Array, strike_sub: int, al
 			if generation == _dying_lifecycle_generation: deck.discard(card)
 			return CHOICE_INVALID
 		var updated = _get_strike_targets(first, ignore_distance)
-		seen.assign(seen.filter(func(target): return updated.has(target)))
+		seen.assign(seen.filter(func(target): return updated.has(target) or (forced_self and target == first)))
 		if seen.is_empty():
 			deck.discard(card)
 			_sync_all_ui()
@@ -7313,7 +7347,9 @@ func _resolve_borrowed_strike(first: Player, targets: Array, strike_sub: int, al
 			_abandon_card_actions([strike_action])
 			return CHOICE_INVALID
 		if not target.is_alive(): continue
-		var dealt = await _execute_single_strike(first, target, card, strike_sub, element, damage, false, seen, true, strike_action.philipp_unrespondable, [], rage)
+		var forced_target = forced_self and target == first
+		var dealt = await _execute_single_strike(first, target, card, strike_sub, element, damage, forced_target, seen,
+			true, strike_action.philipp_unrespondable, [], rage, 0, forced_target)
 		if (typeof(dealt) == TYPE_INT and dealt == CHOICE_INVALID) or _game_over \
 				or generation != _dying_lifecycle_generation or revision != turn_manager.get_context_revision():
 			_abandon_card_actions([strike_action])
@@ -8702,6 +8738,16 @@ func _tom_locked_target(source: Player) -> Player:
 		return null if owner.is_steve_study_suspended() else owner
 	return owner if _skill_active_for_turn(owner, Player.TOM_FANPENG) else null
 
+func _offer_tom_fanpeng(source: Player, effect: String, current: Callable) -> Variant:
+	var winner: Player
+	for actor in _character_order_from(source):
+		if not _tom_can_intercept(actor, source): continue
+		var accepted = await _run_steve_borrowed_effect(actor, Player.TOM_FANPENG,
+			_confirm_tom_fanpeng.bind(actor, source, effect, current))
+		if accepted == CHOICE_INVALID or not current.call(): return CHOICE_INVALID
+		if accepted == 1: winner = actor
+	return winner
+
 # 调用者在确定最终牌名后传入整张牌的目标。空列表表示已经支付但空发。
 func _resolve_tom_card_targets(source: Player, effect: String, declared: Array, current: Callable,
 		unique_card := false) -> Dictionary:
@@ -8709,12 +8755,8 @@ func _resolve_tom_card_targets(source: Player, effect: String, declared: Array, 
 	if not current.call(): return {}
 	if not source.is_alive(): return result
 	if not declared.is_empty():
-		for actor in _character_order_from(source):
-			if not _tom_can_intercept(actor, source): continue
-			var accepted = await _run_steve_borrowed_effect(actor, Player.TOM_FANPENG,
-				_confirm_tom_fanpeng.bind(actor, source, effect, current))
-			if accepted == CHOICE_INVALID or not current.call(): return {}
-			if accepted == 1: break
+		var intercepted = await _offer_tom_fanpeng(source, effect, current)
+		if intercepted is int and intercepted == CHOICE_INVALID: return {}
 	var owner = _tom_locked_target(source)
 	if owner != null:
 		result.targets = [owner] if _tom_forced_target_allowed(source, owner) else []
@@ -15531,8 +15573,12 @@ func _perform_benny_speech_effect(source: Player, ai_target: Player = null) -> i
 	if not _benny_speech_candidates(source).has(target): return CHOICE_INVALID
 	var borrowed = source.has_steve_borrowed_skill("科学演讲")
 	turn_manager.set_phase_skill_used("benny_speech", true, source.seat_index)
+	var redirected = await _offer_tom_fanpeng(source, "科学演讲", valid)
+	if redirected is int: return CHOICE_INVALID
+	if redirected is Player: target = redirected
 	var speech_targets: Array[Player] = [target]
-	_erase_benny_follower(target)
+	if _benny_followers.get(target) == source:
+		_erase_benny_follower(target)
 	_public_result("%s 对 %s 发动【科学演讲】" % [source.player_name, target.player_name])
 	var lose_sp = func(t: Player) -> int:
 		if _benny_followers.get(t) != source or not _paid_skill_target_allowed(source, t): return 0
@@ -16343,6 +16389,12 @@ func _perform_tim_penalty_effect(actor: Player, preset_targets: Array = []) -> i
 		return 0 if ei_pen == 1 else CHOICE_INVALID
 	var borrowed = actor.has_steve_borrowed_skill("惩罚游戏")
 	turn_manager.set_phase_skill_used("tim_penalty", true, actor.seat_index)
+	var intercepted = await _offer_tom_fanpeng(actor, "惩罚游戏", context_valid)
+	if intercepted != null:
+		if is_same(_tim_penalty_pending, lease): _tim_penalty_pending = {}
+		_restore_input_owner()
+		_sync_all_ui()
+		return 1 if intercepted is Player else CHOICE_INVALID
 	var participants: Array[Player] = [actor]
 	participants.append_array(chosen)
 	_history_event("skill", "%s 发动【惩罚游戏】，参与人数 %d 人" % [actor.player_name, participants.size()], actor, participants)
@@ -17242,6 +17294,10 @@ func _perform_spy_with_breath_effect(p: Player, recipients: Array[Player]) -> in
 	p.spy_used = true
 	if await _learn_steve_skill(p, "间谍") == CHOICE_INVALID:
 		return CHOICE_INVALID
+	var intercepted = await _offer_tom_fanpeng(p, "间谍", valid)
+	if intercepted != null:
+		_sync_all_ui()
+		return 1 if intercepted is Player else CHOICE_INVALID
 	var lose_spy = func(tim: Player) -> int:
 		if tim.identity == "主公" or not _spy_target_valid(p, tim):
 			return 0
@@ -18045,6 +18101,12 @@ func _execute_zhuangbi_effect(targets: Array[Player], owner: int, p: Player) -> 
 			and turn_manager.same_effect_context(revision) and _zhuangbi_execution_owner == owner
 			and _zhuangbi_execution_generation == owner and selection == _play_skill_selection_generation
 			and turn_manager.can_play_card() and _play_actor() == p)
+	var redirected = await _offer_tom_fanpeng(p, "装逼", action_valid)
+	if redirected is int: return
+	var waived_fee: Player
+	if redirected is Player:
+		valid.assign([redirected])
+		if redirected.hand_size() == 0: waived_fee = redirected
 	for target in valid:
 		if not _can_terry_reflect(target, p): continue
 		var reflected = await _run_steve_borrowed_effect(target, "那是你！",
@@ -18052,7 +18114,7 @@ func _execute_zhuangbi_effect(targets: Array[Player], owner: int, p: Player) -> 
 		if reflected != 0: return
 	var sequence_valid = func():
 		return reflection_context.call() and _has_character_body(p) and not p.is_dying()
-	if not await _settle_paid_zhuangbi(p, valid, action_valid, target_valid, sequence_valid, true):
+	if not await _settle_paid_zhuangbi(p, valid, action_valid, target_valid, sequence_valid, true, waived_fee):
 		return
 	# E03-R02-Q1: success, including an even split, offers another activation.
 	var can_repeat = func():
@@ -18304,8 +18366,12 @@ func _execute_campus_pending(p: Player, target: Player, owner: int) -> void:
 		return
 	if not valid.call():
 		return
+	var redirected = await _offer_tom_fanpeng(p, "校园霸主", valid)
+	if redirected is int: return
+	if redirected is Player: target = redirected
+	var post_payment = func(): return valid.call() and _paid_skill_rps_valid(p, target, revision)
 	# I05r-Q44: the initial payment covers both roles after reflection.
-	var reflected = await _maybe_reflect_terry_skill(target, p, "校园霸主", valid,
+	var reflected = await _maybe_reflect_terry_skill(target, p, "校园霸主", post_payment,
 		func(actor: Player, recipient: Player) -> int:
 			await _settle_campus_round(actor, recipient, func():
 				return (not _game_over and turn_manager.same_effect_context(revision)
@@ -18314,12 +18380,13 @@ func _execute_campus_pending(p: Player, target: Player, owner: int) -> void:
 			return 1)
 	if reflected != 0: return
 	# I05-D-Q18: prevention ends this original RPS, not its paid cost.
-	var payment = await _select_hand_discard_result(target, 1, true, valid, p, "campus")
-	if payment == HandDiscardOutcome.EFFECT_PREVENTED:
-		_sync_all_ui()
-		return
-	if payment != HandDiscardOutcome.PAID or not valid.call():
-		return
+	if redirected == null or target.hand_size() > 0:
+		var payment = await _select_hand_discard_result(target, 1, true, post_payment, p, "campus")
+		if payment == HandDiscardOutcome.EFFECT_PREVENTED:
+			_sync_all_ui()
+			return
+		if payment != HandDiscardOutcome.PAID or not post_payment.call():
+			return
 	var campus_targets: Array[Player] = [target]
 	var lose_camp = func(t: Player) -> int:
 		if not _paid_skill_rps_valid(p, t, revision) or t.hand_size() <= 0: return 0
@@ -18327,8 +18394,8 @@ func _execute_campus_pending(p: Player, target: Player, owner: int) -> void:
 		if tp != HandDiscardOutcome.PAID: return 0
 		if not campus_targets.has(t): campus_targets.append(t)
 		return 1
-	if await _check_tim_breath(p, "校园霸主", campus_targets, lose_camp) == CHOICE_INVALID or not valid.call(): return
-	_public_result("%s 发动【校园霸主】！你与 %s 各弃置一张手牌，进行拼点！" % [p.player_name, target.player_name])
+	if await _check_tim_breath(p, "校园霸主", campus_targets, lose_camp) == CHOICE_INVALID or not post_payment.call(): return
+	_public_result("%s 发动【校园霸主】！与 %s 进行拼点！" % [p.player_name, target.player_name])
 	_sync_all_ui()
 
 	for ct in campus_targets:
@@ -19498,6 +19565,11 @@ func _commit_lanzhonghou_swap_effect(p: Player, a: Player, b: Player, pending: A
 		return action_valid.call() and pending.all(func(entry):
 			return _equipment_resource_for_pick(entry.a,entry.slot_a)==entry.card_a \
 				and _equipment_resource_for_pick(entry.b,entry.slot_b)==entry.card_b)
+	var intercepted = await _offer_tom_fanpeng(p, "没用", swap_valid)
+	if intercepted != null:
+		pending.clear()
+		_sync_all_ui()
+		return
 	for target in audience:
 		var reflected = await _maybe_reflect_terry_skill(target, p, "没用", swap_valid,
 			_reflect_meiyong_swap.bind(target, a, b, pending, action_valid))
@@ -25065,6 +25137,11 @@ func _perform_henry_qiangshou_pending(p: Player, owner: int, preset_targets: Arr
 	if ei != 0 or not valid.call():
 		return
 	turn_manager.set_phase_skill_used("henry_qiangshou", true, p.seat_index)
+	var committed = func(): return not _game_over and gen == _dying_lifecycle_generation \
+		and turn_manager.same_effect_context(rev) and p.is_alive() and p.general_reset_revision == reset
+	if await _offer_tom_fanpeng(p, "强首裂颅", committed) != null:
+		_sync_all_ui()
+		return
 	_history_event("skill", "%s 发动【强首裂颅】：指定 %s 与 %s" % [p.player_name, t1.player_name, t2.player_name], p, [t1, t2])
 	_public_result("%s 对 %s 与 %s 发动【强首裂颅】！" % [p.player_name, t1.player_name, t2.player_name])
 	if await _check_tim_breath(p, "强首裂颅", [t1, t2]) == CHOICE_INVALID:
