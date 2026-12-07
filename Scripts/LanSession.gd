@@ -230,6 +230,10 @@ func _receive_state(state: Dictionary) -> void:
 	if typeof(state.get("round")) != TYPE_INT or state.round < 1: return
 	if typeof(state.get("actor")) != TYPE_INT or state.actor < 0 or state.actor >= count: return
 	if not UnitObservation.valid(state.get("units"), count, state.actor): return
+	var animation_units = state.get("animation_units", [])
+	if not animation_units is Array or animation_units.size() > state.units.size(): return
+	var unit_ids = state.units.map(func(unit): return unit.id)
+	if not animation_units.all(func(id): return unit_ids.has(id)): return
 	if not UnitObservation.valid_acting_unit(state.get("acting_unit"), state.units): return
 	if not TerrainObservation.valid(state.get("terrain_space"), space, state.units): return
 	if not AiActionPacer.valid_speed(state.get("pace", null)): return

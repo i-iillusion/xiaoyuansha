@@ -11,6 +11,9 @@ var _submitted := ""
 var _name := "玩家"
 var _history_panel: ActionHistoryPanel
 var _board: GridContainer
+var _action_animation: ActionAnimation
+var _animation_units: Array = []
+var _animation_nodes: Dictionary = {}
 
 func _ready() -> void:
 	session = LanSession.new()
@@ -42,6 +45,11 @@ func _ready() -> void:
 	_history_panel = ActionHistoryPanel.new()
 	box.add_child(_history_panel)
 	_history_panel.bind(session.history)
+	_action_animation = ActionAnimation.new()
+	_action_animation.anchor = _animation_anchor
+	_action_animation.unit_visible = func(id): return _animation_units.has(id)
+	add_child(_action_animation)
+	_history_panel.bind_animation(_action_animation)
 	_history_panel.visible = false
 	var scroll = ScrollContainer.new()
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -56,6 +64,7 @@ func _ready() -> void:
 
 func _clear() -> void:
 	_board = null
+	_animation_nodes.clear()
 	for child in body.get_children():
 		body.remove_child(child)
 		child.queue_free()
@@ -86,6 +95,7 @@ func _edit(parent: Node, hint: String, value: String) -> LineEdit:
 	return input
 
 func _show_connection() -> void:
+	_action_animation.set_match("")
 	pace_label.text = ""
 	_history_panel.visible = false
 	_screen = "connect"
@@ -123,6 +133,7 @@ func _lobby_changed(state: Dictionary) -> void:
 		_show_connection()
 		return
 	if state.playing: return
+	_action_animation.set_match("")
 	pace_label.text = "房主AI速度：" + AiActionPacer.LABELS[session.pace] + " · 真人读条不变"
 	_history_panel.visible = false
 	_screen = "lobby"
@@ -166,6 +177,10 @@ func _send(token: String) -> void:
 	session.act(token)
 
 func _state_changed(state: Dictionary) -> void:
+	_action_animation.speed = state.get("pace", AiActionPacer.Speed.STANDARD)
+	_action_animation.set_match(str(state.get("match", "")))
+	_animation_units = state.get("animation_units", [])
+	for entry in state.get("history", {}).get("entries", []): _action_animation.offer(entry)
 	pace_label.text = "房主AI速度：" + AiActionPacer.LABELS[state.get("pace", AiActionPacer.Speed.STANDARD)] + " · 当前联机全是真人，不影响真人行动"
 	_history_panel.visible = true
 	_submitted = ""
@@ -239,6 +254,7 @@ func _state_changed(state: Dictionary) -> void:
 		var token: String = state.targets.get(str(player.seat), "")
 		var button = _button(board, text, func(): _send(token))
 		button.set_meta("seat", int(player.seat))
+		_animation_nodes[int(player.seat)] = button
 		button.custom_minimum_size = Vector2(210, 140)
 		button.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		button.disabled = token.is_empty()
@@ -283,6 +299,7 @@ func _state_changed(state: Dictionary) -> void:
 				var token: String = state.targets.get(unit.id, "")
 				var button = _button(unit_board, text, func(): _send(token))
 				button.set_meta("unit", unit.id)
+				_animation_nodes[unit.id] = button
 				button.custom_minimum_size = Vector2(240, 150)
 				button.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 				button.disabled = token.is_empty()
@@ -290,7 +307,10 @@ func _state_changed(state: Dictionary) -> void:
 				for slot in unit.equipment:
 					if unit.equipment[slot] != null: equipment.append(str(slot) + ": " + CardData.get_type_name(int(unit.equipment[slot])))
 				button.tooltip_text = "\n".join(equipment)
-			else: _label(unit_board, text).set_meta("unit", unit.id)
+			else:
+				var label := _label(unit_board, text)
+				label.set_meta("unit", unit.id)
+				_animation_nodes[unit.id] = label
 	var cards: Array[String] = []
 	for card in state.own_cards:
 		cards.append("任意牌" if int(card.sub) < 0 else CardData.get_type_name(int(card.sub)))
@@ -326,6 +346,12 @@ func _resize_board() -> void:
 	if is_instance_valid(_board) and not _board.is_queued_for_deletion():
 		_board.columns = SeatLayout.columns(_board.get_child_count(), get_viewport_rect().size.x - 36)
 
+func _animation_anchor(key: Variant) -> Rect2:
+	var node: Control = _animation_nodes.get(key)
+	if not is_instance_valid(node) or not node.is_visible_in_tree(): return Rect2()
+	return node.get_global_rect().intersection(body.get_parent().get_global_rect())
+
 func _leave() -> void:
+	_action_animation.set_match("")
 	session.close()
 	get_tree().change_scene_to_file("res://Scenes/MainMenu.tscn")

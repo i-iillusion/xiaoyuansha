@@ -170,6 +170,7 @@ jobs:
             'test_h01_layout 2'
             'test_ai_pace 2'
             'test_action_history 2'
+            'test_action_animation 2'
             'test_playtest_feedback 2'
             'test_ui_scale 2'
             'test_identity_visibility 2'

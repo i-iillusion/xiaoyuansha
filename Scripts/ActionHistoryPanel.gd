@@ -88,6 +88,20 @@ func bind(source: ActionHistory) -> void:
 	_last_sequence = 0
 	_changed()
 
+func bind_animation(animation: ActionAnimation) -> void:
+	var tools := HBoxContainer.new()
+	add_child(tools)
+	move_child(tools, content.get_index())
+	var enabled := CheckButton.new()
+	enabled.text = "出牌动画"
+	enabled.button_pressed = animation.enabled
+	enabled.toggled.connect(animation.set_enabled)
+	tools.add_child(enabled)
+	var skip := Button.new()
+	skip.text = "快进动画"
+	skip.pressed.connect(animation.skip)
+	tools.add_child(skip)
+
 func _changed() -> void:
 	if history.sequence < _last_sequence or history.sequence == 0:
 		follow = true

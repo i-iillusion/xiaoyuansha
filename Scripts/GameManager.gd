@@ -158,6 +158,7 @@ var _sally_damage_order_override: Callable = Callable()
 var action_history := ActionHistory.new()
 var _history_hp: Dictionary = {}
 var _history_panel: ActionHistoryPanel
+var _action_animation: ActionAnimation
 
 func _history_event(kind: String, text: String, actor: Player = null, targets: Array = [], details: Dictionary = {}) -> void:
 	if action_history.match_key.is_empty() or turn_manager == null: return
@@ -766,6 +767,15 @@ func _create_ui():
 		_history_panel.offset_top = 130
 		$UI.add_child(_history_panel)
 		_history_panel.bind(action_history)
+		_action_animation = ActionAnimation.new()
+		_action_animation.anchor = _animation_anchor
+		_action_animation.unit_visible = func(id): return _animation_unit_visible(id, _local_player())
+		$UI.add_child(_action_animation)
+		_history_panel.bind_animation(_action_animation)
+		action_history.appended.connect(func(entry):
+			_action_animation.speed = ai_pacer.speed
+			_action_animation.set_match(action_history.match_key)
+			_action_animation.offer(entry))
 		_jack_gang_btn = Button.new()
 		_jack_gang_btn.text = "杠"
 		_jack_gang_btn.z_index = 101
@@ -24042,6 +24052,19 @@ func _layout_player_panels():
 		var rectangle: Rect2 = geometry.get(visual, Rect2())
 		slot.position = rectangle.position
 		slot.size = rectangle.size
+
+func _animation_unit_visible(id: String, viewer: Player) -> bool:
+	var body: Player = unit_registry.entry(id).get("body")
+	if not is_instance_valid(body) or not unit_registry.contains_active(body): return false
+	return unit_registry.controller(id) == viewer or _can_target_body(viewer, body)
+
+func _animation_anchor(key: Variant) -> Rect2:
+	if key is String:
+		return _native_unit_board.animation_rect(key) if is_instance_valid(_native_unit_board) else Rect2()
+	if key == 0 and is_instance_valid(_self_info_panel): return _self_info_panel.get_global_rect()
+	if key is int and key > 0 and key <= _other_player_panels.size():
+		return _other_player_panels[key - 1].get_global_rect()
+	return Rect2()
 
 func _sync_all_ui():
 	# 【觉醒】（史蒂芬·彼特先斯）：手牌为 0 时立即自动觉醒（觉醒技）

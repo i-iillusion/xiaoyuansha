@@ -53,6 +53,7 @@ func refresh(game: GameManager):
 		if row.has("benny_follower_owner"): text += " 信徒（%d号施加）" % (int(row.benny_follower_owner) + 1)
 		if row.kind != UnitRegistry.Kind.FIRE_DRAGON and not (game._selecting_strike_targets() and game._get_strike_targets(game._play_actor()).has(body)):
 			var label = _row(false)
+			label.set_meta("unit", row.id)
 			label.text = text
 			continue
 		var button = _row(true)
@@ -101,7 +102,14 @@ func _row(interactive: bool):
 			control.pressed.disconnect(connection.callable)
 		control.disabled = false
 		control.custom_minimum_size = Vector2.ZERO
-		for key in ["player", "unit"]:
-			if control.has_meta(key): control.remove_meta(key)
+	for key in ["player", "unit"]:
+		if control.has_meta(key): control.remove_meta(key)
 	_row_index += 1
 	return control
+
+func animation_rect(id: String) -> Rect2:
+	if not is_visible_in_tree(): return Rect2()
+	for row in _list.get_children():
+		if row.get_meta("unit", "") == id:
+			return row.get_global_rect().intersection(_list.get_parent().get_global_rect())
+	return Rect2()

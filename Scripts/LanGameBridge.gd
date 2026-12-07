@@ -279,6 +279,8 @@ func snapshot(seat: int, after_log: int = 0) -> Dictionary:
 	state["terrain_space"] = game.terrain_markers()
 	state["round"] = game.turn_manager.rounds.round_id if game.turn_manager.rounds != null else 0
 	state["units"] = game.observed_units(p)
+	state["animation_units"] = state.units.filter(func(unit):
+		return game._animation_unit_visible(unit.id, p)).map(func(unit): return unit.id)
 	state["targets"] = {}
 	state["kneel"] = ""
 	state["gang"] = ""

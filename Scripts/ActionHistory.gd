@@ -5,6 +5,7 @@ extends RefCounted
 const LIMIT := 2000
 const BATCH := 128
 signal changed()
+signal appended(entry: Dictionary)
 var match_key := ""
 var sequence := 0
 var _ring: Array[Dictionary] = []
@@ -41,6 +42,8 @@ func append(kind: String, text: String, turn: int, phase: int, actor: int = -1,
 	sequence += 1
 	_retain({"seq": sequence, "kind": kind, "text": text, "turn": turn,
 		"phase": phase, "actor": actor, "targets": [] if targets.is_empty() else targets.duplicate(), "details": {} if details.is_empty() else details.duplicate(true)})
+	if appended.has_connections():
+		appended.emit(_ring[(_head + _ring.size() - 1) % _ring.size()])
 	changed.emit()
 
 func packet(after: int = 0) -> Dictionary:
