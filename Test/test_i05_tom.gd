@@ -228,6 +228,8 @@ func run() -> void:
 	await test_empty_match_and_gay()
 	await test_basketball_gift()
 	await test_second_share_connection()
+	await test_homophobia_and_gang()
+	await test_rescue_rewrite()
 
 	bridge.game = null
 	bridge.queue_free()
@@ -1003,3 +1005,75 @@ func test_second_share_connection() -> void:
 		"Tom retains the existing Steve connection and becomes Terry's independent partner")
 	game.queue_free()
 	await process_frame
+
+func test_homophobia_and_gang() -> void:
+	var game = load("res://Test/h02_integration_cases.gd").new().fixture(self, 5, GameModes.FREE_FOR_ALL)
+	var attacker: Player = game.players[1]
+	var original: Player = game.players[2]
+	var tom: Player = game.players[3]
+	attacker.general_name = "海因里希·迷因"
+	attacker.heinrich_homophobia_enabled = true
+	attacker.gender = "male"
+	original.gender = "male"
+	tom.gender = "female"
+	tom.general_name = Player.TOM_GENERAL
+	for p in game.players: p.clear_hand_silent()
+	game._ai_response_override = func(view, kind, _options):
+		return 0 if kind == "tom_fanpeng" and view.response.effect == "恐同" else -1
+	game._dodge_override = func(): return false
+	game._sacrifice_override = func(): return false
+	var strike := CardBase.create(CardData.CardSubType.STRIKE)
+	var original_hp := original.hp
+	var tom_hp := tom.hp
+	var result = await game._execute_single_strike(attacker, original, strike, CardData.CardSubType.STRIKE,
+		EffectChain.DamageType.PHYSICAL, 1)
+	check(result == true and original.hp == original_hp - 1 and tom.hp == tom_hp and tom.facedown
+		and attacker.hand_size() == 0,
+		"Opposite-gender Tom stops only Homophobia; the original Strike still hits its original target")
+	game.turn_manager.turn_id += 1
+	tom.facedown = false
+	attacker.general_name = "杰克·安格"
+	attacker.hp = 2
+	tom.hp = 2
+	attacker.hand.assign([null])
+	game._ai_response_override = func(_view, kind, _options): return 0 if kind == "tom_fanpeng" else -1
+	await game._pay_jack_gang_self_card(attacker, CardData.CardSubType.PEACH, func(): return true)
+	check(attacker.hp == 2 and tom.hp == 3 and tom.facedown and attacker.hand_size() == 0,
+		"A Peach played through Gang heals the final target and still spends one card")
+	game.queue_free()
+	await process_frame
+
+func test_rescue_rewrite() -> void:
+	for mode in ["other_peach", "self_peach", "self_wine"]:
+		var game = load("res://Test/h02_integration_cases.gd").new().fixture(self, 5, GameModes.FREE_FOR_ALL)
+		var dying: Player = game.players[1]
+		var rescuer: Player = game.players[2] if mode == "other_peach" else dying
+		var tom: Player = game.players[3]
+		var helper: Player = game.players[4]
+		for p in game.players: p.clear_hand_silent()
+		game.turn_manager.current_player_idx = rescuer.seat_index
+		dying.hp = 0
+		tom.general_name = Player.TOM_GENERAL
+		tom.hp = 1
+		var sub = CardData.CardSubType.WINE if mode == "self_wine" else CardData.CardSubType.PEACH
+		rescuer.hand.append(CardBase.create(sub))
+		if mode == "other_peach": rescuer.hand.append(null)
+		helper.hand.append(null)
+		var responses: Array[Player] = []
+		game._ai_response_override = func(_view, kind, _options): return 0 if kind == "tom_fanpeng" else -1
+		game._rescue_choice_override = func(body, victim, options):
+			if victim != dying or (body != rescuer and body != helper): return -1
+			var wanted = sub if body == rescuer else CardData.CardSubType.PEACH
+			if not options.has(wanted): return -1
+			responses.append(body)
+			return wanted
+		await game._resolve_dying(dying, null, "tom_fixture")
+		var expected = [rescuer, rescuer, helper] if mode == "other_peach" else [rescuer, helper]
+		check(responses == expected and dying.hp == 1 and tom.facedown
+			and rescuer.hand_size() == 0 and helper.hand_size() == 0,
+			"Redirected rescue leaves the patient in rescue and asks the same rescuer again: " + mode)
+		check(tom.hp == (3 if mode == "other_peach" else (2 if mode == "self_peach" else 1))
+			and tom.wine_attack_bonus() == (1 if mode == "self_wine" else 0),
+			"Redirected Peach heals, and redirected self-rescue Wine grants attack bonus: " + mode)
+		game.queue_free()
+		await process_frame

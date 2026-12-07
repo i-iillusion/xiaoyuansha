@@ -5351,10 +5351,11 @@ func _resolve_steve_self_or_global_review(p: Player, card: CardBase, round_id: i
 			or _game_over or not turn_manager.same_effect_context(revision) or generation != _dying_lifecycle_generation or p.is_dead():
 		_abandon_card_actions([self_action])
 		return
-	if card.sub_type == CardData.CardSubType.WINE:
-		_apply_wine_attack_bonus(p)
-	else:
-		_heal_with_staff(p)
+	var current = func(): return not _game_over and generation == _dying_lifecycle_generation \
+		and turn_manager.same_effect_context(revision)
+	if not await _settle_tom_self_basic(p, card.sub_type, current):
+		_abandon_card_actions([self_action])
+		return
 	_complete_card_actions([self_action])
 	if not _pending_steve_prep_learners.is_empty():
 		await _flush_steve_prep_learners()
@@ -5672,6 +5673,11 @@ func _prepare_strike_target(p: Player, target: Player, ignore_restrictions: bool
 func _resolve_homophobia(p: Player, target: Player, valid: Callable, invalid_out: Array) -> Variant:
 	if await _learn_steve_skill(p, "恐同") == CHOICE_INVALID or not valid.call(): return CHOICE_INVALID
 	if await _check_tim_breath(p, "恐同", [target]) == CHOICE_INVALID: return CHOICE_INVALID
+	var intercepted = await _offer_tom_fanpeng(p, "恐同", valid)
+	if intercepted is int: return CHOICE_INVALID
+	if intercepted is Player:
+		target = intercepted
+		if p.gender != target.gender: return true
 	var generation = _dying_lifecycle_generation
 	var revision = turn_manager.get_context_revision()
 	var reflected = await _maybe_reflect_terry_skill(target, p, "恐同", valid,
@@ -8879,12 +8885,12 @@ func _offer_tom_fanpeng(source: Player, effect: String, current: Callable, allow
 
 # 调用者在确定最终牌名后传入整张牌的目标。空列表表示已经支付但空发。
 func _resolve_tom_card_targets(source: Player, effect: String, declared: Array, current: Callable,
-		unique_card := false) -> Dictionary:
+		unique_card := false, allow_dying_source := false) -> Dictionary:
 	var result = {"targets": declared.duplicate(), "forced": false, "controller": null}
 	if not current.call(): return {}
-	if not source.is_alive(): return result
+	if not source.is_alive() and not (allow_dying_source and source.is_dying()): return result
 	if not declared.is_empty():
-		var intercepted = await _offer_tom_fanpeng(source, effect, current)
+		var intercepted = await _offer_tom_fanpeng(source, effect, current, allow_dying_source)
 		if intercepted is int and intercepted == CHOICE_INVALID: return {}
 	var owner = _tom_locked_target(source)
 	if owner != null:
@@ -8924,6 +8930,18 @@ func _resolve_tom_card_targets(source: Player, effect: String, declared: Array, 
 				if unique_card: break
 	return result
 var _tom_pengyu_resolving := false
+
+func _settle_tom_self_basic(source: Player, sub: int, current: Callable) -> bool:
+	var redirect = await _resolve_tom_card_targets(source, CardData.get_type_name(sub), [source], current)
+	if redirect.is_empty(): return false
+	if not redirect.targets.is_empty():
+		var target: Player = redirect.targets[0]
+		if target.is_alive():
+			if sub == CardData.CardSubType.WINE:
+				_apply_wine_attack_bonus(target)
+			else:
+				_heal_with_staff(source, target)
+	return true
 
 func _resolve_tom_delayed_targets(source: Player, target: Player, card: CardBase, current: Callable) -> Dictionary:
 	if card.sub_type == CardData.CardSubType.LIGHTNING:
@@ -11936,6 +11954,13 @@ func _perform_lucas_interject_card(lucas: Player, gap_label: String, allowed: Ca
 			_abandon_card_actions([s_action])
 			return finish.call(CHOICE_INVALID)
 		var element := EffectChain.DamageType.FIRE if chosen_sub == CardData.CardSubType.FIRE_STRIKE else (EffectChain.DamageType.THUNDER if chosen_sub == CardData.CardSubType.THUNDER_STRIKE else EffectChain.DamageType.PHYSICAL)
+		var strike_context = func(): return not _game_over and generation == _dying_lifecycle_generation \
+			and turn_manager.same_effect_context(revision)
+		var redirect = await _resolve_tom_card_targets(lucas, CardData.get_type_name(chosen_sub), selected_targets, strike_context)
+		if redirect.is_empty():
+			_abandon_card_actions([s_action])
+			return finish.call(CHOICE_INVALID)
+		selected_targets.assign(redirect.targets)
 		var reflected = await _reflect_multi_target_strike(lucas, selected_targets, s_action, element, base_damage)
 		if reflected != 0:
 			if reflected == CHOICE_INVALID:
@@ -11948,9 +11973,11 @@ func _perform_lucas_interject_card(lucas: Player, gap_label: String, allowed: Ca
 			if _game_over or generation != _dying_lifecycle_generation or not turn_manager.same_effect_context(revision):
 				_abandon_card_actions([s_action])
 				return finish.call(CHOICE_INVALID)
-			if not is_instance_valid(target) or not _has_damage_target_body(target) or not target.is_alive() or _awake_blocks(target, 1):
+			if not is_instance_valid(target) or not _has_damage_target_body(target) or not target.is_alive() \
+					or (not redirect.forced and _awake_blocks(target, 1)):
 				continue
-			var dealt = await _execute_single_strike(lucas, target, used_card, chosen_sub, element, base_damage, false, selected_targets, true, s_action.philipp_unrespondable)
+			var dealt = await _execute_single_strike(lucas, target, used_card, chosen_sub, element, base_damage,
+				redirect.forced, selected_targets, true, s_action.philipp_unrespondable, [], 0, 0, redirect.forced)
 			if (dealt is int and dealt == CHOICE_INVALID) or not turn_manager.same_effect_context(revision) or generation != _dying_lifecycle_generation:
 				_abandon_card_actions([s_action])
 				return finish.call(CHOICE_INVALID)
@@ -11974,11 +12001,11 @@ func _perform_lucas_interject_card(lucas: Player, gap_label: String, allowed: Ca
 				or generation != _dying_lifecycle_generation or not turn_manager.same_effect_context(revision):
 			_abandon_card_actions([b_action])
 			return finish.call(CHOICE_INVALID)
-		if lucas.is_alive():
-			if chosen_sub == CardData.CardSubType.PEACH:
-				_heal_with_staff(lucas)
-			else:
-				_apply_wine_attack_bonus(lucas)
+		var basic_context = func(): return not _game_over and generation == _dying_lifecycle_generation \
+			and turn_manager.same_effect_context(revision)
+		if not await _settle_tom_self_basic(lucas, chosen_sub, basic_context):
+			_abandon_card_actions([b_action])
+			return finish.call(CHOICE_INVALID)
 		_complete_card_actions([b_action])
 		_sync_all_ui()
 		return finish.call(1)
@@ -11997,6 +12024,17 @@ func _perform_lucas_interject_card(lucas: Player, gap_label: String, allowed: Ca
 			_abandon_card_actions([d_action])
 			return finish.call(CHOICE_INVALID)
 		used_card.judgment_unrespondable = d_action.philipp_unrespondable
+		var delay_context = func(): return not _game_over and generation == _dying_lifecycle_generation \
+			and turn_manager.same_effect_context(revision)
+		var redirect = await _resolve_tom_delayed_targets(lucas, d_target, used_card, delay_context)
+		if redirect.is_empty() or redirect.targets.is_empty():
+			var settled = not redirect.is_empty()
+			if settled:
+				_record_delayed_placement_quota(lucas, chosen_sub)
+				settled = await _await_hand_awakening(lucas) != CHOICE_INVALID
+			_settle_unplaced_tom_delayed(used_card, d_action, settled)
+			return finish.call(1 if settled else CHOICE_INVALID)
+		d_target = redirect.targets[0]
 		var delay_current = func():
 			return (not _game_over and generation == _dying_lifecycle_generation
 				and turn_manager.same_effect_context(revision) and _has_character_body(d_target))
@@ -12008,7 +12046,8 @@ func _perform_lucas_interject_card(lucas: Player, gap_label: String, allowed: Ca
 			_complete_card_actions([d_action])
 			return finish.call(1)
 		_record_delayed_placement_quota(lucas, chosen_sub)
-		if not _has_character_body(d_target) or d_target.is_dead() or _has_delayed_card(d_target, chosen_sub):
+		if not _has_character_body(d_target) or d_target.is_dead() or _has_delayed_card(d_target, chosen_sub) \
+				or (redirect.forced and d_target.blocks_delayed_trick(chosen_sub)):
 			deck.discard(used_card)
 			_complete_card_actions([d_action])
 			_sync_all_ui()
@@ -13513,8 +13552,9 @@ func _pay_jack_gang_self_card(jack: Player, sub: int, current: Callable) -> void
 			or await _await_hand_awakening(jack) == CHOICE_INVALID or not current.call():
 		_abandon_card_actions([action])
 		return
-	if sub == CardData.CardSubType.WINE: _apply_wine_attack_bonus(jack)
-	else: _heal_with_staff(jack)
+	if not await _settle_tom_self_basic(jack, sub, current):
+		_abandon_card_actions([action])
+		return
 	_complete_card_actions([action])
 	_sync_all_ui()
 
@@ -22882,12 +22922,12 @@ func _choose_farming_peach_payment(p: Player) -> String:
 	if is_same(_farming_peach_pending, lease): _farming_peach_pending = {}
 	return choice
 
-func _pay_farming_peach(p: Player, recipient: Player, allowed: Callable) -> bool:
+func _pay_farming_peach(p: Player, recipient: Player, allowed: Callable, action_out: Array = []) -> bool:
 	if _has_farming_skill(p):
-		return await _run_steve_borrowed_effect(p, "种田", _pay_farming_peach_effect.bind(p, recipient, allowed, true))
-	return await _pay_farming_peach_effect(p, recipient, allowed, false)
+		return await _run_steve_borrowed_effect(p, "种田", _pay_farming_peach_effect.bind(p, recipient, allowed, true, action_out))
+	return await _pay_farming_peach_effect(p, recipient, allowed, false, action_out)
 
-func _pay_farming_peach_effect(p: Player, recipient: Player, allowed: Callable, learn_from_owner: bool) -> bool:
+func _pay_farming_peach_effect(p: Player, recipient: Player, allowed: Callable, learn_from_owner: bool, action_out: Array) -> bool:
 	if not _can_pay_farming_peach(p) or not allowed.is_valid() or not allowed.call(): return false
 	var ei_fp = await _check_confirmed_skill_ei(p, "种田", allowed) if learn_from_owner else await _check_christine_ei(p, "种田")
 	if ei_fp != 0 or not _can_pay_farming_peach(p) or not allowed.call(): return false
@@ -22915,13 +22955,17 @@ func _pay_farming_peach_effect(p: Player, recipient: Player, allowed: Callable, 
 	if not _has_character_body(recipient) or recipient.is_dead():
 		_complete_card_actions([action])
 		return false
-	var before = recipient.hp
-	_heal_with_staff(p, recipient)
-	_history_event("skill", "%s 发动【种田】：好田当桃，获得1空田，%s回复%d体力" % [p.player_name, recipient.player_name, recipient.hp - before], p, [recipient])
+	var paid_context = func(): return not _game_over and generation == _dying_lifecycle_generation \
+		and turn_manager.same_effect_context(revision) and _has_character_body(p) and p.general_reset_revision == reset
+	if not await _settle_tom_rescue_use(p, recipient, action, paid_context):
+		_abandon_card_actions([action])
+		return false
+	_history_event("skill", "%s 发动【种田】：好田当桃，获得1空田" % p.player_name, p)
 	for body in borrowed:
 		if _has_character_body(body) and not body.is_dead() and not _is_kneeling(body):
 			body.heal(1)
 	_complete_card_actions([action])
+	if action.settlement_completed and action.rescue_target_rewritten: action_out.append(action)
 	_sync_all_ui()
 	return true
 
@@ -23020,7 +23064,7 @@ func _use_rescue_card(rescuer: Player, dying: Player, sub: int, action_out: Arra
 		return await _spend_egg_to_heal(dying, egg_allowed)
 	if sub == RESCUE_HAN: return await _pay_philipp_han_rescue(rescuer, dying)
 	if sub == RESCUE_FIELD_PEACH:
-		return await _pay_farming_peach(rescuer, dying, func(): return _rescue_options(rescuer, dying).has(RESCUE_FIELD_PEACH))
+		return await _pay_farming_peach(rescuer, dying, func(): return _rescue_options(rescuer, dying).has(RESCUE_FIELD_PEACH), action_out)
 	var shared_options = _terry_borrow_options(rescuer, sub, false)
 	var card_owner = rescuer
 	var card: CardBase
@@ -23052,16 +23096,13 @@ func _use_rescue_card(rescuer: Player, dying: Player, sub: int, action_out: Arra
 	if not _has_character_body(dying) or dying.is_dead():
 		_complete_card_actions([action])
 		return false
-	var healed = 1
-	if sub == CardData.CardSubType.PEACH:
-		healed = _heal_with_staff(rescuer, dying)
-	else:
-		var before = dying.hp
-		dying.heal(rescuer.paid_wine_strength())
-		healed = dying.hp - before
-	_update_debug("%s 对 %s 使用【%s】，回复 %d 点体力（%d/%d）" % [rescuer.player_name, dying.player_name, CardData.get_type_name(sub), healed, dying.hp, dying.max_hp])
+	var valid = func(): return not _game_over and generation == _dying_lifecycle_generation \
+		and turn_manager.same_effect_context(revision) and _has_character_body(dying) and not dying.is_dead()
+	if not await _settle_tom_rescue_use(rescuer, dying, action, valid):
+		_abandon_card_actions([action])
+		return false
 	_complete_card_actions([action])
-	if action.settlement_completed and sub == CardData.CardSubType.PEACH:
+	if action.settlement_completed and (sub == CardData.CardSubType.PEACH or action.rescue_target_rewritten):
 		action_out.append(action)
 	if not _pending_steve_prep_learners.is_empty():
 		await _flush_steve_prep_learners()
@@ -23071,6 +23112,28 @@ func _use_rescue_card(rescuer: Player, dying: Player, sub: int, action_out: Arra
 	_sync_all_ui()
 	if sub == CardData.CardSubType.PEACH and rescuer.has_steve_learning() and dying.is_dying():
 		await _maybe_steve_review_rescue_peach(rescuer, dying, action, action_out)
+	return true
+
+func _settle_tom_rescue_use(rescuer: Player, original: Player, action: CardActionEvent, current: Callable) -> bool:
+	var name = CardData.get_type_name(action.sub_type)
+	var redirect = await _resolve_tom_card_targets(rescuer, name, [original], current, false, true)
+	if redirect.is_empty(): return false
+	action.rescue_target_rewritten = redirect.targets != [original]
+	if redirect.targets.is_empty(): return true
+	var recipient: Player = redirect.targets[0]
+	if not _has_character_body(recipient) or recipient.is_dead(): return false
+	var healed: int
+	if action.sub_type == CardData.CardSubType.PEACH:
+		healed = _heal_with_staff(rescuer, recipient)
+	elif recipient != original:
+		_apply_wine_attack_bonus(recipient)
+		return true
+	else:
+		var before = recipient.hp
+		recipient.heal(rescuer.paid_wine_strength())
+		healed = recipient.hp - before
+	_update_debug("%s 对 %s 使用【%s】，回复 %d 点体力（%d/%d）" % [rescuer.player_name, recipient.player_name,
+		CardData.get_type_name(action.sub_type), healed, recipient.hp, recipient.max_hp])
 	return true
 
 func _maybe_steve_review_rescue_peach(p: Player, dying: Player, prior: CardActionEvent, action_out: Array = []) -> bool:
@@ -23142,7 +23205,11 @@ func _resolve_steve_rescue_peach_review(p: Player, dying: Player, original: Card
 			or not _has_character_body(p) or p.is_dead() or not _has_character_body(dying) or dying.is_dead():
 		_abandon_card_actions([action])
 		return false
-	_heal_with_staff(p, dying)
+	var paid_context = func(): return not _game_over and generation == _dying_lifecycle_generation \
+		and turn_manager.same_effect_context(revision) and _has_character_body(dying) and not dying.is_dead()
+	if not await _settle_tom_rescue_use(p, dying, action, paid_context):
+		_abandon_card_actions([action])
+		return false
 	_complete_card_actions([action])
 	if action.settlement_completed:
 		action_out.append(action)
@@ -23193,9 +23260,11 @@ func _run_rescue_round(dying: Player) -> int:
 			if not valid.call():
 				_egg_rescue_turns.erase(dying)
 				return CHOICE_INVALID
-			if not rescue_actions.is_empty():
-				last_peach_action = rescue_actions.back()
-			if not used or (dying.hp <= hp_before and sub != RESCUE_HAN):
+			for action in rescue_actions:
+				if action.sub_type == CardData.CardSubType.PEACH and not action.is_virtual:
+					last_peach_action = action
+			var rerouted_rescue = rescue_actions.any(func(event): return event.rescue_target_rewritten)
+			if not used or (dying.hp <= hp_before and sub != RESCUE_HAN and not rerouted_rescue):
 				break # 本人可连续出牌；拒绝/无牌/过期选择则轮到下一人。
 			# Q15/Q16: Peach has already healed; finish awakening/Corruption
 			# before the next Peach, responder or original dying parent.
