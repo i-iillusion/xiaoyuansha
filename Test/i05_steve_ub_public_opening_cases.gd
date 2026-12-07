@@ -3,17 +3,17 @@ extends RefCounted
 const STEVE = "史蒂夫·UB"
 
 func run(t):
-	t.check(GeneralData.get_available_random_generals().size() == 29
+	t.check(GeneralData.get_available_random_generals().size() == 30
 		and GeneralData.get_available_random_generals().count(STEVE) == 1
 		and LanSession.GENERALS.count(STEVE) == 1
 		and not GeneralData.METADATA_ONLY_GENERALS.has(STEVE)
-		and GeneralData.METADATA_ONLY_GENERALS.size() == 2
+		and GeneralData.METADATA_ONLY_GENERALS.size() == 1
 		and GeneralData.get_implementation_status(STEVE) == "prototype"
 		and GeneralData.get_max_hp(STEVE) == 4
 		and GeneralData.get_gender(STEVE) == "male"
 		and GeneralData.get_handbook_section(STEVE) == "6.15"
 		and GeneralData.get_skills(STEVE).size() == 2
-		and LanSession.PROTOCOL == "campus-lan-32",
+		and LanSession.PROTOCOL == "campus-lan-33",
 		"I05o random and lobby rosters expose one 4-HP Steve UB on protocol 30")
 	var saved = [GameManager.selected_players, GameManager.selected_mode, GameManager.selected_general, GameManager.random_general, GameManager.random_identity, MainMenu.random_mode]
 	MainMenu.random_mode = false

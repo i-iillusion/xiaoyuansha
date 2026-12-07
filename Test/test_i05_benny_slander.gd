@@ -1374,8 +1374,8 @@ func check_solo_benny_play_order(fixture):
 func check_benny_opening():
 	const BENNY = "本尼·康绸尔"
 	var pool = GeneralData.get_available_random_generals()
-	check(pool.size() == 29 and pool.count(BENNY) == 1 and LanSession.GENERALS.count(BENNY) == 1
-		and not GeneralData.METADATA_ONLY_GENERALS.has(BENNY) and LanSession.PROTOCOL == "campus-lan-32",
+	check(pool.size() == 30 and pool.count(BENNY) == 1 and LanSession.GENERALS.count(BENNY) == 1
+		and not GeneralData.METADATA_ONLY_GENERALS.has(BENNY) and LanSession.PROTOCOL == "campus-lan-33",
 		"I05m-5c the public selection pools and protocol agree")
 	var saved = [GameManager.selected_players, GameManager.selected_mode, GameManager.selected_general,
 		GameManager.random_general, GameManager.random_identity, MainMenu.random_mode]

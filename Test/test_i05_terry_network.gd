@@ -40,7 +40,7 @@ func run() -> void:
 		if argument.begins_with("--terry-share-client="):
 			await run_share_client(int(argument.get_slice("=", 1)))
 			return
-	check(LanSession.PROTOCOL == "campus-lan-32" and LanSession.GENERALS.count("泰瑞·谢尔") == 1
+	check(LanSession.PROTOCOL == "campus-lan-33" and LanSession.GENERALS.count("泰瑞·谢尔") == 1
 		and GeneralData.get_available_random_generals().count("泰瑞·谢尔") == 1
 		and GeneralData.get_skills("泰瑞·谢尔").size() == 2, "泰瑞公开选将、随机和联机选择一致")
 	var host = create_session("TerryHost")

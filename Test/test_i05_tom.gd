@@ -232,6 +232,7 @@ func run() -> void:
 	await test_rescue_rewrite()
 	await test_breath_reward_rewrite()
 	await test_breath_borrow_without_original_weapon()
+	await load("res://Test/i05_tom_public_opening_cases.gd").new().run(self)
 
 	bridge.game = null
 	bridge.queue_free()

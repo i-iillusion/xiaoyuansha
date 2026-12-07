@@ -128,6 +128,7 @@ static func capture(players: Array, actor: Player, phase: int, revision: int) ->
 			"identity": visible_identity(p, actor), "gender": p.gender,
 			"hand_count": p.hand_size(), "equipment": equipment,
 			"judgments": judgments, "chained": p.chained, "facedown": p.facedown})
+		if p.general_name == Player.TOM_GENERAL: visible.back()["tom_form"] = "back" if p.facedown else "front"
 		if p.philipp_sealed: visible.back()["philipp_sealed"] = true
 		if p.tim_equip_nullified: visible.back()["tim_equip_nullified"] = true
 		var buqu_pending: int = p.pending_buqu_amount()

@@ -250,7 +250,7 @@ func _state_changed(state: Dictionary) -> void:
 				if mount_enchants.has(slot):
 					line += " [%s]" % "、".join(mount_enchants[slot])
 				equipment.append(line)
-		var skill_text = "技能尚未实装（资料武将）" if GeneralData.get_implementation_status(player.general) == "metadata_only" else "\n".join(GeneralData.get_skills(player.general))
+		var skill_text = "技能尚未实装（资料武将）" if GeneralData.get_implementation_status(player.general) in ["metadata_only", "deferred"] else "\n".join(GeneralData.get_skills(player.general))
 		button.tooltip_text = "\n".join(equipment) + "\n" + skill_text
 	var units: Array = state.get("units", [])
 	if not units.is_empty():
