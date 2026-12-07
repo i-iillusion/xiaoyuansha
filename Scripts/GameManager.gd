@@ -24054,9 +24054,11 @@ func _layout_player_panels():
 		slot.size = rectangle.size
 
 func _animation_unit_visible(id: String, viewer: Player) -> bool:
-	var body: Player = unit_registry.entry(id).get("body")
+	var entry := unit_registry.entry(id)
+	var body: Player = entry.get("body")
 	if not is_instance_valid(body) or not unit_registry.contains_active(body): return false
-	return unit_registry.controller(id) == viewer or _can_target_body(viewer, body)
+	return entry.kind == UnitRegistry.Kind.MOUNTAIN or unit_registry.controller(id) == viewer \
+		or fire_dragon_state.is_revealed_to(id, viewer)
 
 func _animation_anchor(key: Variant) -> Rect2:
 	if key is String:

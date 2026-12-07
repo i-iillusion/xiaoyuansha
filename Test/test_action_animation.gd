@@ -107,6 +107,19 @@ func lan_observer() -> void:
 	var bridge := LanGameBridge.new()
 	root.add_child(bridge)
 	bridge.game = game
+	var dragon: Player = load("res://Test/i03_summon_cases.gd").new().seed_dragon(game, game.players[1])
+	var dragon_id: String = game.unit_registry.id_for(dragon)
+	var mountain: Player = game._spawn_mountain_at(game.players[2], 1, 2)
+	var mountain_id: String = game.unit_registry.id_for(mountain)
+	check(not bridge.snapshot(0).animation_units.has(dragon_id)
+		and bridge.snapshot(1).animation_units.has(dragon_id)
+		and bridge.snapshot(0).animation_units.has(mountain_id),
+		"Authority preserves the fire dragon visibility and supplies public mountain anchors")
+	var revealed: Array[Player] = [game.players[0]]
+	game.fire_dragon_state.record_use(dragon_id, 1, revealed)
+	check(bridge.snapshot(0).animation_units.has(dragon_id)
+		and not bridge.snapshot(2).animation_units.has(dragon_id),
+		"Only the viewer to whom the dragon is revealed gains its animation channel")
 	var room = load("res://Scenes/LanRoom.tscn").instantiate()
 	root.add_child(room)
 	await process_frame
@@ -120,6 +133,8 @@ func lan_observer() -> void:
 		"LAN snapshot replay does not duplicate events or animate a unit hidden from this viewer")
 	check(room._animation_nodes.has(0) and room._animation_nodes.has(1),
 		"LAN presentation anchors resolve the rendered seat controls")
+	check(room._animation_nodes.has(mountain_id) and room._animation_nodes.has(dragon_id),
+		"LAN board registers separate mountain and visible dragon anchors")
 	room._show_connection()
 	check(room._action_animation._pending.is_empty() and room._action_animation._active.is_empty(),
 		"Leaving a LAN match clears all playback before another lobby")

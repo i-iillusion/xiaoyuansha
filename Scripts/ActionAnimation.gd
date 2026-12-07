@@ -107,7 +107,21 @@ func _draw_anchor(key: Variant, color: Color, alpha: float, amount: int) -> void
 	draw_rect(rectangle, Color(color, alpha), false, 3)
 	if amount > 0:
 		var label := "-%d" % amount
-		var origin := rectangle.get_center() + Vector2(-18, -10 - _elapsed * 45)
 		var font := get_theme_default_font()
+		var label_width := font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, 30).x
+		var baseline := rectangle.position.y - 8.0 - _elapsed * 28.0
+		if baseline < 34.0: baseline = minf(size.y - 6.0, rectangle.end.y + 34.0 + _elapsed * 16.0)
+		var origin := Vector2(clampf(rectangle.get_center().x - label_width / 2.0, 4.0,
+			maxf(4.0, size.x - label_width - 4.0)), baseline)
+		if key is String:
+			# Units are stacked. A number above one row could cover the unit above it.
+			var right := rectangle.end.x + 8.0
+			var left := rectangle.position.x - label_width - 8.0
+			if right + label_width <= size.x - 4.0:
+				origin = Vector2(right, rectangle.get_center().y + 8.0 - _elapsed * 20.0)
+			elif left >= 4.0:
+				origin = Vector2(left, rectangle.get_center().y + 8.0 - _elapsed * 20.0)
+			else:
+				return # The caption still contains the damage amount.
 		draw_string_outline(font, origin, label, HORIZONTAL_ALIGNMENT_LEFT, -1, 30, 5, Color(0, 0, 0, alpha))
 		draw_string(font, origin, label, HORIZONTAL_ALIGNMENT_LEFT, -1, 30, Color(color, alpha))
