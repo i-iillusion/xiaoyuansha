@@ -2320,14 +2320,17 @@ func _roar_pending_choice(p: Player) -> int:
 	context.stage = DyingContext.Stage.FINAL_DEATH
 	if not await rule_scheduler.checkpoint(context, "unit_after_death") or not valid.call(): return CHOICE_INVALID
 	context.stage = DyingContext.Stage.FINISHED
+	var redirected = await _offer_tom_fanpeng(p, "恶龙咆哮", valid)
+	if redirected is int: return CHOICE_INVALID
+	var selected: Player = option.target if redirected == null else redirected
 	# I05r-Q45: the committed dragon and egg pay for the reflected effect.
-	var reflected = await _maybe_reflect_terry_skill(option.target, p, "恶龙咆哮", valid,
+	var reflected = await _maybe_reflect_terry_skill(selected, p, "恶龙咆哮", valid,
 		func(actor: Player, recipient: Player) -> int:
 			var damage = await _deal_damage_result(actor if actor.is_alive() else null, recipient, 6, EffectChain.DamageType.FIRE)
 			return CHOICE_INVALID if damage.invalidated and not _game_over else 1)
 	if reflected != 0: return reflected
 	var roar_targets: Array[Player] = []
-	if not option.target.is_dead(): roar_targets.append(option.target)
+	if not selected.is_dead(): roar_targets.append(selected)
 	var lose_roar = func(t: Player) -> int:
 		if is_instance_valid(t) and t.is_alive() and not _is_kneeling(t) and _mountain_effect_reaches(_retained_effect_anchor(p), t):
 			if not roar_targets.has(t): roar_targets.append(t)
@@ -4503,9 +4506,13 @@ func _place_tom_equipment(source: Player, recipient: Player, controller: Player,
 			_set_input_player(controller)
 			var labels = slots.map(func(s):
 				return "%s：%s" % [Player.slot_display_name(s), CardData.get_type_name(recipient.equipment[s])])
+			var timed = not recipient.henry_universal_slots_active
 			var selected = await _show_choice_popup("为 %s 选择顶替的装备" % recipient.player_name,
-				labels, same_slots, false, STEP_SECONDS, [], true, false)
-			if selected < 0 or not same_slots.call(): return false
+				labels, same_slots, false, STEP_SECONDS, [], true, timed)
+			if selected == CHOICE_INVALID or not same_slots.call(): return false
+			if selected == -1 and timed:
+				selected = ai_driver.rng.randi_range(0, slots.size() - 1)
+			if selected < 0 or selected >= slots.size(): return false
 			slot = slots[selected]
 	if not valid.call() or not recipient.available_equip_slots().has(slot): return false
 	if not is_hidden and not recipient.can_accept_equip_card_in_slot(slot, card): return false
@@ -4930,7 +4937,7 @@ func execute_card_on_target(target: Player, sub: CardData.CardSubType):
 			card.judgment_unrespondable = action.philipp_unrespondable
 			var context_valid = func(): return not _game_over and action_generation == _dying_lifecycle_generation \
 				and action_revision == turn_manager.get_context_revision()
-			var redirect = await _resolve_tom_card_targets(p, CardData.get_type_name(sub), [target], context_valid, true)
+			var redirect = await _resolve_tom_delayed_targets(p, target, card, context_valid)
 			if redirect.is_empty():
 				deck.discard(card)
 				_abandon_card_actions([action])
@@ -5231,7 +5238,15 @@ func _resolve_steve_review_delayed_trick(p: Player, target: Player, card: CardBa
 		_abandon_card_actions([action])
 		return
 	card.judgment_unrespondable = action.philipp_unrespondable
-	if not _has_character_body(target) or target.is_dead() or _has_delayed_card(target, card.sub_type):
+	var current = func(): return not _game_over and generation == _dying_lifecycle_generation \
+		and turn_manager.same_effect_context(revision)
+	var redirect = await _resolve_tom_delayed_targets(p, target, card, current)
+	if redirect.is_empty() or redirect.targets.is_empty():
+		_settle_unplaced_tom_delayed(card, action, not redirect.is_empty())
+		return
+	target = redirect.targets[0]
+	if not _has_character_body(target) or target.is_dead() or _has_delayed_card(target, card.sub_type) \
+			or (redirect.forced and target.blocks_delayed_trick(card.sub_type)):
 		deck.discard(card)
 		_complete_card_actions([action])
 		return
@@ -7414,6 +7429,13 @@ func _resolve_borrowed_strike(first: Player, targets: Array, strike_sub: int, al
 	var element = EffectChain.DamageType.PHYSICAL
 	if strike_sub == CardData.CardSubType.FIRE_STRIKE: element = EffectChain.DamageType.FIRE
 	elif strike_sub == CardData.CardSubType.THUNDER_STRIKE: element = EffectChain.DamageType.THUNDER
+	var strike_context = func(): return not _game_over and generation == _dying_lifecycle_generation \
+		and turn_manager.same_effect_context(revision)
+	var redirect = await _resolve_tom_card_targets(first, CardData.get_type_name(strike_sub), seen, strike_context)
+	if redirect.is_empty():
+		_abandon_card_actions([strike_action])
+		return CHOICE_INVALID
+	seen.assign(redirect.targets)
 	var reflected = await _reflect_multi_target_strike(first, seen, strike_action, element, damage)
 	if reflected == CHOICE_INVALID:
 		_abandon_card_actions([strike_action])
@@ -7429,7 +7451,7 @@ func _resolve_borrowed_strike(first: Player, targets: Array, strike_sub: int, al
 			_abandon_card_actions([strike_action])
 			return CHOICE_INVALID
 		if not target.is_alive(): continue
-		var forced_target = forced_self and target == first
+		var forced_target = redirect.forced or (forced_self and target == first)
 		var dealt = await _execute_single_strike(first, target, card, strike_sub, element, damage, forced_target, seen,
 			true, strike_action.philipp_unrespondable, [], rage, 0, forced_target)
 		if (typeof(dealt) == TYPE_INT and dealt == CHOICE_INVALID) or _game_over \
@@ -8876,6 +8898,19 @@ func _resolve_tom_card_targets(source: Player, effect: String, declared: Array, 
 				if unique_card: break
 	return result
 var _tom_pengyu_resolving := false
+
+func _resolve_tom_delayed_targets(source: Player, target: Player, card: CardBase, current: Callable) -> Dictionary:
+	if card.sub_type == CardData.CardSubType.LIGHTNING:
+		return {"targets": [target], "forced": false} if current.call() else {}
+	return await _resolve_tom_card_targets(source, CardData.get_type_name(card.sub_type), [target], current, true)
+
+func _settle_unplaced_tom_delayed(card: CardBase, action: CardActionEvent, settled: bool) -> void:
+	deck.discard(card)
+	if settled:
+		_complete_card_actions([action])
+		_sync_all_ui()
+	else:
+		_abandon_card_actions([action])
 
 func _tom_forced_target_allowed(source: Player, target: Player) -> bool:
 	return _has_character_body(source) and _has_character_body(target) and target.is_alive() \
@@ -13383,7 +13418,15 @@ func _pay_jack_gang_delayed_trick(jack: Player, target: Player, sub: int, curren
 		_abandon_card_actions([action])
 		return
 	card.judgment_unrespondable = action.philipp_unrespondable
-	var jb_gang_delay := await _check_jack_bird_distance_immunity(jack, target, sub, CardData.get_type_name(sub), current, true)
+	var redirect = await _resolve_tom_delayed_targets(jack, target, card, current)
+	if redirect.is_empty() or redirect.targets.is_empty():
+		var settled = not redirect.is_empty()
+		if settled and await _await_hand_awakening(jack) == CHOICE_INVALID:
+			settled = false
+		_settle_unplaced_tom_delayed(card, action, settled)
+		return
+	target = redirect.targets[0]
+	var jb_gang_delay := 0 if redirect.forced else await _check_jack_bird_distance_immunity(jack, target, sub, CardData.get_type_name(sub), current, true)
 	if jb_gang_delay == CHOICE_INVALID or not current.call():
 		deck.discard(card)
 		_abandon_card_actions([action])
@@ -13393,7 +13436,8 @@ func _pay_jack_gang_delayed_trick(jack: Player, target: Player, sub: int, curren
 		_complete_card_actions([action])
 		_sync_all_ui()
 		return
-	if _has_damage_target_body(target) and target.is_alive() and not _has_delayed_card(target, sub):
+	if _has_damage_target_body(target) and target.is_alive() and not _has_delayed_card(target, sub) \
+			and (not redirect.forced or not target.blocks_delayed_trick(sub)):
 		target.judgment_cards.append(card)
 		_public_result("%s 对 %s 使用【%s】，置入其判定区" % [jack.player_name, target.player_name, card.card_name])
 	else:
@@ -15589,7 +15633,14 @@ func _perform_benny_follower_effect(source: Player, ai_target: Player = null) ->
 	var paid = await _select_hand_discard_result(source, 1, false, current, null, "chixiong", STEP_SECONDS, before_payment)
 	if paid != HandDiscardOutcome.PAID:
 		return 0 if intercepted[0] or paid == HandDiscardOutcome.DECLINED else CHOICE_INVALID
-	var reflected = await _maybe_reflect_terry_skill(target, source, "信徒", current,
+	var redirected = await _offer_tom_fanpeng(source, "信徒", valid)
+	if redirected is int: return CHOICE_INVALID
+	if redirected is Player:
+		target = redirected
+		target_reset = target.general_reset_revision
+	var committed = func(): return valid.call() and _paid_skill_target_allowed(source, target) \
+		and target.general_reset_revision == target_reset
+	var reflected = await _maybe_reflect_terry_skill(target, source, "信徒", committed,
 		func(actor: Player, recipient: Player) -> int:
 			if actor.is_alive(): _apply_benny_follower(actor, recipient, true)
 			_sync_all_ui()

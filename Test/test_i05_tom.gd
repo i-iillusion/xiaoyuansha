@@ -213,6 +213,8 @@ func run() -> void:
 	await test_pair_skills()
 	await test_contest_skills()
 	await test_equipment()
+	await test_delayed_special_channels()
+	await test_single_skills()
 
 	bridge.game = null
 	bridge.queue_free()
@@ -459,6 +461,27 @@ func test_equipment() -> void:
 		and second.get_equipment_card(mounts[0]) == previous[0] and game.deck._discard.has(previous[1]),
 		"The selected mount alone is replaced")
 
+	incoming = CardBase.create(CardData.CardSubType.MOUNT_MINUS)
+	var timeout_card := incoming
+	var before_timeout: Array[CardBase] = []
+	for slot in mounts: before_timeout.append(second.get_equipment_card(slot))
+	placed.clear()
+	var run_timeout = func():
+		placed.append(await game._place_tom_equipment(source, second, tom, timeout_card, "mount", func(): return true))
+	run_timeout.call()
+	await process_frame
+	var timeout_option := control(bridge, tom.seat_index, "%s：%s" % [
+		Player.slot_display_name(mounts[0]), CardData.get_type_name(before_timeout[0].sub_type)])
+	check(not timeout_option.is_empty() and game._countdown_active, "A full mount selection uses the basic timer")
+	var on_timeout: Callable = game._countdown_on_timeout
+	on_timeout.call()
+	await process_frame
+	var replaced_slots = mounts.filter(func(slot): return second.get_equipment_card(slot) == timeout_card)
+	check(placed == [true] and replaced_slots.size() == 1 and game.deck._discard.has(before_timeout[mounts.find(replaced_slots[0])]),
+		"Mount timeout chooses and replaces exactly one previously legal slot")
+	check(not bridge.submit(tom.seat_index, timeout_option.get("id", "")),
+		"The expired selection token cannot pay or replace again")
+
 	first.henry_universal_slots_active = true
 	first.henry_equip_slot_count = 0
 	var deck_count: int = game.deck._discard.size()
@@ -470,3 +493,66 @@ func test_equipment() -> void:
 	bridge.queue_free()
 	game.queue_free()
 	await process_frame
+
+func test_delayed_special_channels() -> void:
+	for route in ["review", "gang", "lightning"]:
+		var game = load("res://Test/h02_integration_cases.gd").new().fixture(self, 5, GameModes.FREE_FOR_ALL)
+		var source: Player = game.players[0]
+		var original: Player = game.players[1]
+		var tom: Player = game.players[3]
+		tom.general_name = Player.TOM_GENERAL
+		game._ai_response_override = func(_view, kind, _options): return 0 if kind == "tom_fanpeng" else -1
+		var sub = CardData.CardSubType.LIGHTNING if route == "lightning" else CardData.CardSubType.SUPPLY_SHORTAGE
+		var card := CardBase.create(sub)
+		if route == "review":
+			await game._resolve_steve_review_delayed_trick(source, original, card,
+				game.turn_manager.get_context_revision(), game._dying_lifecycle_generation)
+		else:
+			source.clear_hand_silent()
+			source.hand.assign([card])
+			await game._pay_jack_gang_delayed_trick(source, source if route == "lightning" else original,
+				sub, func(): return true)
+		if route == "lightning":
+			check(source.judgment_cards.has(card) and not tom.facedown, "Gang Lightning remains exempt from Tom")
+		else:
+			check(tom.judgment_cards.has(card) and not original.judgment_cards.has(card) and tom.facedown,
+				route + " places the same delayed card in the final recipient's judgment area")
+		game.queue_free()
+		await process_frame
+
+func test_single_skills() -> void:
+	var game = load("res://Test/h02_integration_cases.gd").new().fixture(self, 5, GameModes.FREE_FOR_ALL)
+	var benny: Player = game.players[1]
+	var tom: Player = game.players[3]
+	var original: Player = game.players[2]
+	benny.general_name = "本尼·康绸尔"
+	benny.benny_follower_enabled = true
+	benny.clear_hand_silent()
+	benny.hand.append(null)
+	tom.general_name = Player.TOM_GENERAL
+	game.turn_manager.current_player_idx = benny.seat_index
+	game.turn_manager.play_actor_idx = benny.seat_index
+	game._hand_discard_override = func(snapshot, count, _mandatory): return snapshot.defaults(count)
+	game._ai_response_override = func(_view, kind, _options): return 0 if kind == "tom_fanpeng" else -1
+	check(await game._perform_benny_follower(benny, original) == 1 and benny.hand_size() == 0
+		and game.benny_follower_owner_seat(tom) == benny.seat_index
+		and game.benny_follower_owner_seat(original) == -1, "Paid Follower marks Tom and preserves the normal payer")
+	game.queue_free()
+	await process_frame
+
+	var roar_cases = load("res://Test/i03_roar_cases.gd").new()
+	game = await roar_cases.fixture(self)
+	var chris: Player = game.players[0]
+	tom = game.players[3]
+	original = game.players[1]
+	tom.general_name = Player.TOM_GENERAL
+	tom.max_hp = 8
+	tom.hp = 8
+	var original_hp := original.hp
+	var dragon: Player = game.unit_registry.active_units()[0]
+	game._ai_response_override = func(_view, kind, _options): return 0 if kind == "tom_fanpeng" else -1
+	game._roar_choice_override = func(_actor, options):
+		return options.find_custom(func(option): return option.target == original)
+	check(await game._on_roar_clicked(chris) == 1 and tom.hp == 2 and original.hp == original_hp
+		and dragon.is_dead() and chris.fire_dragon_eggs == 0, "Paid Roar damages Tom after retiring the dragon and egg")
+	await roar_cases.dispose(self, game)
