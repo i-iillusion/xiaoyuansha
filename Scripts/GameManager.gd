@@ -8816,9 +8816,19 @@ func _confirm_tom_fanpeng(actor: Player, source: Player, effect: String, current
 	if _is_human(actor):
 		_set_input_player(actor)
 		chosen = await _show_choice_popup("是否用【我是朱凡芃】接管 %s 的【%s】？" % [source.player_name, effect],
-			["发动", "放弃"], valid, false)
+			["发动", "放弃"], valid, false, STEP_SECONDS, [], false, true, actor)
 	else:
-		chosen = await _choose_ai_response(actor, "tom_fanpeng", [0, 1], {"effect": effect})
+		var ordered := 0
+		if not lan_enabled and _benny_can_order_tom_response(_local_player(), actor):
+			var benny = _local_player()
+			var command_valid = func(): return valid.call() and _benny_can_order_tom_response(benny, actor)
+			var order = await _show_choice_popup("【信徒】命令 %s 发动【我是朱凡芃】？" % actor.player_name,
+				["命令发动"], command_valid)
+			if order == CHOICE_INVALID or not current.call(): return CHOICE_INVALID
+			if order == 0:
+				ordered = await _run_steve_borrowed_effect(benny, "信徒", _authorize_benny_tom_order.bind(benny, actor, valid))
+				if ordered == CHOICE_INVALID: return CHOICE_INVALID
+		chosen = 0 if ordered == 1 else await _choose_ai_response(actor, "tom_fanpeng", [0, 1], {"effect": effect})
 	if chosen == CHOICE_INVALID or not current.call(): return CHOICE_INVALID
 	if chosen != 0 or not valid.call(): return 0
 	var intercepted = await _check_confirmed_skill_ei(actor, Player.TOM_FANPENG, valid)
@@ -8920,16 +8930,16 @@ func _can_use_tom_pengyu(actor: Player) -> bool:
 	return _can_use_play_skill(actor) and actor.has_tom_pengyu() and actor.max_hp > 0 \
 		and _skill_active_for_turn(actor, Player.TOM_PENGYU)
 
-func _perform_tom_pengyu(actor: Player, preset: Player = null) -> int:
+func _perform_tom_pengyu(actor: Player, preset: Player = null, commanded := false) -> int:
 	if _play_skill_execution_busy() or not _can_use_tom_pengyu(actor):
 		return 0
 	_tom_pengyu_resolving = true
 	var result: int = await _run_steve_borrowed_effect(actor, Player.TOM_PENGYU,
-		_perform_tom_pengyu_pending.bind(actor, preset))
+		_perform_tom_pengyu_pending.bind(actor, preset, commanded))
 	_tom_pengyu_resolving = false
 	return result
 
-func _perform_tom_pengyu_pending(actor: Player, preset: Player) -> int:
+func _perform_tom_pengyu_pending(actor: Player, preset: Player, commanded: bool) -> int:
 	var revision := turn_manager.get_context_revision()
 	var generation := _dying_lifecycle_generation
 	var reset := actor.general_reset_revision
@@ -8942,12 +8952,17 @@ func _perform_tom_pengyu_pending(actor: Player, preset: Player) -> int:
 	var target := preset
 	if target == null:
 		if candidates.is_empty(): return 0
-		if not _is_human(actor): return 0
-		_set_input_player(actor)
-		var names := candidates.map(func(body): return body.player_name)
-		var choice := await _show_choice_popup("【我是朱芃宇】选择一名角色", names, current, true, STEP_SECONDS, [], true)
+		var choice := -1
+		if _is_human(actor):
+			_set_input_player(actor)
+			var names := candidates.map(func(body): return body.player_name)
+			choice = await _show_choice_popup("【我是朱芃宇】选择一名角色", names, current, not commanded, STEP_SECONDS, [], true)
 		if choice == CHOICE_INVALID or not current.call(): return CHOICE_INVALID
-		if choice < 0: return 0
+		if choice < 0:
+			if not commanded: return 0
+			candidates = candidates.filter(func(body): return _tom_forced_target_allowed(actor, body))
+			if candidates.is_empty(): return CHOICE_INVALID
+			choice = ai_driver.rng.randi_range(0, candidates.size() - 1)
 		target = candidates[choice]
 	var can_commit := func(): return current.call() and _can_use_tom_pengyu(actor) \
 		and _tom_forced_target_allowed(actor, target)
@@ -13512,7 +13527,7 @@ func _perform_jack_gang_rescue_effect(jack: Player) -> void:
 	_finish_jack_gang(frame)
 
 # 通用按钮选择弹窗（锚点居中）：返回选中索引，取消返回 -1
-func _show_choice_popup(title: String, buttons: Array, allowed: Callable = Callable(), include_cancel: bool = true, initial_step: float = STEP_SECONDS, remaining_out: Array = [], scroll_options: bool = false, timed: bool = true) -> int:
+func _show_choice_popup(title: String, buttons: Array, allowed: Callable = Callable(), include_cancel: bool = true, initial_step: float = STEP_SECONDS, remaining_out: Array = [], scroll_options: bool = false, timed: bool = true, tom_responder: Player = null) -> int:
 	if _game_over:
 		return CHOICE_INVALID
 	if buttons.is_empty():
@@ -13523,6 +13538,8 @@ func _show_choice_popup(title: String, buttons: Array, allowed: Callable = Calla
 	overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	overlay.mouse_filter = Control.MOUSE_FILTER_STOP
 	overlay.z_index = 100
+
+	if tom_responder != null: overlay.set_meta("tom_fanpeng_responder", tom_responder)
 
 	var vbox = VBoxContainer.new()
 	vbox.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -15798,6 +15815,39 @@ func observed_units(viewer: Player) -> Array:
 			row["benny_follower_owner"] = owner
 	return rows
 
+func _benny_can_order_tom_response(source: Player, target: Player) -> bool:
+	return _can_command_benny_strike(source) and _has_benny_command_for(source, target) \
+		and _paid_skill_target_allowed(source, target) and target.has_tom_fanpeng()
+
+func _benny_tom_response_target(source: Player) -> Player:
+	if _choice_prompt_stack.is_empty(): return null
+	var pending = _choice_prompt_stack.back()
+	if pending.answer.settled or pending.answer.paused or not pending.answer.allowed.call(): return null
+	var target = pending.overlay.get_meta("tom_fanpeng_responder", null) if pending.overlay.has_meta("tom_fanpeng_responder") else null
+	return target if target != null and _benny_can_order_tom_response(source, target) else null
+
+func _authorize_benny_tom_order(source: Player, target: Player, allowed: Callable) -> int:
+	var reset = source.general_reset_revision
+	var can_command = func(): return allowed.call() and source.general_reset_revision == reset \
+		and _benny_can_order_tom_response(source, target)
+	if not can_command.call(): return 0
+	var intercepted = await _check_christine_ei(source, "信徒")
+	if intercepted == CHOICE_INVALID or not allowed.call(): return CHOICE_INVALID
+	if intercepted != 0 or not can_command.call(): return 0
+	_erase_benny_follower(target)
+	_public_result("%s 命令 %s 发动【我是朱凡芃】" % [source.player_name, target.player_name])
+	return CHOICE_INVALID if await _run_benny_order_reactions(source, target, allowed) == CHOICE_INVALID else 1
+
+func _perform_benny_tom_response(source: Player) -> void:
+	var target = _benny_tom_response_target(source)
+	if target == null: return
+	var pending = _pause_choice_for_jack_gang()
+	if pending.is_empty(): return
+	var allowed = func(): return not pending.answer.settled and pending.answer.allowed.call()
+	var ordered = await _run_steve_borrowed_effect(source, "信徒", _authorize_benny_tom_order.bind(source, target, allowed))
+	_resume_choice_after_jack_gang(pending)
+	if ordered == 1 and not pending.answer.settled: pending.answer.submit(0)
+
 func _benny_dodge_order_target(source: Player) -> Player:
 	if _benny_followers.is_empty() or _choice_prompt_stack.is_empty() or not _can_command_benny_strike(source):
 		return null
@@ -15884,6 +15934,8 @@ func _benny_strike_orders(source: Player) -> Array[Dictionary]:
 			continue
 		var actor_key = ActorIdentity.key_for(players, unit_registry, body)
 		if actor_key == null: continue
+		if _can_use_tom_pengyu(body) and _phase_actor(turn_manager.current_player_idx) == body:
+			options.append({"body": body, "skill": Player.TOM_PENGYU})
 		if _benny_spy_order_available(body) and players.filter(func(target): return _spy_target_valid(body,target)).size() >= 2:
 			options.append({"body": body, "skill": "间谍"})
 		if _benny_swap_order_available(body) and not _benny_swap_targets(body).is_empty():
@@ -15962,6 +16014,8 @@ func _perform_benny_strike_order_effect(source: Player, solo_ai_turn: bool = fal
 					await _resolve_benny_spy(chosen.body, same_play)
 				elif chosen.get("skill", "") == "没用":
 					await _resolve_benny_swap(chosen.body, same_play)
+				elif chosen.get("skill", "") == Player.TOM_PENGYU:
+					if _can_use_tom_pengyu(chosen.body): await _perform_tom_pengyu(chosen.body, null, true)
 				elif chosen.sub in [CardData.CardSubType.SNATCH, CardData.CardSubType.DUEL]:
 					await _resolve_benny_trick_order(chosen.body, chosen.target, chosen.sub, same_play, revision)
 				else:

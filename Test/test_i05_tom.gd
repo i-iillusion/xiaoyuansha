@@ -217,6 +217,7 @@ func run() -> void:
 	await test_single_skills()
 	await test_woman_and_lantern()
 	await test_reflected_double_control()
+	await test_benny_orders()
 
 	bridge.game = null
 	bridge.queue_free()
@@ -646,5 +647,62 @@ func test_reflected_double_control() -> void:
 		check(game._tom_pengyu_controls.size() == 1, "Terry's own START does not expire the reflected control")
 		game._expire_tom_pengyu_at_start(tom)
 		check(game._tom_pengyu_controls.is_empty(), "Tom's next START expires control of both reflected targets")
+	game.queue_free()
+	await process_frame
+
+func test_benny_orders() -> void:
+	var game = load("res://Test/h02_integration_cases.gd").new().fixture(self, 5, GameModes.FREE_FOR_ALL)
+	game.lan_enabled = true
+	var benny: Player = game.players[0]
+	var tom: Player = game.players[1]
+	var attacker: Player = game.players[2]
+	var target: Player = game.players[3]
+	benny.general_name = "本尼·康绸尔"
+	benny.benny_follower_enabled = true
+	tom.general_name = Player.TOM_GENERAL
+	for body in game.players: body.clear_hand_silent()
+	game.turn_manager.current_player_idx = attacker.seat_index
+	game.turn_manager.play_actor_idx = attacker.seat_index
+	game._apply_benny_follower(benny, tom)
+	var bridge := LanGameBridge.new()
+	root.add_child(bridge)
+	bridge.game = game
+	var results: Array[Dictionary] = []
+	var open_duel = func():
+		results.append(await game._resolve_tom_card_targets(attacker, "决斗", [target], func(): return true))
+	open_duel.call()
+	await process_frame
+	var order: String = bridge.snapshot(benny.seat_index).benny_tom
+	check(not order.is_empty() and bridge.snapshot(attacker.seat_index).benny_tom.is_empty()
+		and not bridge.submit(attacker.seat_index, order), "Only Benny's seat can order Tom during a third player's Duel")
+	check(bridge.submit(benny.seat_index, order), "Benny can command the active response without owning the turn")
+	await process_frame
+	check(results.size() == 1 and results[0].targets == [tom] and tom.facedown
+		and game.benny_follower_owner_seat(tom) == -1 and not bridge.submit(benny.seat_index, order),
+		"The order reroutes this Duel, consumes the follower mark and cannot be replayed")
+
+	game.turn_manager.current_player_idx = tom.seat_index
+	game.turn_manager.play_actor_idx = tom.seat_index
+	game._set_input_player(tom)
+	game._apply_benny_follower(benny, tom)
+	game._restore_play_skill_buttons()
+	game._start_play_countdown(17.0)
+	var hp_before := tom.max_hp
+	var play_order: String = bridge.snapshot(benny.seat_index).benny_strike
+	check(not play_order.is_empty() and bridge.submit(benny.seat_index, play_order), "Benny can command during Tom's own play phase")
+	check(click(bridge, benny.seat_index, "令%s发动【我是朱芃宇】" % tom.player_name), "Tom's skill is an actual play command")
+	await process_frame
+	var target_button := control(bridge, tom.seat_index, target.player_name)
+	check(bridge.input_owner() == tom.seat_index and not target_button.is_empty()
+		and control(bridge, tom.seat_index, "取消").is_empty()
+		and not bridge.submit(benny.seat_index, target_button.id), "The ordered target belongs to Tom, with no cancellation or commander selection")
+	game._countdown_on_timeout.call()
+	await process_frame
+	check(tom.max_hp == hp_before - 1 and not tom.facedown and game.benny_follower_owner_seat(tom) == -1
+		and game._tom_pengyu_controls.size() == 1 and game._tom_pengyu_controls[0].targets.size() == 1
+		and game._tom_forced_target_allowed(tom, game._tom_pengyu_controls[0].targets[0]),
+		"The timeout randomly chooses a legal target and settles the normal payment and flip")
+	bridge.game = null
+	bridge.queue_free()
 	game.queue_free()
 	await process_frame

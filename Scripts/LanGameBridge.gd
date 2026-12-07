@@ -177,6 +177,7 @@ func _refresh_commands() -> void:
 	shape.append(benny_can_place)
 	shape.append(benny_can_speak)
 	var gang_seats: Array[int] = []
+	var benny_tom_orders: Array[int] = []
 	var benny_dodge_orders: Array[int] = []
 	var benny_strike_orders: Array[int] = []
 	var lucas_interjects: Array[int] = []
@@ -185,9 +186,11 @@ func _refresh_commands() -> void:
 		if p.has_jack_gang() and game._can_start_jack_gang(p): gang_seats.append(p.seat_index)
 		if game._can_open_lucas_play_interject(p): lucas_interjects.append(p.seat_index)
 		if has_followers:
+			if game._benny_tom_response_target(p) != null: benny_tom_orders.append(p.seat_index)
 			if game._benny_dodge_order_target(p) != null: benny_dodge_orders.append(p.seat_index)
 			if game._can_open_benny_strike_order(p): benny_strike_orders.append(p.seat_index)
 	shape.append(gang_seats)
+	shape.append(benny_tom_orders)
 	shape.append(benny_dodge_orders)
 	shape.append(benny_strike_orders)
 	shape.append(lucas_interjects)
@@ -237,6 +240,8 @@ func _refresh_commands() -> void:
 			_add_command(p.seat_index, "kneel", p.seat_index)
 	for seat in gang_seats:
 		_add_command(seat, "jack_gang", seat)
+	for seat in benny_tom_orders:
+		_add_command(seat, "benny_tom", seat)
 	for seat in benny_dodge_orders:
 		_add_command(seat, "benny_dodge", seat)
 	for seat in benny_strike_orders:
@@ -277,6 +282,7 @@ func snapshot(seat: int, after_log: int = 0) -> Dictionary:
 	state["targets"] = {}
 	state["kneel"] = ""
 	state["gang"] = ""
+	state["benny_tom"] = ""
 	state["benny_dodge"] = ""
 	state["benny_strike"] = ""
 	state["lucas_interject"] = ""
@@ -295,6 +301,7 @@ func snapshot(seat: int, after_log: int = 0) -> Dictionary:
 			if command.kind == "target": state.targets[str(command.value)] = token
 			if command.kind == "kneel": state.kneel = token
 			if command.kind == "jack_gang": state.gang = token
+			if command.kind == "benny_tom": state.benny_tom = token
 			if command.kind == "benny_dodge": state.benny_dodge = token
 			if command.kind == "benny_strike": state.benny_strike = token
 			if command.kind == "lucas_interject": state.lucas_interject = token
@@ -321,7 +328,7 @@ func submit(seat: int, token: String) -> bool:
 	if not _commands.has(token): return false
 	var command: Dictionary = _commands[token]
 	if int(command.seat) != seat: return false
-	if command.kind not in ["kneel", "jack_gang", "benny_dodge", "benny_strike", "lucas_interject"] and seat != input_owner(): return false
+	if command.kind not in ["kneel", "jack_gang", "benny_dodge", "benny_tom", "benny_strike", "lucas_interject"] and seat != input_owner(): return false
 	# Consume the whole view before invoking callbacks (including synchronous ones).
 	_commands.clear()
 	_last_shape.clear()
@@ -355,6 +362,8 @@ func submit(seat: int, token: String) -> bool:
 			game._on_kneel_skill_clicked(game.players[seat])
 		"jack_gang":
 			game._perform_jack_gang(game.players[seat])
+		"benny_tom":
+			game._perform_benny_tom_response(game.players[seat])
 		"benny_dodge":
 			game._perform_benny_dodge_order(game.players[seat])
 		"benny_strike":
