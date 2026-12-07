@@ -4421,10 +4421,12 @@ func _restore_equipment_payment(receipt: Dictionary, card: CardBase):
 # Keep the old equipment active during that window and never overwrite a new
 # occupant that arrived during the nested effect.
 func _prepare_heinrich_equipment(p: Player, card: CardBase, slot: String, previous_sub: int = -1,
-		previous_card: CardBase = null) -> Dictionary:
+		previous_card: CardBase = null, payer: Player = null) -> Dictionary:
+	var action: CardActionEvent
 	if not p.has_heinrich_meme():
-		return {"proceed": true, "action": null}
-	var action = _record_card_action(p, card)
+		var handled = await _resolve_tom_equipment(p, card, payer)
+		return {"proceed": not handled, "action": null}
+	action = _record_card_action(p, card)
 	var result = await _before_heinrich_card_effect(action, card.sub_type)
 	if result == CHOICE_INVALID:
 		deck.discard(card)
@@ -4437,7 +4439,86 @@ func _prepare_heinrich_equipment(p: Player, card: CardBase, slot: String, previo
 		deck.discard(card)
 		_complete_card_actions([action])
 		return {"proceed": false}
-	return {"proceed": true, "action": action}
+	var handled = await _resolve_tom_equipment(p, card, payer, action)
+	return {"proceed": not handled, "action": action}
+
+func _resolve_tom_equipment(source: Player, card: CardBase, payer: Player = null,
+		action: CardActionEvent = null) -> bool:
+	var revision = turn_manager.get_context_revision()
+	var generation = _dying_lifecycle_generation
+	var current = func(): return not _game_over and generation == _dying_lifecycle_generation \
+		and turn_manager.same_effect_context(revision)
+	var hidden = card.sub_type == CardData.CardSubType.HIDDEN_EQUIPMENT
+	var category = card.hidden_category if hidden else CardData.get_equipment_slot_type(card.sub_type)
+	var name = "暗置" + category if hidden else card.card_name
+	var redirect = await _resolve_tom_card_targets(source, name, [source], current, true)
+	if not redirect.is_empty() and redirect.targets == [source]: return false
+	if action == null: action = _record_card_action(source, card)
+	if redirect.is_empty():
+		deck.discard(card)
+		_abandon_card_actions([action])
+		return true
+	if redirect.targets.is_empty() or not await _place_tom_equipment(source, redirect.targets[0], redirect.controller, card, category, current):
+		deck.discard(card)
+	if not current.call() or (action.from_hand and await _await_hand_awakening(source if payer == null else payer) == CHOICE_INVALID):
+		_abandon_card_actions([action])
+	else:
+		_complete_card_actions([action])
+	_sync_all_ui()
+	_restore_input_owner()
+	return true
+
+func _place_tom_equipment(source: Player, recipient: Player, controller: Player, card: CardBase,
+		category: String, current: Callable) -> bool:
+	var valid = func(): return current.call() and _tom_forced_target_allowed(source, recipient)
+	if not valid.call(): return false
+	var candidates: Array[String] = []
+	if recipient.henry_universal_slots_active:
+		candidates.assign(recipient.available_equip_slots())
+	elif category == "mount":
+		candidates.assign(recipient.available_mount_slots())
+	elif category in ["weapon", "armor"]:
+		candidates.append(category)
+	if candidates.is_empty(): return false
+	var is_hidden = card.sub_type == CardData.CardSubType.HIDDEN_EQUIPMENT
+	if is_hidden and (not _has_sao_skill(recipient) or recipient.henry_universal_slots_active):
+		var chosen = await _choose_hidden_transfer_name(source, card, valid)
+		if chosen < 0 or not valid.call(): return false
+		_set_hidden_transfer_name(card, chosen, false)
+		is_hidden = false
+	if not is_hidden and not Player.is_mount_sub(card.sub_type) and not _equipment_payment_matches(card.sub_type, card):
+		return false
+	var slot = candidates[0]
+	for available in candidates:
+		if not recipient.equipment.has(available):
+			slot = available
+			break
+	if recipient.equipment.has(slot) and candidates.size() > 1:
+		var slots = candidates.duplicate()
+		var occupied = slots.map(func(s): return _equipment_resource_for_pick(recipient, s))
+		var same_slots = func(): return valid.call() and slots.all(func(s):
+			return recipient.available_equip_slots().has(s) and recipient.equipment.has(s)) \
+			and slots.map(func(s): return _equipment_resource_for_pick(recipient, s)) == occupied
+		if _is_human(controller):
+			_set_input_player(controller)
+			var labels = slots.map(func(s):
+				return "%s：%s" % [Player.slot_display_name(s), CardData.get_type_name(recipient.equipment[s])])
+			var selected = await _show_choice_popup("为 %s 选择顶替的装备" % recipient.player_name,
+				labels, same_slots, false, STEP_SECONDS, [], true, false)
+			if selected < 0 or not same_slots.call(): return false
+			slot = slots[selected]
+	if not valid.call() or not recipient.available_equip_slots().has(slot): return false
+	if not is_hidden and not recipient.can_accept_equip_card_in_slot(slot, card): return false
+	var old_card = recipient.remove_equipment(slot) if recipient.equipment.has(slot) else null
+	var placed = recipient.equip_hidden_card_to_slot(slot, card) if is_hidden else recipient.equip_card_to_slot(slot, card)
+	if old_card != null: deck.discard(old_card)
+	if not placed: return false
+	if is_hidden:
+		_discard_exhausted_hidden_category(category)
+	elif not Player.is_mount_sub(card.sub_type):
+		_claim_equipment_name(card.sub_type, card)
+	_public_result("%s 装备了【%s】" % [recipient.player_name, "暗置" + category if is_hidden else card.card_name])
+	return true
 
 # 确认窗口返回后才检查原装备与行动，再取手牌；落位成功后才弃旧牌并登记新名。
 func _replace_play_equipment_if_current(p: Player, slot: String, sub: CardData.CardSubType,
@@ -4456,7 +4537,7 @@ func _pay_and_place_equipment(p: Player, slot: String, sub: CardData.CardSubType
 	var incoming: CardBase = payment.get("card")
 	if incoming == null:
 		return false
-	var prepared = await _prepare_heinrich_equipment(p, incoming, slot, old_sub, old_card)
+	var prepared = await _prepare_heinrich_equipment(p, incoming, slot, old_sub, old_card, payment.owner)
 	if not prepared.proceed: return false
 	var removed = p.remove_equipment(slot)
 	if not p.equip_card_to_slot(slot, incoming):
@@ -5125,6 +5206,7 @@ func _resolve_steve_review_mount(p: Player, card: CardBase, round_id: int, valid
 		deck.discard(card)
 		_abandon_card_actions([action])
 		return
+	if await _resolve_tom_equipment(p, card, null, action): return
 	if occupied.has(slot):
 		var replaced = p.replace_mount_card_result(slot, card)
 		if replaced.success and replaced.replaced_card != null: deck.discard(replaced.replaced_card)
@@ -6150,7 +6232,7 @@ func play_card(sub: CardData.CardSubType):
 				var equipped_card: CardBase = payment.get("card")
 				if equipped_card == null:
 					return
-				var prepared = await _prepare_heinrich_equipment(p, equipped_card, free_slot)
+				var prepared = await _prepare_heinrich_equipment(p, equipped_card, free_slot, -1, null, payment.owner)
 				if not prepared.proceed: return
 				if not p.equip_mount_card(equipped_card):
 					_restore_equipment_payment(payment.receipt, equipped_card)
@@ -6207,7 +6289,7 @@ func play_card(sub: CardData.CardSubType):
 			if equipped_card == null:
 				_update_debug("所选装备已不在牌区，取消装备")
 				return
-			var prepared = await _prepare_heinrich_equipment(p, equipped_card, target_slot, old_sub, selected_mount.card)
+			var prepared = await _prepare_heinrich_equipment(p, equipped_card, target_slot, old_sub, selected_mount.card, payment.owner)
 			if not prepared.proceed: return
 			var result = p.replace_mount_card_result(target_slot, equipped_card)
 			if not result.success:
@@ -8237,43 +8319,42 @@ func _declare_stolen_hidden_equipment(original_holder: Player, recipient: Player
 	if card == null or card.sub_type != CardData.CardSubType.HIDDEN_EQUIPMENT \
 			or not recipient.determined_cards.has(card) or (allowed.is_valid() and not allowed.call()):
 		return
+	var valid = func(): return recipient.determined_cards.has(card) and (not allowed.is_valid() or allowed.call())
+	var chosen = await _choose_hidden_transfer_name(original_holder, card, valid)
+	if chosen == CHOICE_INVALID: return CHOICE_INVALID
+	if chosen < 0: return
+	_set_hidden_transfer_name(card, chosen, true)
+	_public_result("%s 声明被顺走的暗置装备为【%s】" % [original_holder.player_name, card.card_name])
+
+func _choose_hidden_transfer_name(original_holder: Player, card: CardBase, allowed: Callable) -> int:
 	var options = _hidden_declaration_options(card)
 	if options.is_empty():
 		_update_debug("暗置装备无可声明名称，仍保持暗置")
-		return
+		return -1
 	var chosen: int = -1
 	if _sao_transfer_declare_override.is_valid():
 		chosen = _sao_transfer_declare_override.call()
 	elif _is_human(original_holder):
-		var names: Array = []
-		for sub in options:
-			names.append(CardData.get_type_name(sub))
+		var names = options.map(func(sub): return CardData.get_type_name(sub))
 		_set_input_player(original_holder)
 		var idx = await _show_sao_reveal_picker(names, allowed)
-		if allowed.is_valid() and idx == CHOICE_INVALID:
-			return CHOICE_INVALID
-		if idx >= 0 and idx < options.size():
-			chosen = options[idx]
+		if idx == CHOICE_INVALID: return CHOICE_INVALID
+		if idx >= 0 and idx < options.size(): chosen = options[idx]
 	else:
-		# AI 的确定性声明策略；不改变人类玩家的名称选择。
 		chosen = options[0]
-	if allowed.is_valid() and (chosen == CHOICE_INVALID or not allowed.call()):
-		return CHOICE_INVALID
-	if chosen < 0:
-		chosen = _default_stolen_hidden_sub(card, options)
-	if _game_over or card.sub_type != CardData.CardSubType.HIDDEN_EQUIPMENT \
-			or not recipient.determined_cards.has(card) \
-			or not options.has(chosen) or not _hidden_declaration_options(card).has(chosen):
-		return
+	if chosen == CHOICE_INVALID or _game_over or not allowed.call(): return CHOICE_INVALID
+	if chosen < 0: chosen = _default_stolen_hidden_sub(card, options)
+	return chosen if card.sub_type == CardData.CardSubType.HIDDEN_EQUIPMENT \
+		and options.has(chosen) and _hidden_declaration_options(card).has(chosen) else -1
+
+func _set_hidden_transfer_name(card: CardBase, chosen: int, claim: bool) -> void:
 	card.sub_type = chosen
 	card.card_name = CardData.get_type_name(chosen)
 	card.description = CardData.CARD_DESCRIPTIONS.get(chosen, "")
 	card.hidden_category = ""
 	card.hidden_original_sub_type = -1
-	if chosen != CardData.CardSubType.MOUNT_PLUS and chosen != CardData.CardSubType.MOUNT_MINUS \
-			and chosen != CardData.CardSubType.MULE_PLUS and chosen != CardData.CardSubType.MULE_MINUS:
+	if claim and not Player.is_mount_sub(chosen):
 		_claim_equipment_name(chosen, card)
-	_public_result("%s 声明被顺走的暗置装备为【%s】" % [original_holder.player_name, card.card_name])
 
 # 【没用】交换时先完成原牌移动，再由原持有者声明；与顺走共用合法名称和取消默认。
 func _declare_exchanged_hidden_equipment(original_holder: Player, recipient: Player,
@@ -8792,7 +8873,7 @@ func _resolve_tom_card_targets(source: Player, effect: String, declared: Array, 
 				result.targets = [target]
 				result.forced = true
 				result.controller = controller
-				if unique_card: return result
+				if unique_card: break
 	return result
 var _tom_pengyu_resolving := false
 
@@ -12568,6 +12649,9 @@ func _do_sao_hide_effect(p: Player, replace: bool) -> void:
 		paid_deck.discard(source)
 		_sync_all_ui()
 		return
+	if await _resolve_tom_equipment(p, source):
+		_refresh_detail_popup()
+		return
 	# Q20/Q21: fixed slots replace the intervening equipment. A mount uses
 	# a free slot if possible, otherwise it replaces the mount just fitted.
 	if etype == "mount" and p.has_free_mount_slot():
@@ -13380,7 +13464,7 @@ func _perform_jack_gang_rescue_effect(jack: Player) -> void:
 	_finish_jack_gang(frame)
 
 # 通用按钮选择弹窗（锚点居中）：返回选中索引，取消返回 -1
-func _show_choice_popup(title: String, buttons: Array, allowed: Callable = Callable(), include_cancel: bool = true, initial_step: float = STEP_SECONDS, remaining_out: Array = [], scroll_options: bool = false) -> int:
+func _show_choice_popup(title: String, buttons: Array, allowed: Callable = Callable(), include_cancel: bool = true, initial_step: float = STEP_SECONDS, remaining_out: Array = [], scroll_options: bool = false, timed: bool = true) -> int:
 	if _game_over:
 		return CHOICE_INVALID
 	if buttons.is_empty():
@@ -13440,7 +13524,7 @@ func _show_choice_popup(title: String, buttons: Array, allowed: Callable = Calla
 		cancel_btn.pressed.connect(answer.submit.bind(-1), CONNECT_ONE_SHOT)
 		vbox.add_child(cancel_btn)
 
-	return await _wait_choice_prompt(overlay, answer, allowed, true, initial_step, remaining_out)
+	return await _wait_choice_prompt(overlay, answer, allowed, timed, initial_step, remaining_out)
 
 # 明置具体装备选择弹窗（网格布局，装备多）：返回选中索引，取消返回 -1
 func _show_sao_reveal_picker(texts: Array, allowed: Callable = Callable(), title: String = "选择明置为哪件装备：", include_cancel: bool = true, initial_step: float = STEP_SECONDS, remaining_out: Array = []) -> int:

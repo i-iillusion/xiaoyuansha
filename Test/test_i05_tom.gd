@@ -212,6 +212,7 @@ func run() -> void:
 	await test_borrowed_sword()
 	await test_pair_skills()
 	await test_contest_skills()
+	await test_equipment()
 
 	bridge.game = null
 	bridge.queue_free()
@@ -377,3 +378,95 @@ func test_contest_skills() -> void:
 					"Redirected Speech keeps the original follower and contests with Tom")
 		game.queue_free()
 		await process_frame
+
+func test_equipment() -> void:
+	var game = load("res://Test/h02_integration_cases.gd").new().fixture(self, 5, GameModes.FREE_FOR_ALL)
+	var source: Player = game.players[0]
+	var tom: Player = game.players[1]
+	var steve: Player = game.players[2]
+	var first: Player = game.players[3]
+	var second: Player = game.players[4]
+	tom.general_name = Player.TOM_GENERAL
+	steve.general_name = "史蒂夫·UB"
+	steve.steve_learning_enabled = true
+	steve.steve_learned_skill = Player.TOM_FANPENG
+	source.hand.assign([null, null])
+	game.lan_enabled = true
+	var bridge := LanGameBridge.new()
+	root.add_child(bridge)
+	bridge.game = game
+	var done: Array = []
+	var equip = func():
+		done.append(await game._pay_and_place_equipment(source, "weapon", CardData.CardSubType.LIANNU, -1, null))
+	equip.call()
+	await process_frame
+	check(click(bridge, tom.seat_index, "发动"), "Tom first intercepts the paid crossbow")
+	await process_frame
+	check(done.is_empty() and click(bridge, steve.seat_index, "发动"), "Steve also contests the same physical crossbow")
+	await process_frame
+	var saved_crossbow := steve.get_equipment_card("weapon")
+	check(done.size() == 1 and source.hand_size() == 1
+		and saved_crossbow != null and saved_crossbow.sub_type == CardData.CardSubType.LIANNU
+		and not tom.equipment.has("weapon") and not source.equipment.has("weapon"),
+		"The last interceptor alone takes the crossbow and original payment remains spent")
+
+	game.turn_manager.turn_id += 1
+	steve.steve_learned_skill = Player.TOM_PENGYU
+	var first_targets: Array[Player] = [first, source]
+	var second_targets: Array[Player] = [second]
+	game._register_tom_pengyu(tom, first_targets, tom, game.turn_manager.turn_id, false, false)
+	game._register_tom_pengyu(steve, second_targets, steve, game.turn_manager.turn_id, true, false)
+	done.clear()
+	var play_armor = func():
+		done.append(await game._pay_and_place_equipment(source, "armor", CardData.CardSubType.SILVER_LION, -1, null))
+	play_armor.call()
+	await process_frame
+	check(click(bridge, tom.seat_index, "令 %s 成为目标" % first.player_name),
+		"The earlier control chooses the first new owner")
+	await process_frame
+	check(done.is_empty() and click(bridge, steve.seat_index, "令 %s 成为目标" % second.player_name),
+		"The independent later control may still override the unique card")
+	await process_frame
+	check(done.size() == 1 and second.has_effective_armor(CardData.CardSubType.SILVER_LION)
+		and not first.equipment.has("armor"), "The later established control receives the only armor")
+
+	var hidden := CardBase.create(CardData.CardSubType.HIDDEN_EQUIPMENT)
+	hidden.hidden_category = "weapon"
+	game._sao_transfer_declare_override = func(): return CardData.CardSubType.QINGGANG_SWORD
+	check(await game._place_tom_equipment(source, tom, tom, hidden, "weapon", func(): return true)
+		and hidden.sub_type == CardData.CardSubType.QINGGANG_SWORD and tom.get_equipment_card("weapon") == hidden
+		and game.equipment_pool.is_claimed_original(CardData.CardSubType.QINGGANG_SWORD, hidden),
+		"The original owner declares the hidden resource before Tom equips the same card")
+	var mounts = second.available_mount_slots()
+	var previous: Array[CardBase] = []
+	for slot in mounts:
+		var mount := CardBase.create(CardData.CardSubType.MOUNT_PLUS)
+		previous.append(mount)
+		second.equip_card_to_slot(slot, mount)
+	var incoming := CardBase.create(CardData.CardSubType.MOUNT_MINUS)
+	var placed: Array[bool] = []
+	var replace_mount = func():
+		placed.append(await game._place_tom_equipment(source, second, tom, incoming, "mount", func(): return true))
+	replace_mount.call()
+	await process_frame
+	var label := "%s：%s" % [Player.slot_display_name(mounts[1]), CardData.get_type_name(CardData.CardSubType.MOUNT_PLUS)]
+	var option := control(bridge, tom.seat_index, label)
+	check(not option.is_empty() and not bridge.submit(second.seat_index, option.get("id", "")),
+		"Only the controller can submit a full-slot replacement")
+	check(click(bridge, tom.seat_index, label), "The controller may replace a non-first slot")
+	await process_frame
+	check(placed == [true] and second.get_equipment_card(mounts[1]) == incoming
+		and second.get_equipment_card(mounts[0]) == previous[0] and game.deck._discard.has(previous[1]),
+		"The selected mount alone is replaced")
+
+	first.henry_universal_slots_active = true
+	first.henry_equip_slot_count = 0
+	var deck_count: int = game.deck._discard.size()
+	check(not await game._place_tom_equipment(source, first, tom, incoming, "mount", func(): return true)
+		and first.equipment.is_empty() and game.deck._discard.size() == deck_count,
+		"A recipient with zero universal slots cannot receive equipment")
+
+	bridge.game = null
+	bridge.queue_free()
+	game.queue_free()
+	await process_frame
