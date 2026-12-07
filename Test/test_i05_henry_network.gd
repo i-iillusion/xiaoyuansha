@@ -18,6 +18,7 @@ var done := false
 var used_token := ""
 var probed_skill_token := ""
 var probed_henry_token := ""
+var secret_window_probed := false
 var children: Array[int] = []
 var child_logs: Array[String] = []
 var acknowledgments: Dictionary = {}
@@ -129,7 +130,7 @@ func on_state(state: Dictionary):
 		return
 	var hero: Dictionary = found[0]
 	if secret_case and state.status == "【强首裂颅】请选择是否出杀":
-		if child and int(state.actor) != int(hero.seat):
+		if child and secret_window_probed and int(state.actor) != int(hero.seat):
 			for control in state.controls:
 				if "打出【杀】" in control.text and control.id != used_token:
 					used_token = control.id
@@ -192,6 +193,10 @@ func run():
 	session.state_received.connect(on_state)
 	if child:
 		session.notice.connect(func(message):
+			if message == "HENRY_SECRET_PROBED":
+				secret_window_probed = true
+				on_state(session.latest)
+				return
 			if message.begins_with("HENRY_PROBED:"):
 				probed_henry_token = message.trim_prefix("HENRY_PROBED:")
 				on_state(session.latest)
@@ -278,6 +283,7 @@ func run():
 						and not session._apply_action(1, session.match_id, remote_options[0].id),
 						"Both seats can answer, with no controls for Henry and no cross-seat token reuse")
 					session._publish_states()
+				session._remote_notice.rpc_id(peer_for_seat(remote_player.seat_index), "HENRY_SECRET_PROBED")
 				if secret_probed and not host_declined and remote_options.is_empty() and host_options.size() == 2:
 					check(remote_player.hand_size() == 1 and host_player.hp == host_before,
 						"Remote first reply remains private and unpaid until the host answers")
