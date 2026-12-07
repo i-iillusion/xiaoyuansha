@@ -17488,8 +17488,16 @@ func _resolve_tim_breath_win(tim: Player, actor: Player, reviewable_breath_disca
 		CardData.CardSubType.BORROWED_SWORD:
 			if not action_valid.call() or not actor.has_any_weapon() or _get_strike_targets(actor).is_empty():
 				turn_manager.use_card("borrowed_sword", TurnManager.INDEPENDENT_CARD_USE)
-				_public_result("%s 对 %s 使用【借刀杀人】无合法武器或杀目标，空发入弃" % [tim.player_name, actor.player_name])
-				_complete_card_actions(t_actions)
+				var borrow_redirect = await _resolve_tom_card_targets(tim, used_card.card_name, [actor], win_valid)
+				if borrow_redirect.is_empty():
+					_abandon_card_actions(t_actions)
+					return CHOICE_INVALID
+				if borrow_redirect.forced and not borrow_redirect.targets.is_empty():
+					var body: Player = borrow_redirect.targets[0]
+					await _settle_borrowed_sword(tim, body, body, t_actions, win_valid, true)
+				else:
+					_public_result("%s 对 %s 使用【借刀杀人】无合法武器或杀目标，空发入弃" % [tim.player_name, actor.player_name])
+					_complete_card_actions(t_actions)
 			else:
 				var b_valid = func(): return not _game_over and generation == _dying_lifecycle_generation and turn_manager.same_effect_context(revision) and _has_character_body(tim) and _has_character_body(actor)
 				await _resolve_paid_borrowed_sword(tim, actor, t_actions, b_valid, TurnManager.INDEPENDENT_CARD_USE)

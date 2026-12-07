@@ -231,6 +231,7 @@ func run() -> void:
 	await test_homophobia_and_gang()
 	await test_rescue_rewrite()
 	await test_breath_reward_rewrite()
+	await test_breath_borrow_without_original_weapon()
 
 	bridge.game = null
 	bridge.queue_free()
@@ -1085,6 +1086,53 @@ func test_breath_reward_rewrite() -> void:
 		check(result == 0 and final_effect and original.hp == 2 and tim.hand_size() == 0
 			and game._pending_card_actions.is_empty(),
 			"Paid Breath reward reaches only the rewritten target: " + reward.card_name)
+		game.queue_free()
+		await process_frame
+
+func test_breath_borrow_without_original_weapon() -> void:
+	for mode in ["strike", "refuse", "decline_interception"]:
+		var game = load("res://Test/h02_integration_cases.gd").new().fixture(self, 5, GameModes.FREE_FOR_ALL)
+		var tim: Player = game.players[1]
+		var original: Player = game.players[2]
+		var tom: Player = game.players[3]
+		for p in game.players: p.clear_hand_silent()
+		tom.general_name = Player.TOM_GENERAL
+		tom.hand.append(null)
+		var weapon := CardBase.create(CardData.CardSubType.LIANNU)
+		tom.equip_card_to_slot("weapon", weapon)
+		var card := CardBase.create(CardData.CardSubType.BORROWED_SWORD)
+		tim.determined_cards.append(card)
+		game._tim_breath_win_override = func(_tim, _actor, _options, _valid): return {"mode": "card", "sub": card.sub_type}
+		var offers: Array = []
+		game._ai_response_override = func(_view, kind, _options):
+			if kind == "tom_fanpeng":
+				offers.append(kind)
+				return -1 if mode == "decline_interception" else 0
+			return -1
+		var chosen: Array[Player] = []
+		game._borrowed_strike_override = func(first, second, _options):
+			chosen.assign([first, second])
+			return CardData.CardSubType.STRIKE if mode == "strike" else -1
+		game._nullify_override = func(): return false
+		game._dodge_override = func(): return false
+		game._sacrifice_override = func(): return false
+		var original_hp := original.hp
+		var tom_hp := tom.hp
+		var result: int = await game._resolve_tim_breath_win(tim, original)
+		check(result == 0 and offers.size() == 1 and game.deck._discard.count(card) == 1
+			and original.hp == original_hp and game._pending_card_actions.is_empty()
+			and game.turn_manager.borrowed_sword_count_this_turn == 0,
+			"Breath Borrow offers Tom before fizzling and spends the card once: " + mode)
+		match mode:
+			"strike":
+				check(chosen == [tom, tom] and tom.hp == tom_hp - 1 and tom.get_equipment_card("weapon") == weapon,
+					"Rewritten Breath Borrow can Strike self and retain the weapon")
+			"refuse":
+				check(chosen == [tom, tom] and tom.hp == tom_hp and tim.determined_cards == [weapon],
+					"Rewritten Breath Borrow transfers the weapon to its payer on refusal")
+			"decline_interception":
+				check(chosen.is_empty() and tom.hp == tom_hp and tom.get_equipment_card("weapon") == weapon,
+					"Declined interception leaves the weaponless original Breath Borrow without effect")
 		game.queue_free()
 		await process_frame
 
