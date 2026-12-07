@@ -190,6 +190,9 @@ jobs:
             status=0
             timeout --kill-after=10s 60s godot --headless --disable-render-loop --path . --script "Test/$test.gd" -- --players="$players" ${extra:-} 2>&1 | tee "$log" || status=$?
             if (( status != 0 )) || ! grep -Eq '^RESULT: [1-9][0-9]* asserts, 0 failures[[:space:]]*$' "$log" || grep -Eq 'SCRIPT ERROR|ERROR:|Parse Error|FAIL ' "$log"; then
+              while IFS= read -r detail; do
+                printf '::error::%s\n' "${detail//%/%25}"
+              done < <(grep -E 'SCRIPT ERROR|ERROR:|Parse Error|^FAIL:|^RESULT:' "$log" | tail -n 12)
               echo "::error::LAN validation failed ($spec, exit $status)."
               exit 1
             fi
