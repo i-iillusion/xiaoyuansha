@@ -30,20 +30,27 @@ func before_action(owner: Node, valid: Callable, eligible: Callable) -> bool:
 	gate.valid = valid
 	gate.eligible = eligible
 	gate.deadline = Time.get_ticks_usec() + int(seconds * 1000000)
-	owner.add_child(gate)
-	# Resolve while the owner's script still exists, not a timer resuming after
-	# the scene has already been destroyed.
 	var exiting = gate.complete.bind(false)
 	owner.tree_exiting.connect(exiting)
-	if wait_override.is_valid():
-		gate.set_process(false)
-		_finish_clock.call_deferred(gate, seconds, wait_override)
+	# A previous gate can finish during scene teardown and wake the AI driver.
+	# Wait until the tree is mutable before attaching another child.
+	_attach_gate.call_deferred(reference, gate, seconds, wait_override)
 	var accepted: bool = await gate.finished
 	var current = reference.get_ref()
 	if current != null and current.tree_exiting.is_connected(exiting): current.tree_exiting.disconnect(exiting)
 	if is_instance_valid(gate): gate.queue_free()
 	return accepted and current != null and not current.is_queued_for_deletion() \
 		and current.is_inside_tree() and valid.call() and eligible.call()
+
+func _attach_gate(reference: WeakRef, gate: AiPaceWait, seconds: float, clock: Callable) -> void:
+	if not is_instance_valid(gate) or gate.settled: return
+	var owner = reference.get_ref()
+	if owner == null or not owner.is_inside_tree() or owner.is_queued_for_deletion():
+		gate.complete(false)
+		return
+	if clock.is_valid(): gate.set_process(false)
+	owner.add_child(gate)
+	if clock.is_valid(): _finish_clock.call_deferred(gate, seconds, clock)
 
 func _finish_clock(gate: AiPaceWait, seconds: float, clock: Callable) -> void:
 	await clock.call(seconds)
