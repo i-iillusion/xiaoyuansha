@@ -7534,7 +7534,9 @@ func _resolve_prep_effect(p: Player, original_targets: Array, sub: int, actions:
 		declared.append(target)
 	var forced := false
 	var group_targets: Variant = null
-	if sub != CardData.CardSubType.BORROWED_SWORD:
+	# 【玩烂梗】等前置效果可以在牌已支付后使来源阵亡。此时无可
+	# 改写的来源，余下锦囊由各自结算入口继续按无来源处理。
+	if sub != CardData.CardSubType.BORROWED_SWORD and p.is_alive():
 		var redirect = await _resolve_tom_card_targets(p, CardData.get_type_name(sub), declared, allowed)
 		if redirect.is_empty():
 			_abandon_card_actions(actions)
