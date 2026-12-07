@@ -12,6 +12,7 @@ var _name := "玩家"
 var _history_panel: ActionHistoryPanel
 var _board: GridContainer
 var _action_animation: ActionAnimation
+var _animation_caption_slot: Control
 var _animation_units: Array = []
 var _animation_nodes: Dictionary = {}
 
@@ -42,11 +43,17 @@ func _ready() -> void:
 	_button(top, "离开房间 / 返回主菜单", _leave)
 	message = _label(box, "仅用于信任的局域网；请所有成员使用同一个试玩包。")
 	pace_label = _label(box, "")
+	_animation_caption_slot = Control.new()
+	_animation_caption_slot.custom_minimum_size.y = 52
+	_animation_caption_slot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_animation_caption_slot.hide()
+	box.add_child(_animation_caption_slot)
 	_history_panel = ActionHistoryPanel.new()
 	box.add_child(_history_panel)
 	_history_panel.bind(session.history)
 	_action_animation = ActionAnimation.new()
 	_action_animation.anchor = _animation_anchor
+	_action_animation.caption_area = _animation_caption_slot.get_global_rect
 	_action_animation.unit_visible = func(id): return _animation_units.has(id)
 	add_child(_action_animation)
 	_history_panel.bind_animation(_action_animation)
@@ -96,6 +103,7 @@ func _edit(parent: Node, hint: String, value: String) -> LineEdit:
 
 func _show_connection() -> void:
 	_action_animation.set_match("")
+	_animation_caption_slot.hide()
 	pace_label.text = ""
 	_history_panel.visible = false
 	_screen = "connect"
@@ -134,6 +142,7 @@ func _lobby_changed(state: Dictionary) -> void:
 		return
 	if state.playing: return
 	_action_animation.set_match("")
+	_animation_caption_slot.hide()
 	pace_label.text = "房主AI速度：" + AiActionPacer.LABELS[session.pace] + " · 真人读条不变"
 	_history_panel.visible = false
 	_screen = "lobby"
@@ -177,6 +186,7 @@ func _send(token: String) -> void:
 	session.act(token)
 
 func _state_changed(state: Dictionary) -> void:
+	_animation_caption_slot.show()
 	_action_animation.speed = state.get("pace", AiActionPacer.Speed.STANDARD)
 	_action_animation.set_match(str(state.get("match", "")))
 	_animation_units = state.get("animation_units", [])

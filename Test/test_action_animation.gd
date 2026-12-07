@@ -135,6 +135,11 @@ func lan_observer() -> void:
 		"LAN presentation anchors resolve the rendered seat controls")
 	check(room._animation_nodes.has(mountain_id) and room._animation_nodes.has(dragon_id),
 		"LAN board registers separate mountain and visible dragon anchors")
+	await process_frame
+	await process_frame
+	room._action_animation._process(0.0)
+	check(room._animation_caption_slot.get_global_rect().encloses(room._action_animation._caption.get_global_rect()),
+		"LAN cue stays in its reserved area instead of covering identities and commands")
 	room._show_connection()
 	check(room._action_animation._pending.is_empty() and room._action_animation._active.is_empty(),
 		"Leaving a LAN match clears all playback before another lobby")

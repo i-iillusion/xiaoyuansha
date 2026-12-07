@@ -11,6 +11,7 @@ const RED := Color("ff8c89")
 var enabled := true
 var speed := AiActionPacer.Speed.STANDARD
 var anchor: Callable
+var caption_area: Callable
 var unit_visible: Callable
 var _match := ""
 var _sequence := 0
@@ -83,8 +84,10 @@ func _process(delta: float) -> void:
 		_caption.text = str(_active.text)
 		_caption.show()
 	_caption.modulate.a = minf(1.0, (1.0 - _elapsed / DURATIONS[speed]) * 5.0)
-	_caption.size = Vector2(minf(size.x * 0.86, 720.0), 46)
-	_caption.position = Vector2((size.x - _caption.size.x) / 2.0, size.y * 0.34 - _elapsed * 15.0)
+	var area: Rect2 = caption_area.call() if caption_area.is_valid() else Rect2(0, size.y * 0.34, size.x, 46)
+	_caption.size = Vector2(minf(area.size.x * 0.86, 720.0), 46)
+	_caption.position = area.get_center() - _caption.size * 0.5
+	_caption.position.y -= _elapsed * (4.0 if caption_area.is_valid() else 15.0)
 	queue_redraw()
 
 func _draw() -> void:
