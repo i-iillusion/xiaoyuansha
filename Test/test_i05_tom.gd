@@ -218,6 +218,8 @@ func run() -> void:
 	await test_woman_and_lantern()
 	await test_reflected_double_control()
 	await test_benny_orders()
+	await test_granted_draw()
+	await test_redirected_medicine()
 
 	bridge.game = null
 	bridge.queue_free()
@@ -706,3 +708,46 @@ func test_benny_orders() -> void:
 	bridge.queue_free()
 	game.queue_free()
 	await process_frame
+
+func test_granted_draw() -> void:
+	var game = load("res://Test/h02_integration_cases.gd").new().fixture(self, 5, GameModes.FREE_FOR_ALL)
+	var max_player: Player = game.players[0]
+	var original: Player = game.players[1]
+	var tom: Player = game.players[2]
+	max_player.general_name = "麦克斯·欧尼斯特"
+	tom.general_name = Player.TOM_GENERAL
+	for body in game.players: body.clear_hand_silent()
+	game.turn_manager.current_phase = TurnManager.Phase.START
+	game._meiyong_override = func(): return true
+	game._meiyong_option_override = func(): return 1
+	game._meiyong_target_override = func(): return original
+	game._ai_response_override = func(_view, kind, _options): return 0 if kind == "tom_fanpeng" else -1
+	check(await game._maybe_meiyong(max_player) == 1 and tom.facedown and tom.hand_size() == 2
+		and max_player.hand_size() == 1 and original.hand_size() == 0
+		and game.turn_manager.granted_draw_completed, "Tom receives the granted draw phase after the donor draws his one card")
+	game.queue_free()
+	await process_frame
+
+func test_redirected_medicine() -> void:
+	for hand_size in [3, 1, 0]:
+		var game = load("res://Test/h02_integration_cases.gd").new().fixture(self, 5, GameModes.FREE_FOR_ALL)
+		var chris: Player = game.players[0]
+		var first: Player = game.players[1]
+		var second: Player = game.players[2]
+		var tom: Player = game.players[3]
+		for body in game.players: body.clear_hand_silent()
+		chris.general_name = "克里斯·西弗"
+		tom.general_name = Player.TOM_GENERAL
+		game.turn_manager.current_phase = TurnManager.Phase.DRAW
+		first.hand.append(null)
+		second.hand.append(null)
+		for i in hand_size: tom.hand.append(null)
+		game._medicine_choice_override = func(_actor, _choices): return [first, second]
+		game._ai_response_override = func(_view, kind, _options): return 0 if kind == "tom_fanpeng" else -1
+		var taken = mini(2, hand_size)
+		check(await game._maybe_steal_medicine(chris) == 1 and tom.facedown
+			and chris.hand_size() == taken and tom.hand_size() == hand_size - taken
+			and first.hand_size() == 1 and second.hand_size() == 1,
+			"Medicine takes up to two cards from Tom and leaves all original recipients untouched: %d" % hand_size)
+		game.queue_free()
+		await process_frame

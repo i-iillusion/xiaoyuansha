@@ -2013,6 +2013,13 @@ func _steal_medicine_pending(p: Player, lease: int) -> int:
 	var ei_med = await _check_confirmed_skill_ei(p, "偷药品", unchanged)
 	if ei_med == CHOICE_INVALID: return CHOICE_INVALID
 	if ei_med == 1 or _benny_has_skill_loss(p, "偷药品"): return 0
+	var first_amount := 1
+	if not checked.is_empty():
+		var redirected = await _offer_tom_fanpeng(p, "偷药品", valid)
+		if redirected is int: return CHOICE_INVALID
+		if redirected is Player:
+			first_amount = checked.size()
+			checked.assign([redirected])
 	for target in checked:
 		var reflected = await _maybe_reflect_terry_skill(target, p, "偷药品", valid,
 			func(actor: Player, recipient: Player) -> int:
@@ -2032,12 +2039,14 @@ func _steal_medicine_pending(p: Player, lease: int) -> int:
 		return 0
 	if await _check_tim_breath(p, "偷药品", checked, lose_med) == CHOICE_INVALID: return CHOICE_INVALID
 	_history_event("skill", "%s 发动【偷药品】，放弃本阶段摸牌" % p.player_name, p, checked)
-	return await _resolve_medicine_targets(p, checked, valid)
+	return await _resolve_medicine_targets(p, checked, valid, first_amount)
 
-func _resolve_medicine_targets(p: Player, targets: Array[Player], valid: Callable) -> int:
-	for target in targets:
+func _resolve_medicine_targets(p: Player, targets: Array[Player], valid: Callable, first_amount := 1) -> int:
+	for index in targets.size():
+		var target = targets[index]
 		if not valid.call(): return CHOICE_INVALID
 		if not _medicine_candidates(p).has(target): continue
+		var amount = mini(first_amount if index == 0 else 1, target.hand_size())
 		# Prior completed reactions can legitimately change a later recipient's hand.
 		var current_hand = HandSelection.new(target)
 		var recipient_valid = func():
@@ -2046,7 +2055,7 @@ func _resolve_medicine_targets(p: Player, targets: Array[Player], valid: Callabl
 		var immune = await _peter_ignore_effect(target,targets,"medicine",recipient_valid)
 		if immune == CHOICE_INVALID: return CHOICE_INVALID
 		if immune == 1: continue
-		var boundary = await _before_external_card_loss(p, "medicine", _hand_loss_atoms(target, 1), recipient_valid)
+		var boundary = await _before_external_card_loss(p, "medicine", _hand_loss_atoms(target, amount), recipient_valid)
 		if boundary == CardLossTransaction.Outcome.INVALIDATED: return CHOICE_INVALID
 		if boundary == CardLossTransaction.Outcome.PREVENTED:
 			_sync_all_ui()
@@ -2055,9 +2064,9 @@ func _resolve_medicine_targets(p: Player, targets: Array[Player], valid: Callabl
 			if p.is_dead(): return 1
 			continue # I05-D-Q19: the other recipient still resolves; draw stays replaced.
 		# Existing hand-transfer policy; arbitrary stays null, concrete keeps ID.
-		var card: CardBase = target.take_hand_cards(1)[0]
-		p.append_hand_card_silent(card)
-		_history_event("transfer", "%s 获得 %s 的1张手牌" % [p.player_name, target.player_name], p, [target], {"count": 1})
+		for card in target.take_hand_cards(amount):
+			p.append_hand_card_silent(card)
+		_history_event("transfer", "%s 获得 %s 的%d张手牌" % [p.player_name, target.player_name, amount], p, [target], {"count": amount})
 		# Finish forced awakening before processing the next target/phase.
 		if (target.has_general_skill("史蒂芬·彼特先斯") or target.has_steve_borrowed_skill("觉醒")) and target.hand_size() == 0 and not target.awoken:
 			target.awoken = true
@@ -20253,6 +20262,9 @@ func _maybe_meiyong_pending(p: Player, owner: int) -> int:
 		return CHOICE_INVALID
 	var batch = _draw_blank_cards(p, 1)
 	if await _resolve_corruption_batch(batch) == CHOICE_INVALID or not valid.call(): return CHOICE_INVALID
+	var intercepted = await _offer_tom_fanpeng(p, "烂忠厚", valid)
+	if intercepted is int: return CHOICE_INVALID
+	if intercepted is Player: chosen_target = intercepted
 	var granted_targets: Array[Player] = [chosen_target]
 	var lose_lzh = func(t: Player) -> int:
 		if borrowed: return 0 # UB-Q50/Q51: the borrowed gift only grants the selected phase.
