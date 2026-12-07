@@ -4506,11 +4506,10 @@ func _place_tom_equipment(source: Player, recipient: Player, controller: Player,
 			_set_input_player(controller)
 			var labels = slots.map(func(s):
 				return "%s：%s" % [Player.slot_display_name(s), CardData.get_type_name(recipient.equipment[s])])
-			var timed = not recipient.henry_universal_slots_active
 			var selected = await _show_choice_popup("为 %s 选择顶替的装备" % recipient.player_name,
-				labels, same_slots, false, STEP_SECONDS, [], true, timed)
+				labels, same_slots, false, STEP_SECONDS, [], true)
 			if selected == CHOICE_INVALID or not same_slots.call(): return false
-			if selected == -1 and timed:
+			if selected == -1:
 				selected = ai_driver.rng.randi_range(0, slots.size() - 1)
 			if selected < 0 or selected >= slots.size(): return false
 			slot = slots[selected]
@@ -8978,8 +8977,13 @@ func _perform_tom_pengyu_pending(actor: Player, preset: Player) -> int:
 	if target in targets and target != actor:
 		var reflected := await _maybe_reflect_terry_skill(target, actor, Player.TOM_PENGYU, current,
 			func(controller: Player, recipient: Player) -> int:
-				if controller.is_alive() and _tom_forced_target_allowed(controller, recipient):
-					_register_tom_pengyu(controller, [recipient], actor, created_turn, false, true)
+				var reflected_targets: Array[Player] = []
+				for original in targets:
+					var body: Player = recipient if original == target else original
+					if not reflected_targets.has(body) and _tom_forced_target_allowed(controller, body):
+						reflected_targets.append(body)
+				if controller.is_alive() and not reflected_targets.is_empty():
+					_register_tom_pengyu(controller, reflected_targets, actor, created_turn, false, true)
 				return 1)
 		if reflected != 0:
 			return reflected
@@ -14217,7 +14221,14 @@ func _perform_sally_woman_effect(owner: Player, ai_target: Player = null) -> int
 				if paid.size() != 1: result = CHOICE_INVALID
 				else:
 					if paid[0] != null: deck.discard(paid[0])
-					if current.call():
+					var redirected = await _offer_tom_fanpeng(owner, "女人", current)
+					if redirected is int:
+						result = CHOICE_INVALID
+					elif redirected is Player:
+						target = redirected
+						target_reset = target.general_reset_revision
+						targets.assign([target])
+					if result == 0 and current.call():
 						result = await _maybe_reflect_terry_skill(target, owner, "女人", current,
 							func(actor: Player, recipient: Player) -> int:
 								_apply_sally_woman(actor, recipient)
@@ -14372,6 +14383,12 @@ func _perform_philipp_lantern_effect(owner: Player) -> int:
 		if breath == CHOICE_INVALID or rescued == CHOICE_INVALID or not current.call():
 			result = CHOICE_INVALID
 		elif owner.is_alive():
+			var redirected = await _offer_tom_fanpeng(owner, "九莲宝灯", current)
+			if redirected is int:
+				result = CHOICE_INVALID
+				seal_targets.clear()
+			elif redirected is Player:
+				seal_targets.assign([redirected])
 			var legal = _philipp_lantern_targets(owner)
 			var newly_sealed: Array[Player] = []
 			for st in seal_targets:

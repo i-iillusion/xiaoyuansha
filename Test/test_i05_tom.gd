@@ -215,6 +215,8 @@ func run() -> void:
 	await test_equipment()
 	await test_delayed_special_channels()
 	await test_single_skills()
+	await test_woman_and_lantern()
+	await test_reflected_double_control()
 
 	bridge.game = null
 	bridge.queue_free()
@@ -489,6 +491,25 @@ func test_equipment() -> void:
 		and first.equipment.is_empty() and game.deck._discard.size() == deck_count,
 		"A recipient with zero universal slots cannot receive equipment")
 
+	first.henry_equip_slot_count = 2
+	var universal_slots := first.available_equip_slots()
+	var original_gear: Array[CardBase] = [
+		CardBase.create(CardData.CardSubType.MOUNT_MINUS), CardBase.create(CardData.CardSubType.TENGJIA)]
+	for idx in universal_slots.size(): first.equip_card_to_slot(universal_slots[idx], original_gear[idx])
+	var new_gear := CardBase.create(CardData.CardSubType.MOUNT_PLUS)
+	placed.clear()
+	var fit_universal = func():
+		placed.append(await game._place_tom_equipment(source, first, tom, new_gear, "mount", func(): return true))
+	fit_universal.call()
+	await process_frame
+	check(game._countdown_active, "Full universal slots use the same basic timer")
+	game._countdown_on_timeout.call()
+	await process_frame
+	var final_gear := universal_slots.map(func(slot): return first.get_equipment_card(slot))
+	check(placed == [true] and final_gear.count(new_gear) == 1 and first.equipment.size() == 2
+		and original_gear.filter(func(card): return game.deck._discard.has(card)).size() == 1,
+		"Henry's timeout replaces exactly one legal universal slot")
+
 	bridge.game = null
 	bridge.queue_free()
 	game.queue_free()
@@ -556,3 +577,74 @@ func test_single_skills() -> void:
 	check(await game._on_roar_clicked(chris) == 1 and tom.hp == 2 and original.hp == original_hp
 		and dragon.is_dead() and chris.fire_dragon_eggs == 0, "Paid Roar damages Tom after retiring the dragon and egg")
 	await roar_cases.dispose(self, game)
+
+func test_woman_and_lantern() -> void:
+	for skill in ["女人", "九莲宝灯"]:
+		var game = load("res://Test/h02_integration_cases.gd").new().fixture(self, 5, GameModes.FREE_FOR_ALL)
+		var owner: Player = game.players[1]
+		var original: Player = game.players[2]
+		var tom: Player = game.players[3]
+		game.turn_manager.current_player_idx = owner.seat_index
+		game.turn_manager.play_actor_idx = owner.seat_index
+		tom.general_name = Player.TOM_GENERAL
+		tom.gender = "male"
+		original.gender = "male"
+		game._ai_response_override = func(_view, kind, _options): return 0 if kind == "tom_fanpeng" else -1
+		if skill == "女人":
+			owner.general_name = "萨利·赛克斯"
+			owner.sally_woman_enabled = true
+			owner.clear_hand_silent()
+			owner.hand.append(null)
+			check(await game._perform_sally_woman(owner, original) == 1 and tom.gender == "female"
+				and original.gender == "male" and owner.hand_size() == 0, "Woman changes only Tom after paying the original fee")
+		else:
+			owner.general_name = "菲利普·霓虹"
+			owner.philipp_lantern_enabled = true
+			owner.max_hp = 10
+			owner.hp = 10
+			var results: Array[int] = []
+			var invoke = func():
+				results.append(await game._perform_philipp_lantern(owner))
+			var bridge := LanGameBridge.new()
+			root.add_child(bridge)
+			bridge.game = game
+			game.lan_enabled = true
+			invoke.call()
+			await process_frame
+			check(click(bridge, owner.seat_index, original.player_name), "Lantern starts with its normal target window")
+			await process_frame
+			check(click(bridge, tom.seat_index, "发动"), "Tom can intercept the paid Lantern")
+			await process_frame
+			check(results == [1] and owner.hp == 1 and tom.philipp_sealed and not original.philipp_sealed,
+				"Lantern seals only Tom after paying nine HP")
+			bridge.game = null
+			bridge.queue_free()
+		game.queue_free()
+		await process_frame
+
+func test_reflected_double_control() -> void:
+	var game = load("res://Test/h02_integration_cases.gd").new().fixture(self, 5, GameModes.FREE_FOR_ALL)
+	var tom: Player = game.players[0]
+	var terry: Player = game.players[1]
+	var tim: Player = game.players[2]
+	tom.general_name = Player.TOM_GENERAL
+	tom.facedown = true
+	terry.general_name = "泰瑞·谢尔"
+	tim.general_name = "蒂姆·斯哈"
+	tim.tim_breath_enabled = true
+	game._tim_breath_ask_override = func(_tim, _actor, skill, _valid): return skill == Player.TOM_PENGYU
+	game._rps_override = func(body): return GameManager.RPS_SCISSORS if body == tim else GameManager.RPS_ROCK
+	game._terry_reflection_override = func(_actor, _source, _effect, _valid): return 0
+	check(await game._perform_tom_pengyu(tom, terry) == 1 and terry.terry_reflection_used
+		and game._tom_pengyu_controls.size() == 1, "Reflecting Tom's activation commits exactly one control")
+	if game._tom_pengyu_controls.size() == 1:
+		var mark: Dictionary = game._tom_pengyu_controls[0]
+		check(mark.controller == terry and mark.targets == [tom, tim] and mark.anchor == tom,
+			"One reflected control transfers both targets and keeps Tom's expiry anchor")
+		game.turn_manager.turn_id += 1
+		game._expire_tom_pengyu_at_start(terry)
+		check(game._tom_pengyu_controls.size() == 1, "Terry's own START does not expire the reflected control")
+		game._expire_tom_pengyu_at_start(tom)
+		check(game._tom_pengyu_controls.is_empty(), "Tom's next START expires control of both reflected targets")
+	game.queue_free()
+	await process_frame
