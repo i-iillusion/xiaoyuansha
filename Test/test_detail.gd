@@ -15,6 +15,7 @@ func _run() -> void:
 	GameManager.random_general = false
 	# 准备玩家：武器连弩 + 防具仁王盾 + 坐骑(+1马、-1马、-1劣马)
 	player = Player.new()
+	root.add_child(player)
 	player.player_name = "测试者"
 	player.max_hp = 4
 	player.hp = 4
