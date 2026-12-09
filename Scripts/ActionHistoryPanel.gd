@@ -29,6 +29,7 @@ func _ready() -> void:
 	toggle = Button.new()
 	toggle.text = "行动日志"
 	toggle.custom_minimum_size.y = 40
+	UiTheme.style_button(toggle, UiTheme.SURFACE_ELEVATED, UiTheme.BORDER_SUBTLE, 8, 16)
 	add_child(toggle)
 	badge = Counter.new()
 	badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -49,13 +50,7 @@ func _ready() -> void:
 
 func _build_content() -> void:
 	if text_view != null: return
-	var style = StyleBoxFlat.new()
-	style.bg_color = Color("18212b")
-	style.content_margin_left = 12
-	style.content_margin_right = 12
-	style.content_margin_top = 10
-	style.content_margin_bottom = 10
-	content.add_theme_stylebox_override("panel", style)
+	UiTheme.style_panel(content, UiTheme.SURFACE, UiTheme.BORDER_GOLD, 10, 1, 12, 10)
 	var box = VBoxContainer.new()
 	content.add_child(box)
 	var tools = HBoxContainer.new()
@@ -64,13 +59,15 @@ func _build_content() -> void:
 	note.text = "最近%d条 · 仅含可见事件" % ActionHistory.LIMIT
 	note.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	note.add_theme_color_override("font_color", UiTheme.TEXT_MUTED)
 	tools.add_child(note)
 	var copy = Button.new()
 	copy.text = "复制日志"
+	UiTheme.style_button(copy, UiTheme.SURFACE_SOFT, UiTheme.BORDER_SUBTLE, 6, 15, 10, 4)
 	copy.pressed.connect(func(): DisplayServer.clipboard_set(history.visible_text()) if history != null else null)
 	tools.add_child(copy)
 	text_view = RichTextLabel.new()
-	text_view.custom_minimum_size = Vector2(0, 240)
+	text_view.custom_minimum_size = Vector2(0, 200)
 	text_view.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	text_view.bbcode_enabled = false # Names and text cannot inject links/markup.
 	text_view.selection_enabled = true

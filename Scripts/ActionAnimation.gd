@@ -96,13 +96,27 @@ func _draw() -> void:
 	var details: Dictionary = _active.get("details", {})
 	var kind := str(_active.kind)
 	var theme_color := RED if kind == "damage" else (BLUE if kind == "response" else GOLD)
-	draw_rect(Rect2(_caption.position, _caption.size), Color(0.06, 0.10, 0.15, 0.88 * alpha))
-	draw_rect(Rect2(_caption.position, _caption.size), Color(theme_color, alpha), false, 2)
+	var pill_box := UiTheme.panel_box(Color(0.07, 0.11, 0.16, 0.92 * alpha), Color(theme_color, alpha), 10, 2, 0, 0)
+	pill_box.shadow_color = Color(0, 0, 0, 0.35 * alpha)
+	draw_style_box(pill_box, Rect2(_caption.position, _caption.size))
 	if not anchor.is_valid(): return
-	_draw_anchor(details.get("actor_unit", _active.get("actor", -1)), GOLD, alpha, 0)
+	var source_key: Variant = details.get("actor_unit", _active.get("actor", -1))
+	var source_rect: Rect2 = anchor.call(source_key)
+	_draw_anchor(source_key, GOLD, alpha, 0)
 	var amount := int(details.get("amount", 0)) if kind == "damage" else 0
-	for key in _active.get("targets", []) + details.get("unit_targets", []):
-		_draw_anchor(key, theme_color if kind == "damage" else BLUE, alpha, amount)
+	var targets: Array = _active.get("targets", []) + details.get("unit_targets", [])
+	for key in targets:
+		var target_rect: Rect2 = anchor.call(key)
+		var target_color := theme_color if kind == "damage" else BLUE
+		if source_rect.has_area() and target_rect.has_area() and str(key) != str(source_key):
+			var p0 := source_rect.get_center()
+			var p1 := target_rect.get_center()
+			draw_line(p0, p1, Color(target_color, 0.55 * alpha), 2.5, true)
+			var progress := clampf(_elapsed / maxf(0.05, DURATIONS[speed]), 0.0, 1.0)
+			var spark := p0.lerp(p1, progress)
+			draw_circle(spark, 5.0, Color(target_color, 0.95 * alpha))
+			draw_circle(p1, 4.0, Color(target_color, 0.8 * alpha))
+		_draw_anchor(key, target_color, alpha, amount)
 
 func _draw_anchor(key: Variant, color: Color, alpha: float, amount: int) -> void:
 	var rectangle: Rect2 = anchor.call(key)

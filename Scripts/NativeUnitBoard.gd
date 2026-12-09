@@ -14,6 +14,7 @@ func _init():
 	offset_top = -325
 	offset_bottom = -115
 	z_index = 35
+	UiTheme.style_panel(self, UiTheme.SURFACE, UiTheme.BORDER_BLUE, 10, 1, 12, 10)
 	var scroll = ScrollContainer.new()
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	add_child(scroll)

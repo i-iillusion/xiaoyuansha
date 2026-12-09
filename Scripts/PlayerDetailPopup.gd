@@ -21,6 +21,10 @@ var _sally_turn_actions_allowed := true
 # 悬停效果描述浮层
 var _tooltip: PanelContainer
 var _tooltip_label: Label
+var _scroll_bar: VScrollBar
+var _scroll_offset: float = 0.0
+const _CONTENT_TOP_PAD: float = 16.0
+const _CONTENT_BOTTOM_PAD: float = 16.0
 
 @onready var _avatar_label: Label = $Panel/Content/AvatarSection/AvatarLabel
 @onready var _name_label: Label = $Panel/Content/AvatarSection/AvatarInfo/NameLabel
@@ -32,6 +36,8 @@ var _tooltip_label: Label
 @onready var _equip_container: VBoxContainer = $Panel/Content/EquipmentSection/EquipmentList
 @onready var _marks_container: VBoxContainer = $Panel/Content/MarksSection/MarksList
 @onready var _close_btn: Button = $Panel/CloseBtn
+@onready var _panel: Panel = $Panel
+@onready var _content: VBoxContainer = $Panel/Content
 
 # 静态方法：创建一个新的详情弹窗
 static func create(parent: Node, player: Player, wine_stacks: int = 0, viewer: Player = null, mountain_skills_enabled: bool = false, farming_skills_enabled: bool = false, filming_skills_enabled: bool = false, spy_skills_enabled: bool = false, sally_turn_actions_allowed: bool = true) -> PlayerDetailPopup:
@@ -65,10 +71,72 @@ static func create(parent: Node, player: Player, wine_stacks: int = 0, viewer: P
 func _ready():
 	_tooltip = $Tooltip
 	_tooltip_label = $Tooltip/Label
+	UiTheme.style_panel(_panel, UiTheme.SURFACE, UiTheme.BORDER_GOLD, 12, 2, 0, 0)
+	UiTheme.style_panel(_tooltip, UiTheme.SURFACE_ELEVATED, UiTheme.BORDER_BLUE, 8, 1, 10, 8)
+	UiTheme.style_button(_close_btn, UiTheme.SURFACE_SOFT, UiTheme.BORDER_SUBTLE, 8, 14, 4, 2)
+	_setup_scroll()
 	_close_btn.pressed.connect(_on_close)
 	gui_input.connect(_on_bg_click)
 	# _player 在 create 时已注入，_ready 时 @onready 就绪后再填充内容
 	_populate()
+
+func _setup_scroll():
+	if not _panel or not _content:
+		return
+	_scroll_bar = VScrollBar.new()
+	_scroll_bar.name = "ScrollBar"
+	_scroll_bar.anchor_left = 1.0
+	_scroll_bar.anchor_top = 0.0
+	_scroll_bar.anchor_right = 1.0
+	_scroll_bar.anchor_bottom = 1.0
+	_scroll_bar.offset_left = -18.0
+	_scroll_bar.offset_top = 44.0
+	_scroll_bar.offset_right = -6.0
+	_scroll_bar.offset_bottom = -12.0
+	_scroll_bar.step = 24.0
+	_scroll_bar.visible = false
+	_scroll_bar.value_changed.connect(func(v: float):
+		_scroll_offset = v
+		_apply_scroll_position()
+	)
+	_panel.add_child(_scroll_bar)
+	_panel.gui_input.connect(_on_panel_input)
+	_content.minimum_size_changed.connect(_sync_scroll)
+
+func _on_panel_input(event: InputEvent):
+	if event is InputEventMouseButton and event.pressed:
+		if event.button_index == MOUSE_BUTTON_WHEEL_UP:
+			_scroll_by(-42.0)
+			get_viewport().set_input_as_handled()
+		elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+			_scroll_by(42.0)
+			get_viewport().set_input_as_handled()
+
+func _scroll_by(delta: float):
+	if not _scroll_bar or not _scroll_bar.visible:
+		return
+	_scroll_bar.value = clampf(_scroll_offset + delta, 0.0, maxf(0.0, _scroll_bar.max_value - _scroll_bar.page))
+
+func _sync_scroll():
+	if not is_instance_valid(_panel) or not is_instance_valid(_content) or not is_instance_valid(_scroll_bar):
+		return
+	var view_h := maxf(1.0, _panel.size.y - _CONTENT_TOP_PAD - _CONTENT_BOTTOM_PAD)
+	var content_h := _content.get_combined_minimum_size().y
+	var max_scroll := maxf(0.0, content_h - view_h)
+	_scroll_bar.visible = max_scroll > 2.0
+	_scroll_bar.min_value = 0.0
+	_scroll_bar.max_value = maxf(view_h, content_h)
+	_scroll_bar.page = view_h
+	_scroll_offset = clampf(_scroll_offset, 0.0, max_scroll)
+	_scroll_bar.set_value_no_signal(_scroll_offset)
+	_apply_scroll_position()
+
+func _apply_scroll_position():
+	if not is_instance_valid(_content):
+		return
+	var top := _CONTENT_TOP_PAD - _scroll_offset
+	_content.offset_top = top
+	_content.offset_bottom = top + _content.get_combined_minimum_size().y
 
 func _populate():
 	if not _player:
@@ -85,6 +153,9 @@ func _populate():
 		_identity_label.text = "身份：%s" % visible_identity
 	else:
 		_identity_label.text = "身份：？"
+	_identity_label.add_theme_color_override("font_color", UiTheme.identity_color(visible_identity))
+	_scroll_offset = 0.0
+	call_deferred("_sync_scroll")
 
 	# 技能区：显示武将技能（稻草人无技能）；布鲁斯·萨维奇的【下跪】/安普提的【苕】/史蒂芬的【装逼】可点击发动
 	_clear_container(_skills_container)

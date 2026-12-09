@@ -26,6 +26,7 @@ var _back_fn: Callable = Callable()
 # 悬停效果描述浮层
 var _tooltip: PanelContainer
 var _tooltip_label: Label
+var _search_edit: LineEdit
 
 # ---- 牌库分组 ----
 
@@ -112,6 +113,12 @@ const STRIKE_VARIANTS = [
 func _ready():
 	_tooltip = $Tooltip
 	_tooltip_label = $Tooltip/Label
+	_search_edit = $Panel.get_node_or_null("SearchEdit")
+	UiTheme.style_panel($Panel, UiTheme.SURFACE, UiTheme.BORDER_GOLD, 12, 2, 0, 0)
+	UiTheme.style_panel(_tooltip, UiTheme.SURFACE_ELEVATED, UiTheme.BORDER_BLUE, 8, 1, 10, 8)
+	if _search_edit:
+		UiTheme.style_line_edit(_search_edit)
+		_search_edit.text_changed.connect(_on_search_changed)
 	# 淡入
 	modulate = Color(1, 1, 1, 0)
 	var tween = create_tween()
@@ -147,9 +154,11 @@ func _make_grid(cols: int) -> GridContainer:
 func _add_btn(parent: Control, text: String, cb: Callable, gray := false) -> Button:
 	var btn = Button.new()
 	btn.text = text
-	btn.custom_minimum_size = Vector2(150, 34)
+	btn.custom_minimum_size = Vector2(180, 38)
+	btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	UiTheme.style_button(btn, UiTheme.SURFACE_SOFT if gray else UiTheme.SURFACE_ELEVATED, UiTheme.BORDER_SUBTLE, 8, 16, 10, 6)
 	if gray:
-		btn.modulate = Color(0.7, 0.7, 0.7)
+		btn.modulate = Color(0.82, 0.84, 0.88)
 	btn.pressed.connect(cb)
 	parent.add_child(btn)
 	return btn
@@ -159,7 +168,7 @@ func _add_big_btn(parent: Control, text: String, cb: Callable) -> Button:
 	var btn = Button.new()
 	btn.text = text
 	btn.custom_minimum_size = Vector2(320, 56)
-	btn.add_theme_font_size_override("font_size", 20)
+	UiTheme.style_button(btn, UiTheme.SURFACE_ELEVATED, UiTheme.BORDER_GOLD, 10, 20, 14, 10)
 	btn.pressed.connect(cb)
 	parent.add_child(btn)
 	return btn
@@ -195,7 +204,51 @@ func _add_back_button(parent: Control):
 
 func _set_page(render: Callable, back: Callable):
 	_back_fn = back
+	if _search_edit and _search_edit.text != "":
+		_search_edit.text = ""
 	render.call()
+
+func _on_search_changed(query: String):
+	var needle := query.strip_edges().to_lower()
+	if needle == "":
+		_show_categories()
+		return
+	_clear_content()
+	$Panel/Title.text = "搜索：%s" % query.strip_edges()
+	var box = _make_section()
+	var pool := []
+	for arr in [BASIC_CARDS, STRIKE_VARIANTS, STRATAGEM_NORMAL, STRATAGEM_DELAYED, EQUIP_MOUNT, EQUIP_WEAPON, EQUIP_ARMOR]:
+		for sub in arr:
+			if not pool.has(sub):
+				pool.append(sub)
+	var matches := []
+	for sub in pool:
+		var cname := CardData.get_type_name(sub)
+		var cdesc := CardData.get_description(sub)
+		if cname.to_lower().contains(needle) or cdesc.to_lower().contains(needle):
+			matches.append(sub)
+	if matches.is_empty():
+		var empty := Label.new()
+		empty.text = "没有匹配的卡牌"
+		empty.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		empty.add_theme_color_override("font_color", UiTheme.TEXT_MUTED)
+		box.add_child(empty)
+	else:
+		_render_search_results(box, matches)
+	var clear_btn = _add_btn(box, "清空搜索", func():
+		if _search_edit:
+			_search_edit.text = ""
+		_show_categories(), true)
+	clear_btn.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+
+func _render_search_results(box: VBoxContainer, cards: Array):
+	var g = _make_grid(2)
+	for sub in cards:
+		var cb := _on_sub_chosen.bind(sub) if sub == CardData.CardSubType.STRIKE else _on_variant_chosen.bind(sub)
+		var btn = _add_btn(g, CardData.get_type_name(sub), cb)
+		btn.disabled = _card_disabled(sub)
+		_bind_tooltip(btn, sub)
+	box.add_child(g)
 
 func _go_back():
 	if _back_fn.is_valid():

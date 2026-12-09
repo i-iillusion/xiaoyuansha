@@ -15,6 +15,8 @@ var _action_animation: ActionAnimation
 var _animation_caption_slot: Control
 var _animation_units: Array = []
 var _animation_nodes: Dictionary = {}
+var _action_dock: PanelContainer
+var _dock_box: VBoxContainer
 
 func _ready() -> void:
 	session = LanSession.new()
@@ -24,7 +26,7 @@ func _ready() -> void:
 	session.state_received.connect(_state_changed)
 	session.notice.connect(func(text): message.text = text)
 	var bg = ColorRect.new()
-	bg.color = Color("18212b")
+	bg.color = UiTheme.BG_DEEP
 	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	add_child(bg)
 	var margin = MarginContainer.new()
@@ -32,17 +34,21 @@ func _ready() -> void:
 	for side in ["left", "right", "top", "bottom"]: margin.add_theme_constant_override("margin_" + side, 18)
 	add_child(margin)
 	var box = VBoxContainer.new()
-	box.add_theme_constant_override("separation", 12)
+	box.add_theme_constant_override("separation", 10)
 	margin.add_child(box)
 	var top = HBoxContainer.new()
 	box.add_child(top)
 	var title = _label(top, "校园杀 · 局域网试玩")
 	title.add_theme_font_size_override("font_size", 25)
+	title.add_theme_color_override("font_color", UiTheme.ACCENT_GOLD)
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	clock_label = _label(top, "")
+	clock_label.add_theme_color_override("font_color", UiTheme.ACCENT_BLUE)
 	_button(top, "离开房间 / 返回主菜单", _leave)
 	message = _label(box, "仅用于信任的局域网；请所有成员使用同一个试玩包。")
+	message.add_theme_color_override("font_color", UiTheme.TEXT_MUTED)
 	pace_label = _label(box, "")
+	pace_label.add_theme_color_override("font_color", UiTheme.TEXT_MUTED)
 	_animation_caption_slot = Control.new()
 	_animation_caption_slot.custom_minimum_size.y = 52
 	_animation_caption_slot.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -65,6 +71,14 @@ func _ready() -> void:
 	body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	body.add_theme_constant_override("separation", 12)
 	scroll.add_child(body)
+	_action_dock = PanelContainer.new()
+	_action_dock.name = "LanActionDock"
+	_action_dock.visible = false
+	UiTheme.style_panel(_action_dock, UiTheme.SURFACE, UiTheme.BORDER_GOLD, 10, 1, 12, 8)
+	box.add_child(_action_dock)
+	_dock_box = VBoxContainer.new()
+	_dock_box.add_theme_constant_override("separation", 6)
+	_action_dock.add_child(_dock_box)
 	_show_connection()
 	get_viewport().size_changed.connect(_resize_board)
 	print("[LAN] room ready · ", LanSession.PROTOCOL)
@@ -75,6 +89,10 @@ func _clear() -> void:
 	for child in body.get_children():
 		body.remove_child(child)
 		child.queue_free()
+	if is_instance_valid(_dock_box):
+		for child in _dock_box.get_children():
+			_dock_box.remove_child(child)
+			child.queue_free()
 
 func _label(parent: Node, text: String) -> Label:
 	var label = Label.new()
@@ -89,6 +107,7 @@ func _button(parent: Node, text: String, callback: Callable) -> Button:
 	button.text = text
 	button.custom_minimum_size = Vector2(180, 42)
 	button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	UiTheme.style_button(button)
 	button.pressed.connect(callback)
 	parent.add_child(button)
 	return button
@@ -98,12 +117,15 @@ func _edit(parent: Node, hint: String, value: String) -> LineEdit:
 	input.placeholder_text = hint
 	input.text = value
 	input.custom_minimum_size = Vector2(320, 42)
+	UiTheme.style_line_edit(input)
 	parent.add_child(input)
 	return input
 
 func _show_connection() -> void:
 	_action_animation.set_match("")
 	_animation_caption_slot.hide()
+	if is_instance_valid(_action_dock):
+		_action_dock.visible = false
 	pace_label.text = ""
 	_history_panel.visible = false
 	_screen = "connect"
@@ -143,6 +165,8 @@ func _lobby_changed(state: Dictionary) -> void:
 	if state.playing: return
 	_action_animation.set_match("")
 	_animation_caption_slot.hide()
+	if is_instance_valid(_action_dock):
+		_action_dock.visible = false
 	pace_label.text = "房主AI速度：" + AiActionPacer.LABELS[session.pace] + " · 真人读条不变"
 	_history_panel.visible = false
 	_screen = "lobby"
@@ -172,7 +196,27 @@ func _lobby_changed(state: Dictionary) -> void:
 	for general in names: options.add_item(general)
 	options.select(names.find(mine.general))
 	body.add_child(options)
-	options.item_selected.connect(func(index): session.choose(names[index], false))
+	var skill_preview := PanelContainer.new()
+	skill_preview.name = "LobbySkillPreview"
+	UiTheme.style_panel(skill_preview, UiTheme.SURFACE, UiTheme.BORDER_SUBTLE, 8, 1, 12, 8)
+	var skill_label := Label.new()
+	skill_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	skill_label.add_theme_font_size_override("font_size", 15)
+	skill_label.add_theme_color_override("font_color", UiTheme.TEXT_MUTED)
+	skill_preview.add_child(skill_label)
+	var update_lobby_preview := func(gname: String):
+		if gname == "随机":
+			skill_label.text = "随机武将：开局从已实装武将池随机分配，不足时由资料武将补齐。"
+		elif GeneralData.GENERALS.has(gname):
+			var sks: Array = GeneralData.get_skills(gname)
+			skill_label.text = "%s %s（体力 %d）：%s" % [GeneralData.get_avatar(gname), gname, GeneralData.get_max_hp(gname, state.count), "无技能" if sks.is_empty() else " ".join(sks)]
+		else:
+			skill_label.text = gname
+	update_lobby_preview.call(mine.general)
+	body.add_child(skill_preview)
+	options.item_selected.connect(func(index):
+		update_lobby_preview.call(names[index])
+		session.choose(names[index], false))
 	_button(body, "取消准备" if mine.ready else "准备", func(): session.choose(names[options.selected], not mine.ready))
 	if multiplayer.is_server():
 		var start = _button(body, "全部准备后开始", func():
@@ -268,6 +312,28 @@ func _state_changed(state: Dictionary) -> void:
 		button.custom_minimum_size = Vector2(210, 140)
 		button.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		button.disabled = token.is_empty()
+		var seat_border := UiTheme.BORDER_SUBTLE
+		var seat_bg := UiTheme.SURFACE_ELEVATED
+		if player.dead:
+			seat_bg = Color(0.08, 0.09, 0.12, 0.72)
+		elif not token.is_empty():
+			seat_border = UiTheme.BORDER_GREEN
+		elif int(player.seat) == int(state.turn):
+			seat_border = UiTheme.BORDER_GOLD
+		elif int(player.seat) == int(state.actor):
+			seat_border = UiTheme.BORDER_BLUE
+		UiTheme.style_button(button, seat_bg, seat_border, 10, 14, 10, 8)
+		var hp_strip := ColorRect.new()
+		hp_strip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		hp_strip.anchor_left = 0.02
+		hp_strip.anchor_top = 0.0
+		hp_strip.anchor_bottom = 0.0
+		hp_strip.offset_top = 2
+		hp_strip.offset_bottom = 6
+		var hp_ratio := clampf(float(player.hp) / float(maxi(1, int(player.max_hp))), 0.0, 1.0)
+		hp_strip.anchor_right = 0.02 + 0.96 * hp_ratio
+		hp_strip.color = UiTheme.ACCENT_GREEN if hp_ratio > 0.5 else (UiTheme.ACCENT_GOLD if hp_ratio > 0.25 else UiTheme.ACCENT_RED)
+		button.add_child(hp_strip)
 		var equipment: Array[String] = []
 		for slot in player.equipment:
 			var sub = player.equipment[slot]
@@ -351,6 +417,51 @@ func _state_changed(state: Dictionary) -> void:
 		button.disabled = action.disabled
 		button.tooltip_text = action.hint
 		button.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_populate_action_dock(state, cards)
+
+func _populate_action_dock(state: Dictionary, cards: Array[String]) -> void:
+	if not is_instance_valid(_action_dock) or not is_instance_valid(_dock_box):
+		return
+	_action_dock.visible = true
+	var hand_summary := Label.new()
+	var card_text := "、".join(cards) if not cards.is_empty() else "空"
+	hand_summary.text = "手牌(%d)：%s   |   %s" % [cards.size(), card_text, str(state.status)]
+	hand_summary.add_theme_font_size_override("font_size", 14)
+	hand_summary.add_theme_color_override("font_color", UiTheme.ACCENT_GOLD)
+	hand_summary.clip_text = true
+	_dock_box.add_child(hand_summary)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 8)
+	_dock_box.add_child(row)
+	for action in state.controls:
+		if action.disabled:
+			continue
+		var t: String = ("☑ " if action.pressed else "□ ") + action.text if action.toggle else action.text
+		var qbtn := _button(row, t, func(): _send(action.id))
+		qbtn.custom_minimum_size = Vector2(120, 38)
+		qbtn.tooltip_text = action.hint
+		UiTheme.style_button(qbtn, Color(0.17, 0.25, 0.36, 0.98), UiTheme.BORDER_GOLD, 8, 15, 10, 6)
+	var skill_shortcuts := [
+		["kneel", "下跪 / 解除下跪"],
+		["gang", "杠"],
+		["benny_tom", "命令信徒发动【我是朱凡芃】"],
+		["benny_dodge", "命令信徒出闪"],
+		["benny_strike", "命令信徒行动"],
+		["lucas_interject", "等一下听我说"],
+	]
+	for spec in skill_shortcuts:
+		var tok := str(state.get(spec[0], ""))
+		if tok.is_empty():
+			continue
+		var sbtn := _button(row, spec[1], func(): _send(tok))
+		sbtn.custom_minimum_size = Vector2(130, 38)
+		UiTheme.style_button(sbtn, Color(0.24, 0.19, 0.13, 0.98), UiTheme.BORDER_GOLD, 8, 14, 10, 6)
+	if row.get_child_count() == 0:
+		var idle := Label.new()
+		idle.text = "当前暂无可执行操作，等待窗口响应…"
+		idle.add_theme_font_size_override("font_size", 14)
+		idle.add_theme_color_override("font_color", UiTheme.TEXT_MUTED)
+		row.add_child(idle)
 
 func _resize_board() -> void:
 	if is_instance_valid(_board) and not _board.is_queued_for_deletion():

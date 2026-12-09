@@ -403,6 +403,18 @@ var _jack_gang_btn: Button
 var _benny_order_btn: Button
 var _cancel_target_btn: Button
 var _confirm_target_btn: Button
+var _floating_skill_row: HBoxContainer
+var _phase_pill: Label
+var _countdown_bar_bg: ColorRect
+var _countdown_bar: ColorRect
+var _hand_strip_scroll: ScrollContainer
+var _hand_strip: HBoxContainer
+var _hand_blank_pill: Label
+var _hand_blank_count: int = -1
+var _hand_extra_nodes: Array[Control] = []
+var _quick_play_grid: GridContainer
+var _quick_play_buttons: Dictionary = {}
+var _hand_strip_signature: String = ""
 
 # 其他玩家的面板
 var _other_player_panels: Array[Control] = []
@@ -764,7 +776,7 @@ func _create_ui():
 		_history_panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
 		_history_panel.offset_left = -210
 		_history_panel.offset_right = 210
-		_history_panel.offset_top = 130
+		_history_panel.offset_top = 122
 		$UI.add_child(_history_panel)
 		_history_panel.bind(action_history)
 		_action_animation = ActionAnimation.new()
@@ -776,39 +788,88 @@ func _create_ui():
 			_action_animation.speed = ai_pacer.speed
 			_action_animation.set_match(action_history.match_key)
 			_action_animation.offer(entry))
+		_floating_skill_row = HBoxContainer.new()
+		_floating_skill_row.name = "FloatingSkillRow"
+		_floating_skill_row.z_index = 101
+		_floating_skill_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_floating_skill_row.alignment = BoxContainer.ALIGNMENT_END
+		_floating_skill_row.add_theme_constant_override("separation", 8)
+		_floating_skill_row.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
+		_floating_skill_row.offset_left = -1040
+		_floating_skill_row.offset_right = -240
+		_floating_skill_row.offset_top = -168
+		_floating_skill_row.offset_bottom = -132
+		$UI.add_child(_floating_skill_row)
+
 		_jack_gang_btn = Button.new()
 		_jack_gang_btn.text = "杠"
-		_jack_gang_btn.z_index = 101
+		_jack_gang_btn.custom_minimum_size = Vector2(96, 36)
 		_jack_gang_btn.visible = false
-		_jack_gang_btn.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
-		_jack_gang_btn.offset_left = -128
-		_jack_gang_btn.offset_right = -16
-		_jack_gang_btn.offset_top = -64
-		_jack_gang_btn.offset_bottom = -16
+		UiTheme.style_button(_jack_gang_btn, Color(0.24, 0.19, 0.12, 0.98), UiTheme.BORDER_GOLD, 8, 15, 10, 4)
 		_jack_gang_btn.pressed.connect(func(): _perform_jack_gang(_local_player()))
-		$UI.add_child(_jack_gang_btn)
+		_floating_skill_row.add_child(_jack_gang_btn)
+
 		_benny_order_btn = Button.new()
 		_benny_order_btn.text = "命令信徒行动"
-		_benny_order_btn.z_index = 101
+		_benny_order_btn.custom_minimum_size = Vector2(148, 36)
 		_benny_order_btn.hide()
-		$UI.add_child(_benny_order_btn)
-		_benny_order_btn.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
-		_benny_order_btn.offset_left = -184
-		_benny_order_btn.offset_right = -16
-		_benny_order_btn.offset_top = -64
-		_benny_order_btn.offset_bottom = -16
+		UiTheme.style_button(_benny_order_btn, Color(0.16, 0.21, 0.30, 0.98), UiTheme.BORDER_BLUE, 8, 15, 10, 4)
 		_benny_order_btn.pressed.connect(func(): _perform_benny_strike_order(_local_player()))
+		_floating_skill_row.add_child(_benny_order_btn)
+
 		_lucas_interject_btn = Button.new()
 		_lucas_interject_btn.text = "等一下听我说"
-		_lucas_interject_btn.z_index = 101
+		_lucas_interject_btn.custom_minimum_size = Vector2(148, 36)
 		_lucas_interject_btn.hide()
-		$UI.add_child(_lucas_interject_btn)
-		_lucas_interject_btn.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
-		_lucas_interject_btn.offset_left = -360
-		_lucas_interject_btn.offset_right = -196
-		_lucas_interject_btn.offset_top = -64
-		_lucas_interject_btn.offset_bottom = -16
+		UiTheme.style_button(_lucas_interject_btn, Color(0.22, 0.17, 0.28, 0.98), UiTheme.BORDER_GOLD, 8, 15, 10, 4)
 		_lucas_interject_btn.pressed.connect(func(): _perform_lucas_play_interject(_local_player()))
+		_floating_skill_row.add_child(_lucas_interject_btn)
+
+	_phase_pill = Label.new()
+	_phase_pill.name = "PhasePill"
+	_phase_pill.z_index = 45
+	_phase_pill.visible = false
+	_phase_pill.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_phase_pill.add_theme_font_size_override("font_size", 14)
+	_phase_pill.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
+	_phase_pill.offset_left = -160
+	_phase_pill.offset_right = 160
+	_phase_pill.offset_top = 4
+	UiTheme.style_pill(_phase_pill, UiTheme.SURFACE_ELEVATED, UiTheme.BORDER_SUBTLE, UiTheme.ACCENT_GOLD)
+	$UI.add_child(_phase_pill)
+
+	_countdown_bar_bg = ColorRect.new()
+	_countdown_bar_bg.name = "CountdownBarBG"
+	_countdown_bar_bg.visible = false
+	_countdown_bar_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_countdown_bar_bg.anchor_left = 0.36
+	_countdown_bar_bg.anchor_top = 0.7
+	_countdown_bar_bg.anchor_right = 0.64
+	_countdown_bar_bg.anchor_bottom = 0.7
+	_countdown_bar_bg.offset_top = 40
+	_countdown_bar_bg.offset_bottom = 46
+	_countdown_bar_bg.color = Color(0.14, 0.18, 0.24, 0.9)
+	$UI.add_child(_countdown_bar_bg)
+
+	_countdown_bar = ColorRect.new()
+	_countdown_bar.anchor_left = 0.0
+	_countdown_bar.anchor_top = 0.0
+	_countdown_bar.anchor_right = 1.0
+	_countdown_bar.anchor_bottom = 1.0
+	_countdown_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_countdown_bar.color = UiTheme.ACCENT_GOLD
+	_countdown_bar_bg.add_child(_countdown_bar)
+
+	var bar_divider := ColorRect.new()
+	bar_divider.anchor_left = 0.0
+	bar_divider.anchor_top = 0.0
+	bar_divider.anchor_right = 1.0
+	bar_divider.anchor_bottom = 0.0
+	bar_divider.offset_bottom = 2
+	bar_divider.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bar_divider.color = Color(UiTheme.BORDER_GOLD.r, UiTheme.BORDER_GOLD.g, UiTheme.BORDER_GOLD.b, 0.45)
+	_bottom_bar.add_child(bar_divider)
+
 	_debug_label.text = "初始化中..."
 	_countdown_label.text = ""
 	_log_label.text = ""
@@ -817,49 +878,57 @@ func _create_ui():
 	_self_info_panel = _create_player_info_panel(_self_info_container, null)
 	_self_info_container.mouse_filter = 0
 
-	# 底栏 - 中间：出牌区
+	# 底栏 - 中间：手牌条 + 出牌控制行
+	_hand_strip_scroll = ScrollContainer.new()
+	_hand_strip_scroll.name = "HandStripScroll"
+	_hand_strip_scroll.custom_minimum_size = Vector2(0, 38)
+	_hand_strip_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_play_area_container.add_child(_hand_strip_scroll)
+
+	_hand_strip = HBoxContainer.new()
+	_hand_strip.name = "HandStrip"
+	_hand_strip.add_theme_constant_override("separation", 6)
+	_hand_strip_scroll.add_child(_hand_strip)
+
+	_hand_blank_pill = Label.new()
+	_hand_blank_pill.text = "🃏 暗手 ×0"
+	_hand_blank_pill.add_theme_font_size_override("font_size", 13)
+	UiTheme.style_pill(_hand_blank_pill, UiTheme.SURFACE_SOFT, UiTheme.BORDER_SUBTLE, UiTheme.TEXT_PRIMARY)
+	_hand_strip.add_child(_hand_blank_pill)
+	_hand_blank_count = 0
+
 	var play_row = HBoxContainer.new()
+	play_row.add_theme_constant_override("separation", 8)
 	_play_btn = Button.new()
 	_play_btn.text = "出牌"
 	_play_btn.custom_minimum_size = Vector2(120, 40)
 	_play_btn.pressed.connect(_on_play_btn_pressed)
 	_play_btn.visible = false
 	_play_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	UiTheme.style_button(_play_btn, Color(0.18, 0.28, 0.42, 0.98), UiTheme.BORDER_GOLD, 8, 18)
 	play_row.add_child(_play_btn)
 	_summon_dragon_btn = Button.new()
 	_summon_dragon_btn.text = "召唤火龙"
-	_summon_dragon_btn.custom_minimum_size = Vector2(180, 40)
+	_summon_dragon_btn.custom_minimum_size = Vector2(130, 40)
 	_summon_dragon_btn.visible = false
+	UiTheme.style_button(_summon_dragon_btn, Color(0.28, 0.16, 0.14, 0.98), UiTheme.BORDER_RED, 8, 16)
 	_summon_dragon_btn.pressed.connect(func(): _on_summon_dragon_clicked(_local_player()))
 	play_row.add_child(_summon_dragon_btn)
 	_roar_btn = Button.new()
 	_roar_btn.text = "恶龙咆哮"
-	_roar_btn.custom_minimum_size = Vector2(180, 40)
+	_roar_btn.custom_minimum_size = Vector2(130, 40)
 	_roar_btn.visible = false
+	UiTheme.style_button(_roar_btn, Color(0.28, 0.16, 0.14, 0.98), UiTheme.BORDER_RED, 8, 16)
 	_roar_btn.pressed.connect(func(): _on_roar_clicked(_local_player()))
 	play_row.add_child(_roar_btn)
-	_play_area_container.add_child(play_row)
 
 	_end_play_btn = Button.new()
 	_end_play_btn.text = "结束出牌"
 	_end_play_btn.custom_minimum_size = Vector2(120, 40)
 	_end_play_btn.pressed.connect(_on_end_play_pressed)
 	_end_play_btn.visible = false
-	_play_area_container.add_child(_end_play_btn)
-	_egg_heal_btn = Button.new()
-	_egg_heal_btn.text = "弃蛋回复2体力"
-	_egg_heal_btn.custom_minimum_size = Vector2(180, 40)
-	_egg_heal_btn.visible = false
-	_egg_heal_btn.pressed.connect(func(): _on_egg_heal_clicked(_local_player()))
-	# Separate quick-action column: three 40px buttons overflow the 110px
-	# central play area. Keep the existing play/end/target layout unchanged.
-	_quick_play_container.add_child(_egg_heal_btn)
-	_basketball_strike_btn = Button.new()
-	_basketball_strike_btn.text = "篮球杀"
-	_basketball_strike_btn.custom_minimum_size = Vector2(180, 40)
-	_basketball_strike_btn.visible = false
-	_basketball_strike_btn.pressed.connect(func(): _perform_basketball_strike(_play_actor()))
-	_quick_play_container.add_child(_basketball_strike_btn)
+	UiTheme.style_button(_end_play_btn, UiTheme.SURFACE_SOFT, UiTheme.BORDER_SUBTLE, 8, 18)
+	play_row.add_child(_end_play_btn)
 
 	# 取消目标选择按钮（平时隐藏）
 	_cancel_target_btn = Button.new()
@@ -867,29 +936,72 @@ func _create_ui():
 	_cancel_target_btn.custom_minimum_size = Vector2(120, 40)
 	_cancel_target_btn.pressed.connect(_on_cancel_target_pressed)
 	_cancel_target_btn.visible = false
-	_play_area_container.add_child(_cancel_target_btn)
+	UiTheme.style_button(_cancel_target_btn, Color(0.28, 0.17, 0.18, 0.98), UiTheme.BORDER_RED, 8, 18)
+	play_row.add_child(_cancel_target_btn)
 
 	# 多目标确认按钮（方天画戟，平时隐藏）
 	_confirm_target_btn = Button.new()
 	_confirm_target_btn.text = "确认出牌（0 名目标）"
-	_confirm_target_btn.custom_minimum_size = Vector2(160, 40)
+	_confirm_target_btn.custom_minimum_size = Vector2(170, 40)
 	_confirm_target_btn.pressed.connect(_on_confirm_multi_target)
 	_confirm_target_btn.visible = false
 	_confirm_target_btn.disabled = true
-	_play_area_container.add_child(_confirm_target_btn)
+	UiTheme.style_button(_confirm_target_btn, Color(0.18, 0.28, 0.22, 0.98), UiTheme.BORDER_GREEN, 8, 18)
+	play_row.add_child(_confirm_target_btn)
 
-	# 底栏 - 右侧：快捷出牌（占位）
+	_play_area_container.add_child(play_row)
+
+	_egg_heal_btn = Button.new()
+	_egg_heal_btn.text = "弃蛋回复2体力"
+	_egg_heal_btn.custom_minimum_size = Vector2(244, 34)
+	_egg_heal_btn.visible = false
+	UiTheme.style_button(_egg_heal_btn, Color(0.16, 0.25, 0.20, 0.98), UiTheme.BORDER_GREEN, 8, 14, 8, 4)
+	_egg_heal_btn.pressed.connect(func(): _on_egg_heal_clicked(_local_player()))
+	_quick_play_container.add_child(_egg_heal_btn)
+	_basketball_strike_btn = Button.new()
+	_basketball_strike_btn.text = "篮球杀"
+	_basketball_strike_btn.custom_minimum_size = Vector2(244, 34)
+	_basketball_strike_btn.visible = false
+	UiTheme.style_button(_basketball_strike_btn, Color(0.26, 0.19, 0.14, 0.98), UiTheme.BORDER_GOLD, 8, 14, 8, 4)
+	_basketball_strike_btn.pressed.connect(func(): _perform_basketball_strike(_play_actor()))
+	_quick_play_container.add_child(_basketball_strike_btn)
+
+	# 底栏 - 右侧：常用快捷出牌
 	var quick_title = Label.new()
 	quick_title.text = "快捷出牌"
-	quick_title.add_theme_color_override("font_color", Color(0.5, 0.5, 0.6))
+	quick_title.add_theme_color_override("font_color", UiTheme.TEXT_MUTED)
 	quick_title.add_theme_font_size_override("font_size", 12)
 	_quick_play_container.add_child(quick_title)
 
-	var quick_placeholder = Label.new()
-	quick_placeholder.text = "（待实现）"
-	quick_placeholder.add_theme_color_override("font_color", Color(0.35, 0.35, 0.45))
-	quick_placeholder.add_theme_font_size_override("font_size", 11)
-	_quick_play_container.add_child(quick_placeholder)
+	_quick_play_grid = GridContainer.new()
+	_quick_play_grid.name = "QuickPlayGrid"
+	_quick_play_grid.columns = 4
+	_quick_play_grid.add_theme_constant_override("h_separation", 4)
+	_quick_play_grid.add_theme_constant_override("v_separation", 4)
+	_quick_play_container.add_child(_quick_play_grid)
+
+	var quick_specs := [
+		[CardData.CardSubType.STRIKE, "杀"],
+		[CardData.CardSubType.WINE, "酒"],
+		[CardData.CardSubType.PEACH, "桃"],
+		[CardData.CardSubType.DISMANTLE, "拆桥"],
+		[CardData.CardSubType.SNATCH, "顺手"],
+		[CardData.CardSubType.HARVEST, "五谷"],
+		[CardData.CardSubType.DUEL, "决斗"],
+		[CardData.CardSubType.BARBARIAN_INVASION, "南蛮"],
+	]
+	for spec in quick_specs:
+		var sub: int = spec[0]
+		var short_label: String = spec[1]
+		var qbtn := Button.new()
+		qbtn.text = short_label
+		qbtn.tooltip_text = "快捷使用【%s】" % CardData.get_type_name(sub)
+		qbtn.custom_minimum_size = Vector2(58, 30)
+		qbtn.disabled = true
+		UiTheme.style_button(qbtn, UiTheme.SURFACE_ELEVATED, UiTheme.BORDER_SUBTLE, 6, 13, 4, 2)
+		qbtn.pressed.connect(_on_quick_play_pressed.bind(sub))
+		_quick_play_grid.add_child(qbtn)
+		_quick_play_buttons[sub] = qbtn
 
 # ============================
 #  玩家信息面板
@@ -911,17 +1023,23 @@ func _create_player_info_panel(parent: Node, player: Player) -> Control:
 		panel.offset_top = -50
 		panel.offset_bottom = 50
 
+	var card_bg = Panel.new()
+	card_bg.size = Vector2(200, 100)
+	card_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	UiTheme.style_panel(card_bg, UiTheme.SURFACE, UiTheme.BORDER_SUBTLE, 10, 1, 0, 0)
+	panel.add_child(card_bg)
+
 	var avatar_bg = ColorRect.new()
-	avatar_bg.size = Vector2(56, 56)
-	avatar_bg.position = Vector2(4, 4)
-	avatar_bg.color = Color(0.15, 0.15, 0.22)
+	avatar_bg.size = Vector2(54, 54)
+	avatar_bg.position = Vector2(5, 5)
+	avatar_bg.color = Color(0.14, 0.18, 0.25, 0.96)
 	avatar_bg.mouse_filter = 2
 	panel.add_child(avatar_bg)
 
 	var avatar_label = Label.new()
 	avatar_label.text = "🦊"
-	avatar_label.position = Vector2(8, 4)
-	avatar_label.size = Vector2(48, 56)
+	avatar_label.position = Vector2(8, 5)
+	avatar_label.size = Vector2(48, 54)
 	avatar_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	avatar_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	avatar_label.add_theme_font_size_override("font_size", 32)
@@ -930,36 +1048,65 @@ func _create_player_info_panel(parent: Node, player: Player) -> Control:
 
 	var name_label = Label.new()
 	name_label.position = Vector2(64, 2)
-	name_label.size = Vector2(136, 22)
+	name_label.size = Vector2(132, 22)
 	name_label.clip_text = true
 	name_label.add_theme_font_size_override("font_size", 13)
-	name_label.add_theme_color_override("font_color", Color(0.95, 0.95, 0.85))
+	name_label.add_theme_color_override("font_color", Color(0.96, 0.96, 0.90))
 	name_label.mouse_filter = 2
 	panel.add_child(name_label)
 
 	var hp_label = Label.new()
-	hp_label.position = Vector2(64, 26)
-	hp_label.size = Vector2(136, 20)
+	hp_label.position = Vector2(64, 25)
+	hp_label.size = Vector2(68, 20)
 	hp_label.add_theme_font_size_override("font_size", 14)
-	hp_label.add_theme_color_override("font_color", Color(0.8, 0.9, 1.0))
+	hp_label.add_theme_color_override("font_color", Color(0.82, 0.92, 1.0))
 	hp_label.mouse_filter = 2
 	panel.add_child(hp_label)
 
+	var equip_badge = Label.new()
+	equip_badge.position = Vector2(132, 26)
+	equip_badge.size = Vector2(62, 18)
+	equip_badge.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	equip_badge.add_theme_font_size_override("font_size", 12)
+	equip_badge.add_theme_color_override("font_color", UiTheme.ACCENT_GOLD)
+	equip_badge.mouse_filter = 2
+	panel.add_child(equip_badge)
+
 	var hand_label = Label.new()
-	hand_label.position = Vector2(64, 48)
-	hand_label.size = Vector2(136, 20)
+	hand_label.position = Vector2(64, 46)
+	hand_label.size = Vector2(132, 20)
+	hand_label.clip_text = true
 	hand_label.add_theme_font_size_override("font_size", 13)
-	hand_label.add_theme_color_override("font_color", Color(0.9, 0.8, 0.6))
+	hand_label.add_theme_color_override("font_color", Color(0.9, 0.82, 0.64))
 	hand_label.mouse_filter = 2
 	panel.add_child(hand_label)
 
 	var identity_label = Label.new()
-	identity_label.position = Vector2(64, 68)
-	identity_label.size = Vector2(136, 20)
+	identity_label.position = Vector2(64, 67)
+	identity_label.size = Vector2(76, 20)
 	identity_label.add_theme_font_size_override("font_size", 11)
 	identity_label.add_theme_color_override("font_color", Color(0.8, 0.6, 0.4))
 	identity_label.mouse_filter = 2
 	panel.add_child(identity_label)
+
+	var status_badge = Label.new()
+	status_badge.position = Vector2(138, 67)
+	status_badge.size = Vector2(56, 18)
+	status_badge.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	status_badge.add_theme_font_size_override("font_size", 11)
+	status_badge.add_theme_color_override("font_color", UiTheme.ACCENT_BLUE)
+	status_badge.mouse_filter = 2
+	panel.add_child(status_badge)
+
+	var distance_badge = Label.new()
+	distance_badge.position = Vector2(4, 2)
+	distance_badge.size = Vector2(56, 18)
+	distance_badge.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	distance_badge.add_theme_font_size_override("font_size", 11)
+	UiTheme.style_pill(distance_badge, Color(0.18, 0.10, 0.12, 0.94), UiTheme.BORDER_RED, Color(1.0, 0.82, 0.82))
+	distance_badge.mouse_filter = 2
+	distance_badge.visible = false
+	panel.add_child(distance_badge)
 
 	var hp_bar_bg = ColorRect.new()
 	hp_bar_bg.position = Vector2(64, 90)
@@ -1034,11 +1181,15 @@ func _create_player_info_panel(parent: Node, player: Player) -> Control:
 	prep_indicator.visible = false
 	panel.add_child(prep_indicator)
 
+	panel.set_meta("card_bg", card_bg)
 	panel.set_meta("avatar_label", avatar_label)
 	panel.set_meta("name_label", name_label)
 	panel.set_meta("hp_label", hp_label)
+	panel.set_meta("equip_badge", equip_badge)
 	panel.set_meta("hand_label", hand_label)
 	panel.set_meta("identity_label", identity_label)
+	panel.set_meta("status_badge", status_badge)
+	panel.set_meta("distance_badge", distance_badge)
 	panel.set_meta("hp_bar", hp_bar)
 	panel.set_meta("wine_indicator", wine_indicator)
 	panel.set_meta("chain_indicator", chain_indicator)
@@ -1090,9 +1241,81 @@ func _update_player_panel(panel: Control, player: Player):
 		"内奸":
 			_set_label_font_color(identity_label, Color(0.75, 0.5, 0.95))
 		_:
-			_set_label_font_color(identity_label, Color(0.6, 0.6, 0.65))
+			_set_label_font_color(identity_label, Color(0.6, 0.6, 0.65) if visible_identity == "" else UiTheme.identity_color(visible_identity))
 	# 阵亡：面板置灰
 	panel.modulate = Color(0.45, 0.45, 0.45, 1) if not player.is_alive() else Color.WHITE
+
+	var is_current_actor = (turn_manager.get_play_actor_idx() == player.seat_index)
+	var targeting_active := _is_targeting or _is_multi_targeting or _is_iron_chain_targeting \
+		or _is_zhuangbi_targeting or _is_campus_targeting or _is_gay_targeting \
+		or _is_lanzhonghou_targeting or _is_meiyong_targeting or _is_spy_targeting or _is_paipian_targeting
+	if panel.has_meta("card_bg"):
+		var card_bg: Panel = panel.get_meta("card_bg")
+		var style_id := 4
+		var border := UiTheme.BORDER_SUBTLE
+		var bwidth := 1
+		var bg := UiTheme.SURFACE
+		if not player.is_alive():
+			style_id = 0
+			border = Color(0.20, 0.22, 0.26, 0.7)
+		elif is_current_actor:
+			style_id = 1
+			border = UiTheme.BORDER_GOLD
+			bg = Color(0.14, 0.17, 0.23, 0.98)
+			bwidth = 2
+		elif targeting_active and viewer != null and player != viewer:
+			style_id = 2
+			border = UiTheme.BORDER_RED
+			bwidth = 2
+		elif panel == _self_info_panel:
+			style_id = 3
+			border = UiTheme.BORDER_BLUE
+		if int(panel.get_meta("_card_style_state", -1)) != style_id:
+			panel.set_meta("_card_style_state", style_id)
+			UiTheme.style_panel(card_bg, bg, border, 10, bwidth, 0, 0)
+
+	if panel.has_meta("equip_badge"):
+		var equip_badge: Label = panel.get_meta("equip_badge")
+		var eq_icons := ""
+		if player.has_any_weapon():
+			eq_icons += "⚔"
+		if player.has_any_armor():
+			eq_icons += "🛡"
+		var has_mount_eq := false
+		for k in player.equipment:
+			if Player.is_mount_slot(str(k)) and player.equipment[k] != null:
+				has_mount_eq = true
+				break
+		if has_mount_eq:
+			eq_icons += "🐎"
+		if player.has_hidden_equip():
+			eq_icons += "?"
+		if equip_badge.text != eq_icons:
+			equip_badge.text = eq_icons
+
+	if panel.has_meta("status_badge"):
+		var status_badge: Label = panel.get_meta("status_badge")
+		var st := ""
+		if player.philipp_sealed:
+			st += "🔒"
+		if player.playing_basketball:
+			st += "🏀"
+		if player.steve_learned_skill != "":
+			st += "📖"
+		if status_badge.text != st:
+			status_badge.text = st
+
+	if panel.has_meta("distance_badge"):
+		var distance_badge: Label = panel.get_meta("distance_badge")
+		if targeting_active and viewer != null and player != viewer and player.is_alive():
+			var d := ordinary_seat_distance(viewer, player)
+			var next_dist := "不可达" if d >= LivingTable.UNREACHABLE else ("距:%d" % d)
+			if distance_badge.text != next_dist:
+				distance_badge.text = next_dist
+			if not distance_badge.visible:
+				distance_badge.visible = true
+		elif distance_badge.visible:
+			distance_badge.visible = false
 
 	var ratio = clampf(float(player.hp) / float(maxi(1, player.max_hp)), 0, 1)
 	hp_bar.size.x = 120 * ratio
@@ -4025,6 +4248,7 @@ func _enter_targeting_mode(sub: CardData.CardSubType):
 	_end_play_btn.visible = false
 	_cancel_target_btn.visible = true
 
+	_refresh_panels_visual()
 	_update_debug("请点击一名玩家头像，选择【%s】的目标（或点击「取消选择」）" % CardData.get_type_name(sub))
 
 func _exit_targeting_mode():
@@ -4034,7 +4258,19 @@ func _exit_targeting_mode():
 	_cancel_target_btn.visible = false
 	_play_btn.visible = true
 	_end_play_btn.visible = true
+	_refresh_panels_visual()
 	_update_debug("取消目标选择")
+
+func _refresh_panels_visual():
+	if _local_player() != null:
+		_update_player_panel(_self_info_panel, _local_player())
+	for i in _other_player_panels.size():
+		var seat = i + 1
+		if seat < players.size():
+			_update_player_panel(_other_player_panels[i], players[seat])
+	var can_quick := _play_btn.visible and not _play_btn.disabled and not _is_targeting and not _is_multi_targeting
+	for qbtn in _quick_play_buttons.values():
+		qbtn.disabled = not can_quick
 
 # 取消按钮统一处理（普通目标模式 / 铁索连环模式 / 方天画戟多目标模式）
 func _on_cancel_target_pressed():
@@ -23535,7 +23771,8 @@ func _on_play_btn_pressed():
 		selector.shared_hands = observed_shared_hands(p)
 	selector.attack_aoe_allowed = _can_use_attack_aoe(p)
 	$UI.add_child(selector)
-	if is_instance_valid(_jack_gang_btn) and _can_start_jack_gang(_local_player()): _jack_gang_btn.move_to_front()
+	if is_instance_valid(_floating_skill_row) and _can_start_jack_gang(_local_player()):
+		_floating_skill_row.move_to_front()
 	selector.confirmed.connect(_on_selector_confirmed)
 	selector.cancelled.connect(_on_selector_cancelled)
 	selector.determined_card_clicked.connect(_on_determined_card_clicked)
@@ -24094,12 +24331,93 @@ func _sync_all_ui():
 	_roar_btn.disabled = _roar_pending
 	_basketball_strike_btn.visible = human_play and _can_use_basketball_strike(play_actor)
 	_basketball_strike_btn.disabled = _play_skill_execution_busy()
+	var can_quick := human_play and not _play_btn.disabled and not _is_targeting and not _is_multi_targeting
+	for qbtn in _quick_play_buttons.values():
+		qbtn.disabled = not can_quick
+	_sync_hand_strip(_local_player())
+	_sync_phase_pill()
+
+func _on_quick_play_pressed(sub: int):
+	if _game_over or turn_manager == null or turn_manager.current_phase != TurnManager.Phase.PLAY:
+		return
+	var p = _play_actor()
+	if not _is_human(p) or not _play_btn.visible or _play_btn.disabled or not _has_play_menu_resource(p):
+		return
+	_on_selector_confirmed(sub)
+
+func _sync_phase_pill():
+	if not is_instance_valid(_phase_pill) or turn_manager == null or players.is_empty():
+		return
+	var actor = _play_actor()
+	var actor_name: String = actor.player_name if actor != null else ""
+	var phase_name: String = ""
+	match turn_manager.current_phase:
+		TurnManager.Phase.START: phase_name = "准备阶段"
+		TurnManager.Phase.JUDGE: phase_name = "判定阶段"
+		TurnManager.Phase.DRAW: phase_name = "摸牌阶段"
+		TurnManager.Phase.PLAY: phase_name = "出牌阶段"
+		TurnManager.Phase.DISCARD: phase_name = "弃牌阶段"
+		TurnManager.Phase.END: phase_name = "结束阶段"
+		_: phase_name = "进行中"
+	var next_text := "%s · %s" % [actor_name, phase_name] if actor_name != "" else phase_name
+	if _phase_pill.text != next_text:
+		_phase_pill.text = next_text
+	if not _phase_pill.visible:
+		_phase_pill.visible = true
+
+func _sync_hand_strip(p: Player):
+	if not is_instance_valid(_hand_strip) or not is_instance_valid(_hand_blank_pill) or p == null:
+		return
+	var blank_count: int = p.hand.size()
+	if _hand_blank_count != blank_count:
+		_hand_blank_count = blank_count
+		_hand_blank_pill.text = "🃏 暗手 ×%d" % blank_count
+	var has_shared: bool = not lan_enabled and _terry_shared_hands.has_shared_pairs()
+	if p.determined_cards.is_empty() and not has_shared and _hand_extra_nodes.is_empty():
+		_hand_strip_signature = ""
+		return
+	var det_names: Array[String] = []
+	for c in p.determined_cards:
+		det_names.append(c.card_name)
+	var shared: Array = observed_shared_hands(p) if has_shared else []
+	var can_click := turn_manager != null and turn_manager.current_phase == TurnManager.Phase.PLAY and _play_btn.visible and not _play_btn.disabled and p == _play_actor()
+	var sig := "%s|%d|%s" % [",".join(det_names), shared.size(), str(can_click)]
+	if _hand_strip_signature == sig:
+		return
+	_hand_strip_signature = sig
+	for node in _hand_extra_nodes:
+		if is_instance_valid(node):
+			node.queue_free()
+	_hand_extra_nodes.clear()
+	for card in p.determined_cards:
+		var cbtn := Button.new()
+		cbtn.text = "✦ %s" % card.card_name
+		cbtn.tooltip_text = card.description if card.description != "" else card.card_name
+		cbtn.custom_minimum_size = Vector2(0, 32)
+		cbtn.disabled = not can_click
+		UiTheme.style_button(cbtn, Color(0.18, 0.24, 0.34, 0.98), UiTheme.BORDER_GOLD, 6, 13, 8, 3)
+		cbtn.pressed.connect(_on_determined_card_clicked.bind(card))
+		_hand_strip.add_child(cbtn)
+		_hand_extra_nodes.append(cbtn)
+	for entry in shared:
+		if not (entry is Dictionary):
+			continue
+		var owner_name := String(entry.get("owner_name", "队友"))
+		var s_blank: int = int(entry.get("blank_count", 0))
+		var s_det: Array = entry.get("determined_cards", [])
+		var sp := Label.new()
+		sp.text = "🤝 %s %d暗/%d明" % [owner_name, s_blank, s_det.size()]
+		sp.add_theme_font_size_override("font_size", 12)
+		UiTheme.style_pill(sp, Color(0.14, 0.20, 0.26, 0.94), UiTheme.BORDER_BLUE, UiTheme.ACCENT_BLUE)
+		_hand_strip.add_child(sp)
+		_hand_extra_nodes.append(sp)
 
 func _process(delta: float):
 	if is_instance_valid(_jack_gang_btn):
 		var local_p = _local_player() if not players.is_empty() else null
 		var show_gang = turn_manager != null and local_p != null and local_p.has_jack_gang() and _can_start_jack_gang(local_p)
-		if show_gang and not _jack_gang_btn.visible: _jack_gang_btn.move_to_front()
+		if show_gang and not _jack_gang_btn.visible and is_instance_valid(_floating_skill_row):
+			_floating_skill_row.move_to_front()
 		_jack_gang_btn.visible = show_gang
 	if is_instance_valid(_benny_order_btn):
 		_benny_order_btn.visible = turn_manager != null and not players.is_empty() and _can_open_benny_strike_order(_local_player())
@@ -24228,6 +24546,7 @@ func _halt_countdown():
 	_countdown_on_timeout = Callable()
 	_step_remaining = 0.0
 	if not _countdown_label.text.is_empty(): _countdown_label.text = ""
+	if is_instance_valid(_countdown_bar_bg): _countdown_bar_bg.visible = false
 	_countdown_display_state = ""
 
 func _update_countdown_label():
@@ -24235,6 +24554,11 @@ func _update_countdown_label():
 	var total = _step_remaining + _bank_remaining
 	var secs = ceili(total)
 	var low = secs <= 10 or _bank_remaining <= 5.0
+	if is_instance_valid(_countdown_bar_bg) and is_instance_valid(_countdown_bar):
+		_countdown_bar_bg.visible = _countdown_active and total > 0.0
+		var ratio = clampf(total / (STEP_SECONDS + BANK_SECONDS), 0.0, 1.0)
+		_countdown_bar.anchor_right = ratio
+		_countdown_bar.color = UiTheme.ACCENT_RED if low else UiTheme.ACCENT_GOLD
 	var display_state = "%d/%s" % [secs, str(low)]
 	if _countdown_display_state == display_state: return
 	_countdown_display_state = display_state
