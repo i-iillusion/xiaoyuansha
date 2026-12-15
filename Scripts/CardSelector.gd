@@ -111,6 +111,8 @@ const STRIKE_VARIANTS = [
 ]
 
 func _ready():
+	z_index = 90
+	z_as_relative = false
 	_tooltip = $Tooltip
 	_tooltip_label = $Tooltip/Label
 	_search_edit = $Panel.get_node_or_null("SearchEdit")

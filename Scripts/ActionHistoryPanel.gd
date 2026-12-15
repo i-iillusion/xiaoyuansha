@@ -67,7 +67,7 @@ func _build_content() -> void:
 	copy.pressed.connect(func(): DisplayServer.clipboard_set(history.visible_text()) if history != null else null)
 	tools.add_child(copy)
 	text_view = RichTextLabel.new()
-	text_view.custom_minimum_size = Vector2(0, 200)
+	text_view.custom_minimum_size = Vector2(0, 165)
 	text_view.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	text_view.bbcode_enabled = false # Names and text cannot inject links/markup.
 	text_view.selection_enabled = true

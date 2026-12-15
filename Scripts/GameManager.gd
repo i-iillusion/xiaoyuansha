@@ -776,7 +776,7 @@ func _create_ui():
 		_history_panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
 		_history_panel.offset_left = -210
 		_history_panel.offset_right = 210
-		_history_panel.offset_top = 122
+		_history_panel.offset_top = 154
 		$UI.add_child(_history_panel)
 		_history_panel.bind(action_history)
 		_action_animation = ActionAnimation.new()
@@ -827,14 +827,14 @@ func _create_ui():
 
 	_phase_pill = Label.new()
 	_phase_pill.name = "PhasePill"
-	_phase_pill.z_index = 45
+	_phase_pill.z_index = 40
 	_phase_pill.visible = false
 	_phase_pill.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_phase_pill.add_theme_font_size_override("font_size", 14)
 	_phase_pill.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP)
 	_phase_pill.offset_left = -160
 	_phase_pill.offset_right = 160
-	_phase_pill.offset_top = 4
+	_phase_pill.offset_top = 120
 	UiTheme.style_pill(_phase_pill, UiTheme.SURFACE_ELEVATED, UiTheme.BORDER_SUBTLE, UiTheme.ACCENT_GOLD)
 	$UI.add_child(_phase_pill)
 

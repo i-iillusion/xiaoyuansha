@@ -46,6 +46,7 @@ func _run() -> void:
 	var initial_top := popup._content.offset_top
 	popup._scroll_by(80.0)
 	check(popup._content.offset_top < initial_top, "PlayerDetailPopup scroll shifts Content upward")
+	check(popup.z_index == 95 and not popup.z_as_relative, "PlayerDetailPopup uses absolute z_index 95")
 	popup.queue_free()
 	dummy.queue_free()
 	await process_frame
@@ -81,6 +82,7 @@ func _run() -> void:
 	root.add_child(selector)
 	await process_frame
 	check(selector._search_edit != null, "CardSelector includes SearchEdit")
+	check(selector.z_index == 90 and not selector.z_as_relative, "CardSelector uses absolute z_index 90")
 	selector._on_search_changed("火杀")
 	await process_frame
 	check(selector.get_node("Panel/Title").text.contains("火杀"), "CardSelector updates title during search")
@@ -110,7 +112,26 @@ func _run() -> void:
 	check(dist_badge.visible and dist_badge.text.begins_with("距:"), "Targeting mode reveals live distance badge on seat cards")
 	game._exit_targeting_mode()
 	check(not dist_badge.visible, "Exiting targeting mode hides distance badge")
+	check(game._detail_popup_root.z_index == 95 and not game._detail_popup_root.z_as_relative, "DetailPopup root uses absolute z_index 95")
+	check(90 > game._history_panel.z_index and 95 > game._history_panel.z_index, "Modals sit strictly above ActionHistoryPanel")
 	game.queue_free()
+	await process_frame
+
+	# 5b. 6-player top-middle seat & history panel never overlap PhasePill
+	GameManager.selected_players = 6
+	GameManager.selected_mode = GameModes.FREE_FOR_ALL
+	var game6 = load("res://Scenes/Game.tscn").instantiate()
+	root.add_child(game6)
+	await process_frame
+	await process_frame
+	var pill_rect: Rect2 = game6._phase_pill.get_global_rect()
+	var pill_clear := true
+	for sp in game6._other_player_panels:
+		if pill_rect.intersects(sp.get_global_rect()):
+			pill_clear = false
+	check(pill_clear, "PhasePill never overlaps top-middle seat in 6-player layout")
+	check(not pill_rect.intersects(game6._history_panel.get_global_rect()), "PhasePill never overlaps ActionHistoryPanel")
+	game6.queue_free()
 	await process_frame
 
 	# 6. LanRoom action dock & lobby preview

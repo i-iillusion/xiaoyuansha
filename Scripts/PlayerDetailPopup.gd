@@ -69,6 +69,8 @@ static func create(parent: Node, player: Player, wine_stacks: int = 0, viewer: P
 	return popup
 
 func _ready():
+	z_index = 95
+	z_as_relative = false
 	_tooltip = $Tooltip
 	_tooltip_label = $Tooltip/Label
 	UiTheme.style_panel(_panel, UiTheme.SURFACE, UiTheme.BORDER_GOLD, 12, 2, 0, 0)
