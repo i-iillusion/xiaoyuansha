@@ -114,6 +114,32 @@ func _run() -> void:
 	check(not dist_badge.visible, "Exiting targeting mode hides distance badge")
 	check(game._detail_popup_root.z_index == 95 and not game._detail_popup_root.z_as_relative, "DetailPopup root uses absolute z_index 95")
 	check(90 > game._history_panel.z_index and 95 > game._history_panel.z_index, "Modals sit strictly above ActionHistoryPanel")
+	game._open_player_detail(game.players[0])
+	await process_frame
+	check(game._detail_popup_root.get_index() > game._history_panel.get_index(), "DetailPopup moves above ActionHistoryPanel in tree input order")
+	for dc in game._detail_popup_root.get_children():
+		dc.queue_free()
+	game._detail_popup_root.visible = false
+	await process_frame
+
+	# 5c. Game-over overlay & history toggle remain non-overlapping and clickable
+	game._game_over = true
+	game._on_game_over("内奸")
+	await process_frame
+	var overlay_btns: Array = game._game_over_overlay.find_children("*", "Button", true, false)
+	var return_btn: Button = overlay_btns.filter(func(b): return b.text == "返回主菜单")[0]
+	var log_btn: Button = overlay_btns.filter(func(b): return b.text == "回看本局日志")[0]
+	check(not game._history_panel.content.visible, "Game-over starts with expanded history collapsed")
+	log_btn.pressed.emit()
+	await process_frame
+	await process_frame
+	check(game._history_panel.content.visible and game._history_panel.z_index > game._game_over_overlay.z_index, "History panel shows above game-over overlay when toggled")
+	check(game._history_panel.get_index() > game._game_over_overlay.get_index(), "History panel moves after overlay in tree order for mouse input")
+	var hist_rect: Rect2 = game._history_panel.get_global_rect()
+	check(not hist_rect.intersects(return_btn.get_global_rect()) and not hist_rect.intersects(log_btn.get_global_rect()), "Expanded history never covers return or log buttons")
+	log_btn.pressed.emit()
+	await process_frame
+	check(not game._history_panel.content.visible, "Second click on history button collapses history")
 	game.queue_free()
 	await process_frame
 

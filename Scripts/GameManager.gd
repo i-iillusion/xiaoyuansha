@@ -22722,8 +22722,11 @@ func _finish_game(winner_identity: String, reason: String):
 func _on_game_over(winner_identity: String):
 	if _game_over_overlay != null and is_instance_valid(_game_over_overlay):
 		_game_over_overlay.queue_free()
+	if _history_panel != null:
+		_history_panel.content.visible = false
+		_history_panel.z_index = 50
 	var overlay = ColorRect.new()
-	overlay.color = Color(0, 0, 0, 0.75)
+	overlay.color = Color(0, 0, 0, 0.78)
 	overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	overlay.mouse_filter = Control.MOUSE_FILTER_STOP
 	overlay.z_index = 300
@@ -22731,8 +22734,11 @@ func _on_game_over(winner_identity: String):
 
 	var vbox = VBoxContainer.new()
 	vbox.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	vbox.alignment = BoxContainer.ALIGNMENT_CENTER
-	vbox.add_theme_constant_override("separation", 24)
+	vbox.offset_top = 28
+	vbox.offset_bottom = -48
+	vbox.alignment = BoxContainer.ALIGNMENT_BEGIN
+	vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vbox.add_theme_constant_override("separation", 18)
 	overlay.add_child(vbox)
 
 	var title = Label.new()
@@ -22747,23 +22753,38 @@ func _on_game_over(winner_identity: String):
 	title.add_theme_color_override("font_color", Color(1, 0.9, 0.5))
 	vbox.add_child(title)
 
+	var spacer = Control.new()
+	spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vbox.add_child(spacer)
+
 	var hbox = HBoxContainer.new()
 	hbox.alignment = BoxContainer.ALIGNMENT_CENTER
+	hbox.add_theme_constant_override("separation", 20)
 	vbox.add_child(hbox)
 
 	var btn = Button.new()
 	btn.text = "返回主菜单"
 	btn.custom_minimum_size = Vector2(200, 52)
+	UiTheme.style_button(btn, Color(0.18, 0.28, 0.42, 0.98), UiTheme.BORDER_GOLD, 10, 18)
 	btn.pressed.connect(_return_to_main_menu.bind(btn))
 	hbox.add_child(btn)
 	if _history_panel != null:
 		var history_button = Button.new()
 		history_button.text = "回看本局日志"
 		history_button.custom_minimum_size = Vector2(200, 52)
+		UiTheme.style_button(history_button, UiTheme.SURFACE_ELEVATED, UiTheme.BORDER_SUBTLE, 10, 18)
 		history_button.pressed.connect(func():
-			_history_panel.z_index = 301
-			_history_panel.content.visible = true
-			_history_panel._changed())
+			if not is_instance_valid(_history_panel):
+				return
+			if not _history_panel.content.visible:
+				_history_panel.z_index = 301
+				_history_panel.move_to_front()
+				_history_panel.content.visible = true
+				_history_panel._changed()
+			else:
+				_history_panel.content.visible = false
+				_history_panel.z_index = 50)
 		hbox.add_child(history_button)
 	$UI.add_child(overlay)
 
@@ -24013,6 +24034,7 @@ func _open_player_detail(player: Player):
 		child.queue_free()
 
 	_detail_popup_root.visible = true
+	_detail_popup_root.move_to_front()
 	var popup = PlayerDetailPopup.create(_detail_popup_root, player, player.wine_attack_bonus(), _local_player(), _mountain_rules_enabled and player == _local_player(), _david_rules_enabled, _paipian_rules_enabled, _spy_rules_enabled, _can_use_sally_turn_skill(player))
 	popup.equip_clicked.connect(_on_detail_equip_clicked.bind(player))
 	popup.skill_clicked.connect(_on_detail_skill_clicked.bind(player))
