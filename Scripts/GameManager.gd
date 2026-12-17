@@ -195,11 +195,17 @@ func _history_hp_changed(value: int, p: Player) -> void:
 
 # LAN keeps the existing authoritative rules; only input ownership changes.
 # Never rotate players/seat indices to make a remote player look like seat zero.
+static var apply_local_response_prefs_on_start: bool = false
+
 var lan_enabled := false
 # Released attached-turn scheduling. Tests may disable it explicitly; generic
 # registry fixtures still require FireDragonState attachment to become actors.
 var _unit_turns_enabled := true
 var lan_roster: Array[Dictionary] = []
+var _lan_bot_seats: Dictionary = {}
+var seat_response_prefs: Dictionary = {}
+var _prefs_btn: Button
+var _prefs_overlay: Control
 var _input_seat := 0
 var _native_unit_board: NativeUnitBoard
 var _seat_banks: Dictionary = {}
@@ -207,7 +213,55 @@ var _bank_owner := 0
 
 func _is_human(p: Player) -> bool:
 	p = ActorIdentity.controller(players, unit_registry, p)
-	return p != null and p.seat_index >= 0 and (lan_enabled or p.seat_index == 0)
+	if p == null or p.seat_index < 0:
+		return false
+	if lan_enabled:
+		return not bool(_lan_bot_seats.get(p.seat_index, false))
+	return p.seat_index == 0
+
+func set_seat_response_prefs(seat: int, prefs: Dictionary) -> void:
+	seat_response_prefs[seat] = ResponsePreferences.sanitize(prefs)
+
+func _seat_pref(p: Player, key: String) -> bool:
+	var ctrl := ActorIdentity.controller(players, unit_registry, p)
+	if ctrl == null or ctrl.seat_index < 0:
+		return false
+	var prefs: Dictionary = seat_response_prefs.get(ctrl.seat_index, {})
+	return bool(prefs.get(key, false))
+
+func _human_benny_commander_for(target: Player) -> Player:
+	for owner in players:
+		if _is_human(owner) and _has_benny_command_for(owner, target) and _can_command_benny_strike(owner):
+			return owner
+	return null
+
+func _human_benny_tom_commander(actor: Player) -> Player:
+	for owner in players:
+		if _is_human(owner) and _benny_can_order_tom_response(owner, actor):
+			return owner
+	return null
+
+func _make_bounded_option_container(parent: VBoxContainer, item_count: int, max_cols: int = 3, max_height: float = 360.0, item_width: float = 190.0, row_height: float = 52.0, h_sep: int = 12, v_sep: int = 10) -> Control:
+	var cols := clampi(item_count, 1, max_cols)
+	var rows := int(ceil(float(maxi(1, item_count)) / float(cols)))
+	var est_height := float(rows) * row_height + float(maxi(0, rows - 1)) * float(v_sep)
+	var est_width := float(cols) * item_width + float(maxi(0, cols - 1)) * float(h_sep) + 28.0
+	var grid := GridContainer.new()
+	grid.columns = cols
+	grid.add_theme_constant_override("h_separation", h_sep)
+	grid.add_theme_constant_override("v_separation", v_sep)
+	if est_height > max_height:
+		var scroll := ScrollContainer.new()
+		scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		scroll.custom_minimum_size = Vector2(minf(est_width + 20.0, 1120.0), max_height)
+		scroll.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		parent.add_child(scroll)
+		grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		scroll.add_child(grid)
+	else:
+		grid.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		parent.add_child(grid)
+	return grid
 
 func _local_player() -> Player:
 	return players[_input_seat if lan_enabled else 0]
@@ -825,6 +879,20 @@ func _create_ui():
 		_lucas_interject_btn.pressed.connect(func(): _perform_lucas_play_interject(_local_player()))
 		_floating_skill_row.add_child(_lucas_interject_btn)
 
+		_prefs_btn = Button.new()
+		_prefs_btn.name = "ResponsePrefsButton"
+		_prefs_btn.text = "⚙ 询问设置"
+		_prefs_btn.z_index = 101
+		_prefs_btn.custom_minimum_size = Vector2(114, 34)
+		_prefs_btn.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
+		_prefs_btn.offset_left = -126
+		_prefs_btn.offset_right = -12
+		_prefs_btn.offset_top = -168
+		_prefs_btn.offset_bottom = -134
+		UiTheme.style_button(_prefs_btn, UiTheme.SURFACE_ELEVATED, UiTheme.BORDER_SUBTLE, 8, 13, 8, 4)
+		_prefs_btn.pressed.connect(_toggle_prefs_overlay)
+		$UI.add_child(_prefs_btn)
+
 	_phase_pill = Label.new()
 	_phase_pill.name = "PhasePill"
 	_phase_pill.z_index = 40
@@ -1372,12 +1440,20 @@ func start_game():
 		_update_debug("人数/模式尚未支持，或对局已经启动")
 		return
 	var assigned_generals: Array[String] = []
+	_lan_bot_seats.clear()
 	if lan_enabled:
 		if lan_roster.size() != player_count: return
-		for entry in lan_roster:
+		for i in lan_roster.size():
+			var entry: Dictionary = lan_roster[i]
 			if typeof(entry.get("name")) != TYPE_STRING or typeof(entry.get("general")) != TYPE_STRING: return
 			assigned_generals.append(entry.general)
-	elif random_general:
+			if bool(entry.get("bot", false)):
+				_lan_bot_seats[i] = true
+	elif apply_local_response_prefs_on_start:
+		apply_local_response_prefs_on_start = false
+		ResponsePreferences.reset_session_mutes()
+		set_seat_response_prefs(0, ResponsePreferences.current())
+	if not lan_enabled and random_general:
 		assigned_generals = GeneralData.draw_unique_random_generals(player_count)
 		if assigned_generals.size() != player_count:
 			_update_debug("可用武将不足，无法在不重复武将的条件下开始 %d 人局" % player_count)
@@ -1993,7 +2069,7 @@ func _run_judgment_cards(p: Player, granted: bool, deferred: Array[CardBase] = [
 			# not the delayed card's original source. A mountain's initial
 			# response admits both sides; character judgments use its region.
 			var region: Player = null if _is_mountain_body(p) else p
-			nullified = await _ask_nullification_chain_result("%s的【%s】即将生效，是否打出一张【无懈可击】？" % [p.player_name, card.card_name], valid, p, region, _new_peter_trick_scope(null,[p]), card.judgment_nullification_count, card.judgment_unrespondable)
+			nullified = await _ask_nullification_chain_result("%s的【%s】即将生效，是否打出一张【无懈可击】？" % [p.player_name, card.card_name], valid, p, region, _new_peter_trick_scope(null,[p]), card.judgment_nullification_count, card.judgment_unrespondable, "judgment")
 			if nullified == NullificationOutcome.INVALIDATED or not valid.call():
 				return false
 		p.judgment_cards.erase(card)
@@ -3167,7 +3243,8 @@ func _run_ai_play(actor: Player):
 	await get_tree().process_frame
 	var offered_benny_orders: Array = []
 	var offered_lucas_interjects: Array = []
-	if not lan_enabled:
+	var allow_ai_turn_interject := not lan_enabled or not _lan_bot_seats.is_empty()
+	if allow_ai_turn_interject:
 		await _offer_solo_benny_play_orders(offered_benny_orders, valid)
 		await _offer_solo_lucas_play_interjects(offered_lucas_interjects, valid)
 	# Strategy only: heal self before cards when injured; normal skill eligibility
@@ -3200,7 +3277,7 @@ func _run_ai_play(actor: Player):
 			if TargetIdentity.resolve_live(players, unit_registry, action.target) != target: return false
 			return get_trick_targets(actor, int(action.sub)).has(target) if int(action.sub) in TARGET_TRICKS \
 				else _get_strike_targets(actor).has(target)
-		if not lan_enabled:
+		if allow_ai_turn_interject:
 			await _offer_solo_benny_play_orders(offered_benny_orders, valid)
 			await _offer_solo_lucas_play_interjects(offered_lucas_interjects, valid)
 		return await ai_pacer.before_action(self, valid, eligible)
@@ -6687,7 +6764,7 @@ func _resolve_paid_aoe(p: Player, required_sub: CardData.CardSubType, card_name:
 			continue
 
 		# 无懈可击：效果即将对目标生效前，询问所有角色
-		var nullified = await _ask_nullification_chain_result("%s的【%s】即将对 %s 生效，是否打出一张【无懈可击】？" % [p.player_name, card_name, target.player_name], Callable(), p, target, peter_scope, 0, _is_philipp_unrespondable(actions))
+		var nullified = await _ask_nullification_chain_result("%s的【%s】即将对 %s 生效，是否打出一张【无懈可击】？" % [p.player_name, card_name, target.player_name], Callable(), p, target, peter_scope, 0, _is_philipp_unrespondable(actions), "group")
 		if nullified == NullificationOutcome.INVALIDATED:
 			_abandon_card_actions(actions)
 			return
@@ -6878,7 +6955,7 @@ func _ask_basic_card_response_result(p: Player, expected: CardData.CardSubType, 
 		accepted = bool(answer)
 	else:
 		var ordered := 0
-		if expected == CardData.CardSubType.DODGE and not lan_enabled:
+		if expected == CardData.CardSubType.DODGE and _human_benny_commander_for(p) != null:
 			var current = func():
 				return not _game_over and generation == _dying_lifecycle_generation \
 					and revision == turn_manager.get_context_revision() and _has_character_body(p) \
@@ -7058,7 +7135,7 @@ func _resolve_paid_peach_garden(p: Player, actions: Array[CardActionEvent], revi
 		if jb_pg == 1:
 			continue
 		# 无懈可击：效果即将对目标生效前
-		var nullified = await _ask_nullification_chain_result("%s的【桃园结义】即将对 %s 生效，是否打出一张【无懈可击】？" % [p.player_name, target.player_name], Callable(), p, target, peter_scope, 0, _is_philipp_unrespondable(actions))
+		var nullified = await _ask_nullification_chain_result("%s的【桃园结义】即将对 %s 生效，是否打出一张【无懈可击】？" % [p.player_name, target.player_name], Callable(), p, target, peter_scope, 0, _is_philipp_unrespondable(actions), "group")
 		if nullified == NullificationOutcome.INVALIDATED or _game_over or generation != _dying_lifecycle_generation or revision != turn_manager.get_context_revision():
 			_abandon_card_actions(actions)
 			return
@@ -7144,7 +7221,7 @@ func _resolve_paid_harvest(p: Player, actions: Array[CardActionEvent], revision:
 		if jb_hv == 1:
 			continue
 		# 无懈可击：效果即将对目标生效前
-		var nullified = await _ask_nullification_chain_result("%s的【五谷丰登】即将对 %s 生效，是否打出一张【无懈可击】？" % [p.player_name, target.player_name], Callable(), p, target, peter_scope, 0, _is_philipp_unrespondable(actions))
+		var nullified = await _ask_nullification_chain_result("%s的【五谷丰登】即将对 %s 生效，是否打出一张【无懈可击】？" % [p.player_name, target.player_name], Callable(), p, target, peter_scope, 0, _is_philipp_unrespondable(actions), "group")
 		if nullified == NullificationOutcome.INVALIDATED or _game_over or generation != _dying_lifecycle_generation or revision != turn_manager.get_context_revision():
 			_abandon_card_actions(actions)
 			return
@@ -7230,7 +7307,7 @@ func _resolve_paid_disarm(p: Player, actions: Array[CardActionEvent], revision: 
 		if jb_dis == 1:
 			continue
 		# 无懈可击：效果即将对目标生效前
-		var nullified = await _ask_nullification_chain_result("%s的【卸甲归田】即将对 %s 生效，是否打出一张【无懈可击】？" % [p.player_name, target.player_name], Callable(), p, target, peter_scope, 0, _is_philipp_unrespondable(actions))
+		var nullified = await _ask_nullification_chain_result("%s的【卸甲归田】即将对 %s 生效，是否打出一张【无懈可击】？" % [p.player_name, target.player_name], Callable(), p, target, peter_scope, 0, _is_philipp_unrespondable(actions), "group")
 		if nullified == NullificationOutcome.INVALIDATED or _game_over or generation != _dying_lifecycle_generation or revision != turn_manager.get_context_revision():
 			_abandon_card_actions(actions)
 			return
@@ -7477,17 +7554,21 @@ func _show_borrowed_extra_targets(second: Player, candidates: Array, allowed: Ca
 	if can_cancel: timeout_hint = "超时放弃用牌"
 	label.text = "【%s·方天】固定目标：%s；可勾选追加目标，%s" % [skill_name, second.player_name, timeout_hint]
 	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	label.custom_minimum_size = Vector2(540, 36)
 	box.add_child(label)
+	var grid := _make_bounded_option_container(box, candidates.size(), 2, 340.0, 240.0, 44.0, 14, 8)
 	for target in candidates:
 		var button = CheckButton.new()
 		button.text = target.player_name
+		button.custom_minimum_size = Vector2(220, 38)
 		button.button_pressed = target == second
 		button.disabled = target == second
 		button.toggled.connect(func(on):
 			if answer.settled or not allowed.call(): return
 			if on and not selected.has(target): selected.append(target)
 			elif not on and target != second: selected.erase(target))
-		box.add_child(button)
+		grid.add_child(button)
 	var confirm = Button.new()
 	confirm.text = "确认出杀"
 	confirm.pressed.connect(answer.submit.bind(0), CONNECT_ONE_SHOT)
@@ -7570,7 +7651,7 @@ func _settle_borrowed_sword(user: Player, first: Player, second: Player, actions
 		_sync_all_ui()
 		return
 	var mandatory_strike = _is_philipp_unrespondable(actions)
-	var nullified = await _ask_nullification_chain_result("%s的【借刀杀人】即将对 %s 生效，是否无懈？" % [user.player_name, first.player_name], valid, user, first, _new_peter_trick_scope(user,[first,second]), 0, mandatory_strike)
+	var nullified = await _ask_nullification_chain_result("%s的【借刀杀人】即将对 %s 生效，是否无懈？" % [user.player_name, first.player_name], valid, user, first, _new_peter_trick_scope(user,[first,second]), 0, mandatory_strike, "single")
 	if nullified == NullificationOutcome.INVALIDATED or not valid.call():
 		_abandon_card_actions(actions)
 		return
@@ -8288,7 +8369,7 @@ func _resolve_paid_steal(attacker: Player, target: Player, is_snatch: bool, zone
 			return
 
 	# 无懈可击：效果即将对目标生效前
-	var nullified = await _ask_nullification_chain_result("%s的【%s】即将对 %s 生效，是否打出一张【无懈可击】？" % [attacker.player_name, card_name, target.player_name], valid, attacker, target, {}, 0, _is_philipp_unrespondable(actions))
+	var nullified = await _ask_nullification_chain_result("%s的【%s】即将对 %s 生效，是否打出一张【无懈可击】？" % [attacker.player_name, card_name, target.player_name], valid, attacker, target, {}, 0, _is_philipp_unrespondable(actions), "single")
 	if nullified == NullificationOutcome.INVALIDATED:
 		_abandon_card_actions(actions)
 		return
@@ -8819,19 +8900,17 @@ func _show_equip_picker(target: Player, slots: Array[String], title: String = "�
 	label.custom_minimum_size = Vector2(500, 60)
 	vbox.add_child(label)
 
-	var hbox = HBoxContainer.new()
-	hbox.alignment = BoxContainer.ALIGNMENT_CENTER
-	hbox.add_theme_constant_override("separation", 20)
-	vbox.add_child(hbox)
+	var container := _make_bounded_option_container(vbox, candidates.size(), 3, 360.0, 200.0, 52.0, 16, 12)
 
 	for i in candidates.size():
 		var slot = candidates[i]
 		var btn = Button.new()
 		var sub = target.equipment[slot]
 		btn.text = "%s：%s" % [Player.slot_display_name(slot), CardData.get_type_name(sub)]
-		btn.custom_minimum_size = Vector2(160, 44)
+		btn.custom_minimum_size = Vector2(180, 44)
+		btn.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		btn.pressed.connect(func(): answer.submit(i), CONNECT_ONE_SHOT)
-		hbox.add_child(btn)
+		container.add_child(btn)
 
 	var cancel_btn = Button.new()
 	cancel_btn.text = "取消"
@@ -8883,18 +8962,16 @@ func _show_mount_replace_picker(p: Player, allowed: Callable = Callable()) -> St
 	label.custom_minimum_size = Vector2(500, 60)
 	vbox.add_child(label)
 
-	var hbox = HBoxContainer.new()
-	hbox.alignment = BoxContainer.ALIGNMENT_CENTER
-	hbox.add_theme_constant_override("separation", 20)
-	vbox.add_child(hbox)
+	var container := _make_bounded_option_container(vbox, candidates.size(), 3, 340.0, 190.0, 52.0, 16, 12)
 
 	for i in candidates.size():
 		var slot = candidates[i]
 		var btn = Button.new()
 		btn.text = "%s：%s" % [Player.slot_display_name(slot), CardData.get_type_name(p.equipment[slot])]
-		btn.custom_minimum_size = Vector2(160, 44)
+		btn.custom_minimum_size = Vector2(175, 44)
+		btn.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		btn.pressed.connect(func(): answer.submit(i), CONNECT_ONE_SHOT)
-		hbox.add_child(btn)
+		container.add_child(btn)
 
 	var cancel_btn = Button.new()
 	cancel_btn.text = "取消"
@@ -9092,11 +9169,14 @@ func _confirm_tom_fanpeng(actor: Player, source: Player, effect: String, current
 			["发动", "放弃"], valid, false, STEP_SECONDS, [], false, true, actor)
 	else:
 		var ordered := 0
-		if not lan_enabled and _benny_can_order_tom_response(_local_player(), actor):
-			var benny = _local_player()
+		var benny = _human_benny_tom_commander(actor)
+		if benny != null:
+			var prev_seat := _input_seat
 			var command_valid = func(): return valid.call() and _benny_can_order_tom_response(benny, actor)
+			_set_input_player(benny)
 			var order = await _show_choice_popup("【信徒】命令 %s 发动【我是朱凡芃】？" % actor.player_name,
 				["命令发动"], command_valid)
+			_input_seat = prev_seat
 			if order == CHOICE_INVALID or not current.call(): return CHOICE_INVALID
 			if order == 0:
 				ordered = await _run_steve_borrowed_effect(benny, "信徒", _authorize_benny_tom_order.bind(benny, actor, valid))
@@ -9674,18 +9754,16 @@ func _show_mount_discard_picker(p: Player, allowed: Callable = Callable()) -> St
 	label.custom_minimum_size = Vector2(500, 60)
 	vbox.add_child(label)
 
-	var hbox = HBoxContainer.new()
-	hbox.alignment = BoxContainer.ALIGNMENT_CENTER
-	hbox.add_theme_constant_override("separation", 20)
-	vbox.add_child(hbox)
+	var container := _make_bounded_option_container(vbox, slots.size(), 3, 340.0, 190.0, 52.0, 16, 12)
 
 	for index in slots.size():
 		var slot = slots[index]
 		var btn = Button.new()
 		btn.text = "%s：%s" % [Player.slot_display_name(slot), CardData.get_type_name(p.equipment[slot])]
-		btn.custom_minimum_size = Vector2(160, 44)
+		btn.custom_minimum_size = Vector2(175, 44)
+		btn.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		btn.pressed.connect(func(): answer.submit(index))
-		hbox.add_child(btn)
+		container.add_child(btn)
 
 	var result = await _wait_choice_prompt(overlay, answer, valid, false)
 	if result < 0 or result >= slots.size() or not valid.call():
@@ -9871,7 +9949,7 @@ func _resolve_paid_iron_chain(p: Player, targets: Array[Player], actions: Array[
 		if jb_ic == 1:
 			continue
 		# 无懈可击：效果即将对目标生效前
-		var nullified = await _ask_nullification_chain_result("%s的【铁索连环】即将对 %s 生效，是否打出一张【无懈可击】？" % [p.player_name, t.player_name], Callable(), p, t, peter_scope, 0, _is_philipp_unrespondable(actions))
+		var nullified = await _ask_nullification_chain_result("%s的【铁索连环】即将对 %s 生效，是否打出一张【无懈可击】？" % [p.player_name, t.player_name], Callable(), p, t, peter_scope, 0, _is_philipp_unrespondable(actions), "single")
 		if nullified == NullificationOutcome.INVALIDATED or _game_over or generation != _dying_lifecycle_generation or revision != turn_manager.get_context_revision():
 			_abandon_card_actions(actions)
 			return
@@ -9962,7 +10040,7 @@ func _play_duel(attacker: Player, target: Player, ignore_distance: bool = false,
 	# 但目标为杰基·斯特朗时发起者仍须先按【霸王】打出两张杀，打出后杰基不可反杀或无懈。
 	if not unrespondable:
 		# 无懈可击：决斗即将对目标生效前
-		var nullified = await _ask_nullification_chain_result("%s的【决斗】即将对 %s 生效，是否打出一张【无懈可击】？" % [attacker.player_name, target.player_name], Callable(), attacker, target)
+		var nullified = await _ask_nullification_chain_result("%s的【决斗】即将对 %s 生效，是否打出一张【无懈可击】？" % [attacker.player_name, target.player_name], Callable(), attacker, target, {}, 0, false, "single")
 		if nullified == NullificationOutcome.INVALIDATED:
 			return CHOICE_INVALID
 		if nullified == NullificationOutcome.NULLIFIED:
@@ -10309,13 +10387,33 @@ func _prepare_peter_nullification(trick: Dictionary, response_scope: Dictionary,
 			_history_event("skill","%s 发动【关你屁事】：所选角色不能对本张牌使用无懈" % owner.player_name,owner,choice.selected)
 	return 0
 
-func _ask_nullification_chain_result(desc: String, allowed: Callable = Callable(), first_origin: Player = null, first_region: Player = null, peter_scope: Dictionary = {}, judgment_count: int = 0, disable_response: bool = false) -> NullificationOutcome:
+func _should_skip_nullification_prompt(p: Player, pref_meta: Dictionary) -> bool:
+	if _seat_pref(p, "mute_all_nullification"):
+		return true
+	if pref_meta.is_empty() or int(pref_meta.get("depth", 0)) > 0 or int(pref_meta.get("paid", 0)) > 0:
+		return false
+	var kind := str(pref_meta.get("kind", ""))
+	if kind != "single" and kind != "group":
+		return false
+	var orig: Player = pref_meta.get("origin")
+	var reg: Player = pref_meta.get("region")
+	var ctrl_p := ActorIdentity.controller(players, unit_registry, p)
+	if orig == null or ActorIdentity.controller(players, unit_registry, orig) != ctrl_p:
+		return false
+	if kind == "single":
+		if reg != null and ActorIdentity.controller(players, unit_registry, reg) == ctrl_p:
+			return false
+		return _seat_pref(p, "skip_self_single_trick_nullification")
+	return _seat_pref(p, "skip_self_group_trick_nullification")
+
+func _ask_nullification_chain_result(desc: String, allowed: Callable = Callable(), first_origin: Player = null, first_region: Player = null, peter_scope: Dictionary = {}, judgment_count: int = 0, disable_response: bool = false, trick_kind: String = "") -> NullificationOutcome:
 	if disable_response: return NullificationOutcome.PASSED
 	# Immediate tricks use the original user's boost. A judgment supplies
 	# the original card's stored count because its origin is the holder.
 	var required = judgment_count if judgment_count > 0 else _sally_response_count(first_origin)
 	var pending := false
 	var paid_in_group := 0
+	var chain_depth := 0
 	var prior_counter: CardActionEvent
 	var actions: Array[CardActionEvent] = []
 	var round_desc: String = desc
@@ -10339,7 +10437,8 @@ func _ask_nullification_chain_result(desc: String, allowed: Callable = Callable(
 		var prompt = round_desc
 		if required > 1:
 			prompt += "\n【抽烟】本组需%d张无懈，已打出%d张" % [required, paid_in_group]
-		var reply = await _ask_nullification_round_result(prompt, allowed, scope, prior_counter)
+		var pref_meta := {"origin": first_origin, "region": first_region, "kind": trick_kind, "depth": chain_depth, "paid": paid_in_group}
+		var reply = await _ask_nullification_round_result(prompt, allowed, scope, prior_counter, pref_meta)
 		if reply.get("card_action") is CardActionEvent:
 			actions.append(reply.card_action)
 		if reply.outcome == NullificationOutcome.INVALIDATED or _game_over or revision != turn_manager.get_context_revision() or generation != _dying_lifecycle_generation:
@@ -10369,6 +10468,7 @@ func _ask_nullification_chain_result(desc: String, allowed: Callable = Callable(
 		if paid_in_group == required:
 			pending = not pending
 			paid_in_group = 0
+			chain_depth += 1
 			if not scope.is_empty():
 				scope.region = _retained_effect_anchor(reply.actor)
 			round_desc = "%s完成了本组【无懈可击】，是否反无懈？" % reply.actor_name if required > 1 else "%s打出了1张【无懈可击】，是否打出一张【无懈可击】？" % reply.actor_name
@@ -10467,7 +10567,7 @@ func _pay_steve_review_counter(p: Player, card: CardBase, round_id: int, valid: 
 	_history_event("skill", "%s 发动【复习】" % p.player_name, p)
 	return await _settle_paid_nullification(p, card, false, false, valid_after_payment)
 
-func _ask_nullification_round_result(desc: String, allowed: Callable = Callable(), scope: Dictionary = {}, prior: CardActionEvent = null) -> Dictionary:
+func _ask_nullification_round_result(desc: String, allowed: Callable = Callable(), scope: Dictionary = {}, prior: CardActionEvent = null, pref_meta: Dictionary = {}) -> Dictionary:
 	var revision = turn_manager.get_context_revision()
 	var generation = _dying_lifecycle_generation
 	var valid = func():
@@ -10499,8 +10599,11 @@ func _ask_nullification_round_result(desc: String, allowed: Callable = Callable(
 		var has_hand = HandPayment.has_card(p, CardData.CardSubType.NULLIFICATION) or not shared_options.is_empty()
 		var played = "skip"
 		if _is_human(p):
-			_set_input_player(p)
-			played = await _show_nullification_prompt(desc, p, responder_valid)
+			if _should_skip_nullification_prompt(p, pref_meta):
+				played = "skip"
+			else:
+				_set_input_player(p)
+				played = await _show_nullification_prompt(desc, p, responder_valid)
 		else:
 			var options: Array = [CardData.CardSubType.NULLIFICATION] if has_hand or not _farming_nullification_choices(p).is_empty() else []
 			if await _choose_ai_response(p, "nullification", options, {"description": desc}) == CardData.CardSubType.NULLIFICATION:
@@ -11811,7 +11914,7 @@ func _can_open_lucas_play_interject(lucas: Player, solo_ai_turn: bool = false) -
 	if not _choice_prompt_stack.is_empty() or _cancel_target_btn.visible or _active_play_selector() != null:
 		return false
 	if solo_ai_turn:
-		if lan_enabled or _play_skill_execution_busy() or _detail_popup_root.visible:
+		if (lan_enabled and _lan_bot_seats.is_empty()) or _play_skill_execution_busy() or _detail_popup_root.visible:
 			return false
 	else:
 		if not _end_play_btn.visible or not _can_pause_idle_play_for_gang():
@@ -11828,6 +11931,8 @@ func _offer_solo_lucas_play_interjects(previous: Array, valid: Callable) -> void
 		if not valid.call():
 			return
 		if body == current_actor or not _lucas_can_interject_now(body):
+			continue
+		if lan_enabled and not _is_human(body):
 			continue
 		while valid.call() and _can_open_lucas_play_interject(body, true):
 			var candidates := _lucas_interject_candidates(body)
@@ -13280,6 +13385,8 @@ func _maybe_ask_reveal() -> int:
 	for owner in players:
 		if not _is_human(owner) or not _has_sao_skill(owner) or not owner.has_hidden_equip():
 			continue
+		if not _sao_reveal_override.is_valid() and _seat_pref(owner, "skip_auto_sao_reveal_prompt"):
+			continue
 		var revealed = await _offer_sao_reveal_after_action(owner)
 		if revealed == CHOICE_INVALID: return CHOICE_INVALID
 		if revealed == 1: result = 1
@@ -13870,16 +13977,11 @@ func _show_choice_popup(title: String, buttons: Array, allowed: Callable = Calla
 	vbox.add_child(label)
 
 	var button_parent: Container
-	if scroll_options:
-		var scroll = ScrollContainer.new()
-		scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-		scroll.custom_minimum_size = Vector2(540, 264)
-		scroll.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-		vbox.add_child(scroll)
-		var rows = VBoxContainer.new()
-		rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		scroll.add_child(rows)
-		button_parent = rows
+	if scroll_options or buttons.size() > 4:
+		var max_cols := 1 if scroll_options else mini(3, buttons.size())
+		var item_w := 520.0 if scroll_options else 210.0
+		var max_h := 264.0 if scroll_options else 360.0
+		button_parent = _make_bounded_option_container(vbox, buttons.size(), max_cols, max_h, item_w, 50.0, 12, 10)
 	else:
 		var hbox = HBoxContainer.new()
 		hbox.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -13890,7 +13992,8 @@ func _show_choice_popup(title: String, buttons: Array, allowed: Callable = Calla
 	for i in buttons.size():
 		var btn = Button.new()
 		btn.text = buttons[i]
-		btn.custom_minimum_size = Vector2(190, 44)
+		btn.custom_minimum_size = Vector2(490 if scroll_options else 190, 44)
+		btn.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		btn.pressed.connect(answer.submit.bind(i), CONNECT_ONE_SHOT)
 		button_parent.add_child(btn)
 
@@ -13931,19 +14034,41 @@ func _show_sao_reveal_picker(texts: Array, allowed: Callable = Callable(), title
 	label.custom_minimum_size = Vector2(540, 40)
 	vbox.add_child(label)
 
+	var search := LineEdit.new()
+	search.placeholder_text = "搜索装备牌名..."
+	search.custom_minimum_size = Vector2(360, 38)
+	search.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	UiTheme.style_line_edit(search)
+	vbox.add_child(search)
+
+	var scroll := ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.custom_minimum_size = Vector2(680, 360)
+	scroll.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	vbox.add_child(scroll)
+
 	var grid = GridContainer.new()
 	grid.columns = 4
 	grid.add_theme_constant_override("h_separation", 10)
 	grid.add_theme_constant_override("v_separation", 10)
-	grid.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	vbox.add_child(grid)
+	grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(grid)
 
+	var buttons: Array[Button] = []
 	for i in texts.size():
 		var btn = Button.new()
 		btn.text = texts[i]
 		btn.custom_minimum_size = Vector2(150, 40)
+		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		btn.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		btn.pressed.connect(answer.submit.bind(i), CONNECT_ONE_SHOT)
 		grid.add_child(btn)
+		buttons.append(btn)
+
+	search.text_changed.connect(func(q: String):
+		var needle := q.strip_edges().to_lower()
+		for b in buttons:
+			b.visible = needle.is_empty() or b.text.to_lower().contains(needle))
 
 	var cancel_btn = Button.new()
 	cancel_btn.text = "取消"
@@ -16215,7 +16340,9 @@ func _consume_benny_dodge_order(source: Player, target: Player) -> void:
 	_public_result("%s 命令 %s 打出【闪】" % [source.player_name, target.player_name])
 
 func _offer_solo_benny_dodge_order(target: Player, allowed: Callable) -> int:
-	var source = _local_player()
+	var source := _human_benny_commander_for(target)
+	if source == null:
+		return 0
 	return await _run_steve_borrowed_effect(source, "信徒", _offer_solo_benny_dodge_order_effect.bind(source, target, allowed))
 
 func _offer_solo_benny_dodge_order_effect(source: Player, target: Player, allowed: Callable) -> int:
@@ -16226,7 +16353,10 @@ func _offer_solo_benny_dodge_order_effect(source: Player, target: Player, allowe
 		return allowed.call() and _can_command_benny_strike(source) and source.general_reset_revision == reset \
 			and _has_benny_command_for(source, target)
 	var offered = func(): return current.call() and _benny_can_order_dodge(source, target)
+	var prev_seat := _input_seat
+	_set_input_player(source)
 	var pick = await _show_choice_popup("【信徒】%s 可以出闪" % target.player_name, ["命令信徒出闪"], offered)
+	_input_seat = prev_seat
 	if not allowed.call(): return CHOICE_INVALID
 	if pick < 0 or not offered.call(): return 0
 	var intercepted = await _check_christine_ei(source, "信徒")
@@ -16310,7 +16440,7 @@ func _can_open_benny_strike_order(source: Player, solo_ai_turn: bool = false) ->
 		return false
 	if solo_ai_turn:
 		var actor = _play_actor()
-		if lan_enabled or source != _local_player() or _is_human(actor) or not _can_use_play_skill(actor) \
+		if (lan_enabled and _lan_bot_seats.is_empty()) or not _is_human(source) or _is_human(actor) or not _can_use_play_skill(actor) \
 				or _play_skill_execution_busy() or _detail_popup_root.visible:
 			return false
 	elif not _end_play_btn.visible or not _can_pause_idle_play_for_gang():
@@ -16318,12 +16448,14 @@ func _can_open_benny_strike_order(source: Player, solo_ai_turn: bool = false) ->
 	return not _benny_strike_orders(source).is_empty()
 
 func _offer_solo_benny_play_orders(previous: Array, valid: Callable) -> void:
-	var source = _local_player()
-	while valid.call() and _can_open_benny_strike_order(source, true):
-		var options = _benny_strike_orders(source)
-		if options == previous: return
-		previous.assign(options)
-		if not await _perform_benny_strike_order(source, true): return
+	for source in players:
+		if not _is_human(source):
+			continue
+		while valid.call() and _can_open_benny_strike_order(source, true):
+			var options = _benny_strike_orders(source)
+			if options == previous: break
+			previous.assign(options)
+			if not await _perform_benny_strike_order(source, true): break
 
 func _perform_benny_strike_order(source: Player, solo_ai_turn: bool = false) -> bool:
 	return await _run_steve_borrowed_effect(source, "信徒", _perform_benny_strike_order_effect.bind(source, solo_ai_turn))
@@ -16824,10 +16956,10 @@ func _show_tim_penalty_target_picker(candidates: Array[Player], allowed: Callabl
 	overlay.z_index = 140
 	var vbox = VBoxContainer.new()
 	vbox.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
-	vbox.offset_left = -300
-	vbox.offset_top = -220
-	vbox.offset_right = 300
-	vbox.offset_bottom = 220
+	vbox.offset_left = -310
+	vbox.offset_top = -240
+	vbox.offset_right = 310
+	vbox.offset_bottom = 240
 	vbox.add_theme_constant_override("separation", 10)
 	overlay.add_child(vbox)
 	var title = Label.new()
@@ -16840,11 +16972,7 @@ func _show_tim_penalty_target_picker(candidates: Array[Player], allowed: Callabl
 	confirm_btn.custom_minimum_size = Vector2(200, 40)
 	confirm_btn.disabled = true
 	confirm_btn.text = "确认（已选0名）"
-	var grid = GridContainer.new()
-	grid.columns = 2
-	grid.add_theme_constant_override("h_separation", 8)
-	grid.add_theme_constant_override("v_separation", 8)
-	vbox.add_child(grid)
+	var grid := _make_bounded_option_container(vbox, candidates.size(), 2, 320.0, 260.0, 44.0, 8, 8)
 	for i in candidates.size():
 		var btn = Button.new()
 		btn.toggle_mode = true
@@ -20506,18 +20634,16 @@ func _ask_lanzhonghou_mount_slot(target: Player, slots: Array[String], title: St
 	label.custom_minimum_size = Vector2(540, 40)
 	vbox.add_child(label)
 
-	var hbox = HBoxContainer.new()
-	hbox.alignment = BoxContainer.ALIGNMENT_CENTER
-	hbox.add_theme_constant_override("separation", 14)
-	vbox.add_child(hbox)
+	var container := _make_bounded_option_container(vbox, options.size(), 3, 340.0, 175.0, 52.0, 14, 12)
 
 	for index in options.size():
 		var slot = options[index]
 		var btn = Button.new()
 		btn.text = "%s：%s" % [Player.slot_display_name(slot), CardData.get_type_name(target.equipment[slot]) if target.equipment.has(slot) else "空槽"]
-		btn.custom_minimum_size = Vector2(140, 44)
+		btn.custom_minimum_size = Vector2(160, 44)
+		btn.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		btn.pressed.connect(func(): answer.submit(index), CONNECT_ONE_SHOT)
-		hbox.add_child(btn)
+		container.add_child(btn)
 
 	var cancel_btn = Button.new()
 	cancel_btn.text = "取消"
@@ -21197,21 +21323,16 @@ func _show_calamity_target_picker(source: Player, allowed: Callable = Callable()
 	label.custom_minimum_size = Vector2(600, 80)
 	vbox.add_child(label)
 
-	var hbox = HBoxContainer.new()
-	hbox.alignment = BoxContainer.ALIGNMENT_CENTER
-	hbox.add_theme_constant_override("separation", 20)
-	vbox.add_child(hbox)
-
 	for p in players:
-		if p == source or not p.is_alive():
-			continue
+		if p != source and p.is_alive():
+			candidates.append(p)
+	var container := _make_bounded_option_container(vbox, candidates.size(), 4, 340.0, 160.0, 52.0, 16, 12)
+	for index in candidates.size():
 		var btn = Button.new()
-		btn.text = p.player_name
-		btn.custom_minimum_size = Vector2(140, 44)
-		var index = candidates.size()
-		candidates.append(p)
+		btn.text = candidates[index].player_name
+		btn.custom_minimum_size = Vector2(145, 44)
 		btn.pressed.connect(func(): answer.submit(index), CONNECT_ONE_SHOT)
-		hbox.add_child(btn)
+		container.add_child(btn)
 
 	var cancel_btn = Button.new()
 	cancel_btn.text = "取消"
@@ -21311,21 +21432,16 @@ func _show_calamity_robe_target_picker(victim: Player, allowed: Callable = Calla
 	label.custom_minimum_size = Vector2(600, 80)
 	vbox.add_child(label)
 
-	var hbox = HBoxContainer.new()
-	hbox.alignment = BoxContainer.ALIGNMENT_CENTER
-	hbox.add_theme_constant_override("separation", 20)
-	vbox.add_child(hbox)
-
 	for p in players:
-		if p == victim or not p.is_alive():
-			continue
+		if p != victim and p.is_alive():
+			candidates.append(p)
+	var container := _make_bounded_option_container(vbox, candidates.size(), 4, 340.0, 160.0, 52.0, 16, 12)
+	for index in candidates.size():
 		var btn = Button.new()
-		var index = candidates.size()
-		candidates.append(p)
-		btn.text = p.player_name
-		btn.custom_minimum_size = Vector2(140, 44)
+		btn.text = candidates[index].player_name
+		btn.custom_minimum_size = Vector2(145, 44)
 		btn.pressed.connect(func(): answer.submit(index), CONNECT_ONE_SHOT)
-		hbox.add_child(btn)
+		container.add_child(btn)
 
 	var cancel_btn = Button.new()
 	cancel_btn.text = "取消"
@@ -21464,21 +21580,16 @@ func _show_mule_target_picker(p: Player, is_minus: bool, allowed: Callable = Cal
 	label.custom_minimum_size = Vector2(600, 80)
 	vbox.add_child(label)
 
-	var hbox = HBoxContainer.new()
-	hbox.alignment = BoxContainer.ALIGNMENT_CENTER
-	hbox.add_theme_constant_override("separation", 20)
-	vbox.add_child(hbox)
-
 	for pl in players:
-		if pl == p or not pl.is_alive():
-			continue
+		if pl != p and pl.is_alive():
+			candidates.append(pl)
+	var container := _make_bounded_option_container(vbox, candidates.size(), 4, 340.0, 160.0, 52.0, 16, 12)
+	for index in candidates.size():
 		var btn = Button.new()
-		var index = candidates.size()
-		candidates.append(pl)
-		btn.text = pl.player_name
-		btn.custom_minimum_size = Vector2(140, 44)
+		btn.text = candidates[index].player_name
+		btn.custom_minimum_size = Vector2(145, 44)
 		btn.pressed.connect(func(): answer.submit(index), CONNECT_ONE_SHOT)
-		hbox.add_child(btn)
+		container.add_child(btn)
 
 	var cancel_btn = Button.new()
 	cancel_btn.text = "取消"
@@ -21523,13 +21634,15 @@ func _show_mule_replace_picker(target: Player, allowed: Callable) -> String:
 	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	label.add_theme_font_size_override("font_size", 22)
 	vbox.add_child(label)
+	var container := _make_bounded_option_container(vbox, slots.size(), 3, 340.0, 225.0, 52.0, 14, 12)
 	for index in slots.size():
 		var slot = slots[index]
 		var button = Button.new()
 		button.text = "%s：%s" % [Player.slot_display_name(slot), CardData.get_type_name(target.equipment[slot])]
-		button.custom_minimum_size = Vector2(220, 44)
+		button.custom_minimum_size = Vector2(210, 44)
+		button.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		button.pressed.connect(func(): answer.submit(index), CONNECT_ONE_SHOT)
-		vbox.add_child(button)
+		container.add_child(button)
 	var selected = await _wait_choice_prompt(overlay, answer, allowed, false)
 	return slots[selected] if selected >= 0 and selected < slots.size() and allowed.call() else ""
 
@@ -21832,8 +21945,12 @@ func _maybe_sacrifice_result(_source: Player, target: Player, amount: int, _elem
 		if _sacrifice_actor_override.is_valid():
 			play = "card" if await _sacrifice_actor_override.call(p, target, amount) else "skip"
 		elif _is_human(p):
-			_set_input_player(p)
-			play = await _show_sacrifice_prompt(target, amount, responder_valid, p)
+			var same_sac_source := _source != null and ActorIdentity.controller(players, unit_registry, _source) == ActorIdentity.controller(players, unit_registry, p)
+			if _seat_pref(p, "mute_all_sacrifice") or (_seat_pref(p, "skip_self_damage_sacrifice") and same_sac_source):
+				play = "skip"
+			else:
+				_set_input_player(p)
+				play = await _show_sacrifice_prompt(target, amount, responder_valid, p)
 		else:
 			var options: Array = [CardData.CardSubType.SACRIFICE] if has_hand else []
 			if await _choose_ai_response(p, "sacrifice", options, {"target": target.seat_index, "amount": amount}) == CardData.CardSubType.SACRIFICE:
@@ -22901,6 +23018,13 @@ func reset_game_over_state():
 	if _game_over_overlay != null and is_instance_valid(_game_over_overlay):
 		_game_over_overlay.queue_free()
 		_game_over_overlay = null
+	if _prefs_overlay != null and is_instance_valid(_prefs_overlay):
+		_prefs_overlay.queue_free()
+		_prefs_overlay = null
+
+func _toggle_prefs_overlay() -> void:
+	_prefs_overlay = ResponsePreferences.toggle_overlay($UI, _prefs_overlay, "ResponsePrefsOverlay", func(_k, _v):
+		set_seat_response_prefs(0, ResponsePreferences.current()))
 
 # 询问是否使用贤者的加护保命：玩家0弹窗，AI 默认使用（保命）
 func _ask_sage_save(dying: Player) -> int:
@@ -23670,6 +23794,12 @@ func _ask_rescue_card_pending(rescuer: Player, dying: Player, options: Array[int
 	elif not _is_human(rescuer):
 		selected = await _choose_ai_response(rescuer, "rescue", options, {"target": ActorIdentity.key_for(players, unit_registry, dying)})
 	else:
+		if rescuer != dying:
+			var dying_ctx = _dying_contexts.get(dying)
+			var killer: Player = dying_ctx.killer if dying_ctx != null else null
+			var same_killer := killer != null and ActorIdentity.controller(players, unit_registry, killer) == ActorIdentity.controller(players, unit_registry, rescuer)
+			if _seat_pref(rescuer, "mute_other_rescue") or (_seat_pref(rescuer, "skip_self_kill_rescue") and same_killer):
+				return -1
 		var allowed = func():
 			return valid.call() and dying.is_dying() and (not _rescue_options(rescuer, dying).is_empty() \
 				or (rescuer == dying and _can_offer_jack_gang_rescue(dying)))
@@ -23714,9 +23844,12 @@ func _show_rescue_prompt(rescuer: Player, dying: Player, options: Array[int], al
 	label.custom_minimum_size = Vector2(500, 60)
 	vbox.add_child(label)
 
-	var hbox = HBoxContainer.new()
-	hbox.alignment = BoxContainer.ALIGNMENT_CENTER
-	hbox.add_theme_constant_override("separation", 20)
+	var hbox = HFlowContainer.new()
+	hbox.alignment = FlowContainer.ALIGNMENT_CENTER
+	hbox.custom_minimum_size = Vector2(minf(780.0, maxi(1, options.size()) * 185.0), 0)
+	hbox.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	hbox.add_theme_constant_override("h_separation", 16)
+	hbox.add_theme_constant_override("v_separation", 12)
 	vbox.add_child(hbox)
 
 	for sub in options:
@@ -26050,14 +26183,21 @@ func _collect_henry_secret_strikes(targets: Array[Player], valid: Callable) -> A
 	var started := Time.get_ticks_msec()
 	var offers: Array[Dictionary] = []
 	var reply_times: Dictionary = {}
-	for target in targets:
+	for i in targets.size():
+		var target := targets[i]
+		var other := targets[1 - i] if targets.size() == 2 else target
 		var controller := ActorIdentity.controller(players, unit_registry, target)
 		var seat := controller.seat_index if controller != null else -1
 		var options := _henry_strike_options(target)
+		var initial_reply := -1 if seat < 0 or options.is_empty() else CHOICE_INVALID
+		if initial_reply == CHOICE_INVALID and not _is_human(target):
+			var okey = ActorIdentity.key_for(players, unit_registry, other)
+			var oseat := int(okey) if typeof(okey) == TYPE_INT else -1
+			initial_reply = HenryPolicy.choose_qiangshou_response(_ai_observation(target), oseat, options) if oseat >= 0 else -1
 		var bank := _bank_remaining if seat == _bank_owner else float(_seat_banks.get(seat, BANK_SECONDS))
 		var closes := started + int((STEP_SECONDS + bank) * 1000)
 		offers.append({"target": target, "seat": seat, "options": options, "closes": closes,
-			"reply": -1 if seat < 0 or options.is_empty() else CHOICE_INVALID})
+			"reply": initial_reply})
 	var window := {"id": _henry_secret_generation, "offers": offers, "valid": valid}
 	_henry_secret_strikes = window
 	while valid.call():

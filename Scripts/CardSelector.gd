@@ -181,6 +181,7 @@ func _bind_tooltip(btn: Button, sub: CardData.CardSubType):
 	var desc = CardData.get_description(sub)
 	if desc == "":
 		return
+	btn.tooltip_text = desc
 	btn.mouse_entered.connect(_show_tooltip.bind(desc, btn))
 	btn.mouse_exited.connect(_hide_tooltip)
 

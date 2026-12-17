@@ -41,11 +41,23 @@ func start(roster: Array[Dictionary], mode: String, pace: int = -1) -> bool:
 	game.start_game()
 	return game.players.size() == roster.size()
 
+func _is_lan_bot_seat(seat: int) -> bool:
+	return game != null and game.lan_enabled and bool(game._lan_bot_seats.get(seat, false))
+
+func _is_lan_bot_player(p: Player) -> bool:
+	if game == null or not game.lan_enabled or p == null:
+		return false
+	var ctrl := ActorIdentity.controller(game.players, game.unit_registry, p)
+	return ctrl != null and _is_lan_bot_seat(ctrl.seat_index)
+
 func input_owner() -> int:
 	if game == null or game._game_over: return -1
 	if not game._choice_prompt_stack.is_empty():
-		return int(game._choice_prompt_stack.back().seat)
-	return game._input_seat
+		var s := int(game._choice_prompt_stack.back().seat)
+		return s if s >= 0 and s < game.players.size() and not _is_lan_bot_seat(s) else -1
+	if game._input_seat < 0 or game._input_seat >= game.players.size():
+		return -1
+	return game._input_seat if not _is_lan_bot_seat(game._input_seat) else -1
 
 func _root() -> Node:
 	if not game._choice_prompt_stack.is_empty():
@@ -183,6 +195,7 @@ func _refresh_commands() -> void:
 	var lucas_interjects: Array[int] = []
 	var has_followers = not game._benny_followers.is_empty()
 	for p in game.players:
+		if _is_lan_bot_player(p): continue
 		if p.has_jack_gang() and game._can_start_jack_gang(p): gang_seats.append(p.seat_index)
 		if game._can_open_lucas_play_interject(p): lucas_interjects.append(p.seat_index)
 		if has_followers:
@@ -200,42 +213,44 @@ func _refresh_commands() -> void:
 	_commands.clear()
 	_controls.clear()
 	_labels = labels
-	if owner < 0: return
-	for button in buttons:
-		var token = _add_command(owner, "button", weakref(button))
-		_controls.append({"id": token, "text": button.text, "disabled": button.disabled or selector_busy,
-			"toggle": button.toggle_mode, "pressed": button.button_pressed, "hint": button.tooltip_text})
-	for skill in philipp_actions:
-		var token = _add_command(owner, "philipp_skill", skill)
-		_controls.append({"id": token, "text": skill, "disabled": false, "toggle": false, "pressed": false, "hint": ""})
-	for skill in tony_actions:
-		var token = _add_command(owner, "tony_skill", skill)
-		_controls.append({"id": token, "text": skill, "disabled": false, "toggle": false, "pressed": false, "hint": ""})
-	for skill in jack_bird_actions:
-		var token = _add_command(owner, "jack_bird_skill", skill)
-		_controls.append({"id": token, "text": skill, "disabled": false, "toggle": false, "pressed": false, "hint": ""})
-	for skill in henry_actions:
-		var token = _add_command(owner, "henry_skill", skill)
-		_controls.append({"id": token, "text": skill, "disabled": false, "toggle": false, "pressed": false, "hint": ""})
-	if tom_can_pengyu:
-		var token = _add_command(owner, "tom_pengyu", Player.TOM_PENGYU)
-		_controls.append({"id": token, "text": Player.TOM_PENGYU, "disabled": false, "toggle": false, "pressed": false, "hint": ""})
-	if tim_can_penalty:
-		var token = _add_command(owner, "tim_penalty", "惩罚游戏")
-		_controls.append({"id": token, "text": "惩罚游戏", "disabled": false, "toggle": false, "pressed": false, "hint": ""})
-	if benny_can_speak:
-		var token = _add_command(owner, "benny_speech", "科学演讲")
-		_controls.append({"id": token, "text": "科学演讲", "disabled": false, "toggle": false, "pressed": false, "hint": ""})
-	if benny_can_place:
-		var token = _add_command(owner, "benny_follower", "信徒")
-		_controls.append({"id": token, "text": "施加信徒", "disabled": false, "toggle": false, "pressed": false, "hint": ""})
-	if root == null or game._is_meiyong_targeting:
-		for p in game.players:
-			if _declaration_target_allowed(p): _add_command(owner, "target", p.seat_index)
-		for unit in _unit_targets():
-			if _declaration_target_allowed(unit): _add_command(owner, "target", game.unit_registry.id_for(unit))
+	if game._game_over: return
+	if owner >= 0:
+		for button in buttons:
+			var token = _add_command(owner, "button", weakref(button))
+			_controls.append({"id": token, "text": button.text, "disabled": button.disabled or selector_busy,
+				"toggle": button.toggle_mode, "pressed": button.button_pressed, "hint": button.tooltip_text})
+		for skill in philipp_actions:
+			var token = _add_command(owner, "philipp_skill", skill)
+			_controls.append({"id": token, "text": skill, "disabled": false, "toggle": false, "pressed": false, "hint": ""})
+		for skill in tony_actions:
+			var token = _add_command(owner, "tony_skill", skill)
+			_controls.append({"id": token, "text": skill, "disabled": false, "toggle": false, "pressed": false, "hint": ""})
+		for skill in jack_bird_actions:
+			var token = _add_command(owner, "jack_bird_skill", skill)
+			_controls.append({"id": token, "text": skill, "disabled": false, "toggle": false, "pressed": false, "hint": ""})
+		for skill in henry_actions:
+			var token = _add_command(owner, "henry_skill", skill)
+			_controls.append({"id": token, "text": skill, "disabled": false, "toggle": false, "pressed": false, "hint": ""})
+		if tom_can_pengyu:
+			var token = _add_command(owner, "tom_pengyu", Player.TOM_PENGYU)
+			_controls.append({"id": token, "text": Player.TOM_PENGYU, "disabled": false, "toggle": false, "pressed": false, "hint": ""})
+		if tim_can_penalty:
+			var token = _add_command(owner, "tim_penalty", "惩罚游戏")
+			_controls.append({"id": token, "text": "惩罚游戏", "disabled": false, "toggle": false, "pressed": false, "hint": ""})
+		if benny_can_speak:
+			var token = _add_command(owner, "benny_speech", "科学演讲")
+			_controls.append({"id": token, "text": "科学演讲", "disabled": false, "toggle": false, "pressed": false, "hint": ""})
+		if benny_can_place:
+			var token = _add_command(owner, "benny_follower", "信徒")
+			_controls.append({"id": token, "text": "施加信徒", "disabled": false, "toggle": false, "pressed": false, "hint": ""})
+		if root == null or game._is_meiyong_targeting:
+			for p in game.players:
+				if _declaration_target_allowed(p): _add_command(owner, "target", p.seat_index)
+			for unit in _unit_targets():
+				if _declaration_target_allowed(unit): _add_command(owner, "target", game.unit_registry.id_for(unit))
 	# Out-of-turn 下跪 is not an AI decision. It gets a separate, owner-only input.
 	for p in game.players:
+		if _is_lan_bot_player(p): continue
 		if p.is_alive() and (game._can_release_kneel(p) or game._kneel_conditions_met(p)):
 			_add_command(p.seat_index, "kneel", p.seat_index)
 	for seat in gang_seats:
@@ -260,15 +275,19 @@ func snapshot(seat: int, after_log: int = 0) -> Dictionary:
 	var state = PlayerObservation.capture(game.players, p, game.turn_manager.current_phase,
 		game.turn_manager.get_context_revision())
 	state["shared_hands"] = game.observed_shared_hands(p)
-	state["owner"] = input_owner()
-	state["turn"] = game.turn_manager.get_play_actor_idx()
+	var cur_owner := input_owner()
+	var turn_seat := game.turn_manager.get_play_actor_idx()
+	var bot_acting := cur_owner < 0 and not game._lan_bot_seats.is_empty() and bool(game._lan_bot_seats.get(turn_seat, false))
+	state["owner"] = cur_owner
+	state["turn"] = turn_seat
 	state["acting_unit"] = acting_unit()
 	state["winner"] = winner
 	state["ended"] = game._game_over
 	state["targeting"] = _targeting()
-	state["controls"] = _controls.duplicate(true) if seat == input_owner() else []
-	state["labels"] = _labels.duplicate() if seat == input_owner() else []
-	state["status"] = game._debug_label.text if seat == input_owner() else "等待其他玩家操作"
+	state["has_bots"] = not game._lan_bot_seats.is_empty()
+	state["controls"] = _controls.duplicate(true) if seat == cur_owner else []
+	state["labels"] = _labels.duplicate() if seat == cur_owner else []
+	state["status"] = game._debug_label.text if seat == cur_owner else ("等待机器人操作" if bot_acting else "等待其他玩家操作")
 	state["clock"] = game._countdown_label.text
 	state["notice"] = game._log_label.text if seat == input_owner() else ""
 	state["history"] = game.action_history.packet(after_log)
@@ -310,6 +329,7 @@ func snapshot(seat: int, after_log: int = 0) -> Dictionary:
 	for row in state.players:
 		var subject: Player = game.players[row.seat]
 		row["name"] = subject.player_name
+		row["bot"] = bool(game._lan_bot_seats.get(row.seat, false))
 		row["kneeling"] = subject.kneeling
 		row["prep"] = subject.prep_tokens
 		row["wine"] = subject.wine_attack_bonus()

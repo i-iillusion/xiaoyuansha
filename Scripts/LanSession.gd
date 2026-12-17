@@ -28,6 +28,8 @@ var _last_sent: Dictionary = {}
 var history := ActionHistory.new()
 var _log_sent: Dictionary = {}
 var _view_match := ""
+var _next_bot_id := -1
+var _peer_prefs: Dictionary = {}
 
 func _ready() -> void:
 	# Clients only communicate with authority; do not relay peer-to-peer traffic.
@@ -52,7 +54,9 @@ func host(player_name: String, size: int = 2, port: int = DEFAULT_PORT, selected
 	pace = AiActionPacer.preferred_speed
 	port_number = port
 	nickname = _clean_name(player_name)
-	members[1] = {"peer": 1, "name": nickname, "general": "随机", "ready": false}
+	_next_bot_id = -1
+	_peer_prefs.clear()
+	members[1] = {"peer": 1, "name": nickname, "general": "随机", "ready": false, "bot": false}
 	_publish_lobby()
 	return OK
 
@@ -85,7 +89,7 @@ func _register(protocol: String, player_name: String) -> void:
 	if protocol != PROTOCOL or bridge != null or members.size() >= count:
 		_remote_notice.rpc_id(peer, "版本不一致、房间已满或对局已开始；请退出并使用同一个试玩包重新加入。")
 		return
-	members[peer] = {"peer": peer, "name": _clean_name(player_name), "general": "随机", "ready": false}
+	members[peer] = {"peer": peer, "name": _clean_name(player_name), "general": "随机", "ready": false, "bot": false}
 	_publish_lobby()
 
 func choose(general: String, ready: bool) -> void:
@@ -109,6 +113,73 @@ func set_pace(value: Variant) -> bool:
 	pace = value
 	_publish_lobby()
 	return true
+
+func _valid_lobby_general(general: String) -> bool:
+	return general in GENERALS or general in ["随机", "稻草人"] or (_enable_mountain_rules_for_tests and general == "吉姆·芒顿")
+
+func add_bot(general: String = "随机") -> bool:
+	if not connected or not multiplayer.is_server() or bridge != null or members.size() >= count:
+		return false
+	var chosen := general if _valid_lobby_general(general) else "随机"
+	var bot_id := _next_bot_id
+	_next_bot_id -= 1
+	var used_nums: Dictionary = {}
+	for entry in members.values():
+		if bool(entry.get("bot", false)) and str(entry.name).begins_with("机器人 "):
+			used_nums[int(str(entry.name).trim_prefix("机器人 "))] = true
+	var idx := 1
+	while used_nums.has(idx):
+		idx += 1
+	members[bot_id] = {"peer": bot_id, "name": "机器人 %d" % idx, "general": chosen, "ready": true, "bot": true}
+	_publish_lobby()
+	return true
+
+func remove_bot(bot_id: int) -> bool:
+	if not connected or not multiplayer.is_server() or bridge != null or bot_id >= 0:
+		return false
+	if not members.has(bot_id) or not bool(members[bot_id].get("bot", false)):
+		return false
+	members.erase(bot_id)
+	_publish_lobby()
+	return true
+
+func set_bot_general(bot_id: int, general: String) -> bool:
+	if not connected or not multiplayer.is_server() or bridge != null or bot_id >= 0:
+		return false
+	if not members.has(bot_id) or not bool(members[bot_id].get("bot", false)) or not _valid_lobby_general(general):
+		return false
+	members[bot_id].general = general
+	members[bot_id].ready = true
+	_publish_lobby()
+	return true
+
+func has_bots() -> bool:
+	for entry in members.values():
+		if bool(entry.get("bot", false)):
+			return true
+	return false
+
+func sync_response_prefs(prefs: Dictionary) -> void:
+	var clean := ResponsePreferences.sanitize(prefs)
+	if not connected:
+		return
+	if multiplayer.is_server():
+		_apply_prefs(1, clean)
+	else:
+		_sync_prefs.rpc_id(1, clean)
+
+@rpc("any_peer", "call_remote", "reliable")
+func _sync_prefs(prefs: Dictionary) -> void:
+	if multiplayer.is_server():
+		_apply_prefs(multiplayer.get_remote_sender_id(), prefs)
+
+func _apply_prefs(peer: int, prefs: Dictionary) -> void:
+	if peer <= 0 or not members.has(peer):
+		return
+	var clean := ResponsePreferences.sanitize(prefs)
+	_peer_prefs[peer] = clean
+	if bridge != null and bridge.game != null and members[peer].has("seat"):
+		bridge.game.set_seat_response_prefs(int(members[peer].seat), clean)
 
 func begin_match() -> bool:
 	if not connected or not multiplayer.is_server() or bridge != null or members.size() != count or not GameModes.playable(mode, count): return false
@@ -136,7 +207,7 @@ func begin_match() -> bool:
 	for peer in members:
 		var entry: Dictionary = members[peer]
 		entry["seat"] = roster.size()
-		roster.append({"name": entry.name, "general": pool.pop_back() if entry.general == "随机" else entry.general})
+		roster.append({"name": entry.name, "general": pool.pop_back() if entry.general == "随机" else entry.general, "bot": bool(entry.get("bot", false))})
 	match_id = Crypto.new().generate_random_bytes(16).hex_encode()
 	bridge = LanGameBridge.new()
 	if _enable_mountain_rules_for_tests: bridge._enable_mountain_rules_for_tests=true
@@ -146,6 +217,9 @@ func begin_match() -> bool:
 		bridge = null
 		match_id = ""
 		return false
+	for peer in members:
+		if int(peer) > 0 and _peer_prefs.has(peer) and members[peer].has("seat"):
+			bridge.game.set_seat_response_prefs(int(members[peer].seat), _peer_prefs[peer])
 	_last_sent.clear()
 	_log_sent.clear()
 	bridge.game.action_history.match_key = match_id
@@ -174,7 +248,7 @@ func return_to_lobby() -> void:
 	bridge.abort()
 	bridge = null
 	match_id = ""
-	for entry in members.values(): entry.ready = false
+	for entry in members.values(): entry.ready = bool(entry.get("bot", false))
 	latest.clear()
 	_publish_lobby()
 
@@ -182,7 +256,7 @@ func _publish_lobby() -> void:
 	var state = {"count": count, "mode": mode, "members": members.values().duplicate(true), "playing": bridge != null, "protocol": PROTOCOL, "match": match_id, "pace": pace}
 	_receive_lobby(state)
 	for peer in members:
-		if peer != 1 and _peer_ready(peer): _receive_lobby.rpc_id(peer, state)
+		if int(peer) > 1 and _peer_ready(peer): _receive_lobby.rpc_id(peer, state)
 
 func _peer_ready(peer: int) -> bool:
 	if not connected or not multiplayer.get_peers().has(peer): return false
@@ -207,7 +281,8 @@ func _receive_lobby(state: Dictionary) -> void:
 func _publish_states() -> void:
 	if bridge == null: return
 	for peer in members:
-		if peer != 1 and not _peer_ready(peer): continue
+		if int(peer) < 0: continue
+		if int(peer) != 1 and not _peer_ready(peer): continue
 		var state = bridge.snapshot(int(members[peer].seat), int(_log_sent.get(peer, 0)))
 		state["match"] = match_id
 		var fingerprint = var_to_str(state)
@@ -249,15 +324,16 @@ func _remote_notice(message: String) -> void:
 func _peer_left(peer: int) -> void:
 	if not multiplayer.is_server() or not members.has(peer): return
 	members.erase(peer)
+	_peer_prefs.erase(peer)
 	if bridge != null:
 		bridge.abort()
 		bridge = null
 		match_id = ""
-		for entry in members.values(): entry.ready = false
+		for entry in members.values(): entry.ready = bool(entry.get("bot", false))
 		var message = "有玩家断开，本局中断（不判胜负）。请补齐人数后重新准备。"
 		notice.emit(message)
 		for id in members:
-			if id != 1 and _peer_ready(id): _remote_notice.rpc_id(id, message)
+			if int(id) > 1 and _peer_ready(id): _remote_notice.rpc_id(id, message)
 	_publish_lobby()
 
 func _lost(message: String) -> void:
@@ -278,6 +354,8 @@ func close() -> void:
 	latest.clear()
 	_last_sent.clear()
 	_log_sent.clear()
+	_peer_prefs.clear()
+	_next_bot_id = -1
 	_view_match = ""
 	history.reset("")
 	match_id = ""

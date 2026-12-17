@@ -142,7 +142,7 @@ func _show_start():
 func _show_settings():
 	_clear()
 	_page.columns = 1
-	_page_title.text = "设置 · AI速度（下一局生效）"
+	_page_title.text = "设置 · AI速度与询问定制"
 	for speed in range(AiActionPacer.LABELS.size()):
 		var active := speed == AiActionPacer.preferred_speed
 		var button = _add_btn(
@@ -160,6 +160,24 @@ func _show_settings():
 	explanation.add_theme_color_override("font_color", UiTheme.TEXT_MUTED)
 	explanation.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_page.add_child(explanation)
+	var prefs_panel := PanelContainer.new()
+	prefs_panel.name = "ResponsePrefsPanel"
+	prefs_panel.custom_minimum_size = Vector2(740, 0)
+	UiTheme.style_panel(prefs_panel, UiTheme.SURFACE, UiTheme.BORDER_SUBTLE, 10, 1, 16, 12)
+	_page.add_child(prefs_panel)
+	var prefs_box := VBoxContainer.new()
+	prefs_box.add_theme_constant_override("separation", 8)
+	prefs_panel.add_child(prefs_box)
+	ResponsePreferences.build_settings_controls(prefs_box, func(_k, _v): pass, false)
+	var reset_btn := Button.new()
+	reset_btn.text = "恢复默认询问"
+	reset_btn.custom_minimum_size = Vector2(180, 36)
+	reset_btn.size_flags_horizontal = Control.SIZE_SHRINK_END
+	UiTheme.style_button(reset_btn, UiTheme.SURFACE_SOFT, UiTheme.BORDER_SUBTLE, 8, 14)
+	reset_btn.pressed.connect(func():
+		ResponsePreferences.reset_defaults()
+		_show_settings())
+	prefs_box.add_child(reset_btn)
 	_add_btn("← 返回", _show_start, "", Vector2(340, 48))
 
 func _select_pace(speed: int):
@@ -316,8 +334,10 @@ func _start_game_5p():
 	# 当前开放人数共用场景；防止同一帧重复点击再次切场景/改开局设置。
 	if _launch_pending or not is_inside_tree(): return
 	_launch_pending = true
+	GameManager.apply_local_response_prefs_on_start = true
 	var error = get_tree().change_scene_to_packed(GAME_SCENE)
 	if error != OK:
+		GameManager.apply_local_response_prefs_on_start = false
 		_launch_pending = false
 		_show_tip("进入对局失败：%s" % error_string(error))
 
